@@ -5,7 +5,7 @@ import {
   type ChangeEvent, type DragEvent,
 } from 'react';
 import { useFinance } from '@/state/AppProvider';
-import { money } from '@/lib/utils';
+import { moneyWithCurrency } from '@/lib/utils';
 import {
   buildStatementPreview,
   detectColumnMapping,
@@ -137,6 +137,8 @@ export function StatementImporterModal({
       setTable(parsed);
       setMapping(detectColumnMapping(parsed.headers));
       setFileName(file.name);
+      setRows([]);
+      setInvertSigns(false);
       setStep(2);
     } catch (readError) {
       console.warn('No se pudo leer el extracto.', readError);
@@ -216,7 +218,9 @@ export function StatementImporterModal({
   const selectNone = () => setRows((previous) => previous.map((row) => ({ ...row, selected: false })));
 
   const selectedRows = rows.filter((row) => row.selected);
-  const duplicateOmitted = rows.filter((row) => row.isDuplicate && !row.selected).length;
+  const targetAccount = accounts.find((account) => account.id === targetAccountId) ?? null;
+  const targetCurrency = targetAccount?.currency ?? 'ARS';
+  const duplicateCount = rows.filter((row) => row.isDuplicate).length;
   const netImpact = selectedRows.reduce(
     (sum, row) => sum + (row.type === 'ingreso' ? row.amount : -row.amount),
     0,
@@ -264,8 +268,16 @@ export function StatementImporterModal({
         aria-modal="true"
         aria-labelledby="statement-importer-title"
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl"
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".csv,.xlsx,.xls,.txt,text/csv"
+          onChange={onInputChange}
+          className="hidden"
+        />
+
         {/* CABECERA */}
         <div className="shrink-0 border-b border-line bg-surface-2/50 px-5 pt-3.5 pb-3">
           <div className="flex items-start justify-between gap-4">
@@ -275,10 +287,10 @@ export function StatementImporterModal({
                 className="flex items-center gap-2 text-base font-bold text-ink"
               >
                 <Icon name="upload" size={18} className="text-accent" />
-                Importar extracto
+                Importar extracto bancario o billetera
               </h2>
               <p className="mt-0.5 text-xs text-muted">
-                CSV, TXT, XLSX o XLS de bancos y billeteras. Detectamos columnas y duplicados.
+                Compatible con Mercado Pago, Brubank, Galicia, Santander, Naranja X, Ualá (CSV o Excel).
               </p>
             </div>
 
@@ -286,9 +298,9 @@ export function StatementImporterModal({
               type="button"
               onClick={onClose}
               aria-label="Cerrar importador"
-              className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-ink"
+              className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full border border-line bg-surface text-lg leading-none text-muted transition-colors hover:border-line-strong hover:text-ink"
             >
-              <Icon name="cancel" size={18} />
+              ×
             </button>
           </div>
 
@@ -336,7 +348,7 @@ export function StatementImporterModal({
                   {hasAccounts ? (
                     accounts.map((account) => (
                       <option key={account.id} value={account.id}>
-                        {account.name} · {money(account.balance)}
+                        {account.name} · {account.currency ?? 'ARS'}
                       </option>
                     ))
                   ) : (
@@ -385,19 +397,23 @@ export function StatementImporterModal({
                   className="mt-2 inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-ink px-5 text-xs font-bold text-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Icon name="archive" size={14} />
-                  {busy ? 'Leyendo…' : 'Elegir archivo CSV o Excel'}
+                  {busy ? 'Leyendo…' : 'Seleccionar archivo (.csv, .xlsx, .xls, .txt)'}
                 </button>
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,.xlsx,.xls,.txt,text/csv"
-                  onChange={onInputChange}
-                  className="hidden"
-                />
-
-                {fileName && (
-                  <p className="mt-2 text-[0.7rem] font-semibold text-accent-ink">{fileName}</p>
+                {fileName && table && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
+                    <p className="text-[0.7rem] font-semibold text-ink">
+                      {fileName} · {table.rows.length} filas detectadas
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={busy}
+                      className="cursor-pointer rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-[0.65rem] font-bold text-ink transition-colors hover:bg-surface-3 disabled:opacity-50"
+                    >
+                      Cambiar archivo
+                    </button>
+                  </div>
                 )}
               </div>
             </>
@@ -405,10 +421,20 @@ export function StatementImporterModal({
 
           {step === 2 && table && mapping && (
             <>
-              <div className="rounded-xl border border-line bg-surface-2/40 px-3 py-2 text-[0.72rem] text-muted">
-                <span className="font-semibold text-ink">{fileName}</span> ·{' '}
-                {table.rows.length} filas de datos · encabezado detectado en la fila{' '}
-                {table.headerRowIndex + 1}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2 text-[0.72rem] text-muted">
+                <span>
+                  <span className="font-semibold text-ink">{fileName}</span> ·{' '}
+                  {table.rows.length} filas de datos · encabezado detectado en la fila{' '}
+                  {table.headerRowIndex + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={busy}
+                  className="cursor-pointer rounded-lg border border-line bg-surface px-2.5 py-1 text-[0.65rem] font-bold text-ink transition-colors hover:bg-surface-3 disabled:opacity-50"
+                >
+                  Cambiar archivo
+                </button>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -437,7 +463,7 @@ export function StatementImporterModal({
                     [
                       {
                         id: 'signed' as const,
-                        title: 'Columna única con signo',
+                        title: 'Columna única (+/−)',
                         hint: 'Mercado Pago, Brubank, Ualá',
                       },
                       {
@@ -533,10 +559,14 @@ export function StatementImporterModal({
                 {[
                   { label: 'Filas válidas', value: String(rows.length), tone: 'text-ink' },
                   { label: 'Seleccionadas', value: String(selectedRows.length), tone: 'text-ink' },
-                  { label: 'Duplicados omitidos', value: String(duplicateOmitted), tone: duplicateOmitted > 0 ? 'text-medium' : 'text-ink' },
                   {
-                    label: 'Neto en saldo',
-                    value: `${netImpact < 0 ? '−' : '+'}${money(Math.abs(netImpact))}`,
+                    label: 'Posibles duplicados',
+                    value: String(duplicateCount),
+                    tone: duplicateCount > 0 ? 'text-medium' : 'text-ink',
+                  },
+                  {
+                    label: 'Impacto neto en saldo',
+                    value: moneyWithCurrency(netImpact, targetCurrency),
                     tone: netImpact < 0 ? 'text-danger' : 'text-low',
                   },
                 ].map((stat) => (
@@ -554,17 +584,17 @@ export function StatementImporterModal({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={selectOnlyNew}
+                  className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-1.5 text-[0.7rem] font-bold text-muted transition-colors hover:text-ink"
+                >
+                  Solo nuevas (sin duplicados)
+                </button>
+                <button
+                  type="button"
                   onClick={selectAll}
                   className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-1.5 text-[0.7rem] font-bold text-muted transition-colors hover:text-ink"
                 >
                   Seleccionar todas
-                </button>
-                <button
-                  type="button"
-                  onClick={selectOnlyNew}
-                  className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-1.5 text-[0.7rem] font-bold text-muted transition-colors hover:text-ink"
-                >
-                  Solo nuevas
                 </button>
                 <button
                   type="button"
@@ -575,11 +605,11 @@ export function StatementImporterModal({
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-2xl border border-line">
-                <table className="w-full min-w-[760px] border-collapse text-sm">
+              <div className="max-h-[38vh] overflow-auto rounded-xl border border-line">
+                <table className="w-full min-w-[860px] border-collapse text-sm">
                   <caption className="sr-only">Vista previa de movimientos detectados</caption>
-                  <thead>
-                    <tr className="bg-surface-2/60 text-left text-[0.6rem] uppercase tracking-wider text-muted">
+                  <thead className="sticky top-0 z-10 bg-surface-2">
+                    <tr className="text-left text-[0.6rem] uppercase tracking-wider text-muted">
                       <th scope="col" className="w-10 px-3 py-2 font-bold">
                         <span className="sr-only">Importar</span>
                       </th>
@@ -588,6 +618,7 @@ export function StatementImporterModal({
                       <th scope="col" className="px-2 py-2 font-bold">Tipo</th>
                       <th scope="col" className="px-2 py-2 font-bold">Categoría</th>
                       <th scope="col" className="px-2 py-2 text-right font-bold">Monto</th>
+                      <th scope="col" className="px-2 py-2 font-bold">Estado</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -619,23 +650,28 @@ export function StatementImporterModal({
                             className="w-full min-w-[180px] rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
                           />
                           {row.isDuplicate && (
-                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-medium-soft px-2 py-0.5 text-[0.6rem] font-bold text-medium">
-                              <Icon name="history" size={10} />
-                              Posible duplicado
-                            </span>
+                            <span className="sr-only">Posible duplicado</span>
                           )}
                         </td>
 
                         <td className="px-2 py-2">
-                          <span
-                            className={`inline-flex rounded-full px-2 py-0.5 text-[0.6rem] font-bold ${
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchRow(row.id, {
+                                type: row.type === 'ingreso' ? 'gasto' : 'ingreso',
+                              })
+                            }
+                            aria-label={`Cambiar a ${row.type === 'ingreso' ? 'gasto' : 'ingreso'}`}
+                            title="Clic para alternar el tipo"
+                            className={`inline-flex cursor-pointer rounded-full px-2 py-0.5 text-[0.6rem] font-bold transition-colors ${
                               row.type === 'ingreso'
-                                ? 'bg-low-soft text-low'
-                                : 'bg-danger-soft text-danger'
+                                ? 'bg-low-soft text-low hover:bg-low/20'
+                                : 'bg-danger-soft text-danger hover:bg-danger/20'
                             }`}
                           >
                             {row.type === 'ingreso' ? 'Ingreso' : 'Gasto'}
-                          </span>
+                          </button>
                         </td>
 
                         <td className="px-2 py-2">
@@ -658,7 +694,19 @@ export function StatementImporterModal({
 
                         <td className="whitespace-nowrap px-2 py-2 text-right text-xs font-bold tabular-nums text-ink">
                           {row.type === 'ingreso' ? '+' : '−'}
-                          {money(row.amount)}
+                          {moneyWithCurrency(row.amount, targetCurrency)}
+                        </td>
+
+                        <td className="whitespace-nowrap px-2 py-2">
+                          {row.isDuplicate ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-medium-soft px-2 py-0.5 text-[0.6rem] font-bold text-medium">
+                              Duplicado
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full bg-surface-3 px-2 py-0.5 text-[0.6rem] font-semibold text-muted">
+                              Nuevo
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -676,21 +724,30 @@ export function StatementImporterModal({
         </div>
 
         {/* PIE */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/50 px-5 py-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (step === 1) onClose();
-              else {
-                setError('');
-                setStep((previous) => (previous === 3 ? 2 : 1));
-              }
-            }}
-            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-bold text-muted transition-colors hover:text-ink"
-          >
-            <Icon name="chevron" size={14} className="rotate-180" />
-            {step === 1 ? 'Cancelar' : 'Atrás'}
-          </button>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/50 px-5 pt-4 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[40px] cursor-pointer items-center rounded-xl border border-line bg-surface px-4 text-xs font-bold text-muted transition-colors hover:text-ink"
+            >
+              Cancelar
+            </button>
+
+            {step > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setStep((previous) => (previous === 3 ? 2 : 1));
+                }}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-bold text-muted transition-colors hover:text-ink"
+              >
+                <Icon name="chevron" size={14} className="rotate-180" />
+                Atrás
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {step === 3 && (
@@ -714,7 +771,7 @@ export function StatementImporterModal({
               <button
                 type="button"
                 onClick={handleImport}
-                disabled={selectedRows.length === 0}
+                disabled={selectedRows.length === 0 || !targetAccountId}
                 className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-5 text-xs font-bold text-accent-on transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Icon name="check" size={14} />
