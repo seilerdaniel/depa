@@ -6,11 +6,9 @@ import { Icon } from './Icon';
 import { NotificationBell } from './NotificationBell';
 
 export function Header() {
-  const { view, setView, setTheme, theme, setSettingsOpen } = useUI();
+  // Eliminamos setSettingsOpen de aquí y agregamos setView
+  const { view, setView, setTheme, theme } = useUI();
 
-  // El tema "sistema" no es un estado visual: para alternar hay que saber
-  // qué está mostrando el SO. Se sincroniza en un efecto para no romper la
-  // hidratación (en el servidor no existe `matchMedia`).
   const [systemDark, setSystemDark] = useState(false);
 
   useEffect(() => {
@@ -63,12 +61,17 @@ export function Header() {
               <Icon name={isDark ? 'sun' : 'moon'} size={18} />
             </button>
 
+            {/* 👇 CAMBIO AQUÍ: Navegamos a la vista de ajustes en lugar de abrir un modal */}
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-ink"
-              title="Configuración"
-              aria-label="Configuración"
+              onClick={() => setView('settings')}
+              className={`grid h-10 w-10 cursor-pointer place-items-center rounded-full border transition-colors ${
+                view === 'settings'
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+              }`}
+              title="Ajustes"
+              aria-label="Ajustes"
             >
               <Icon name="settings" size={18} />
             </button>

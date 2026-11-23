@@ -1,12 +1,14 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useData, useFinance, usePrefs, useUI, useToast } from '@/state/AppProvider';
 import { money } from '@/lib/utils';
 import { HOME_MODULES } from '@/lib/config';
+import { loadNotes } from '@/lib/notesStorage';
 import {
   ACCENT_HOVER_BORDER, ACCENT_THEMES, LAYOUT_GRID, SURFACE_THEMES, accentSurfaceClass,
 } from './homeCardTheme';
-import type { HomeCardConfig, HomeModuleId } from '@/lib/types';
+import type { HomeCardConfig, HomeModuleId, Note } from '@/lib/types';
 import { Icon } from './Icon';
 
 interface ModuleKpi {
@@ -226,6 +228,17 @@ export function Home() {
   const { prefs } = usePrefs();
   const { setView, setSettingsOpen } = useUI();
   const { showToast } = useToast();
+  const [notes, setNotes] = useState<Note[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    loadNotes().then((data) => {
+      if (active) setNotes(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const totalBalance = accounts.reduce((acc, curr) => acc + curr.balance, 0);
 
@@ -243,6 +256,9 @@ export function Home() {
 
   const pendingItems = items.filter((i) => !i.bought && !i.wishlist);
   const totalPendingValue = pendingItems.reduce((acc, curr) => acc + curr.price, 0);
+
+  const activeNotes = notes.filter((n) => !n.archived);
+  const pinnedNotesCount = activeNotes.filter((n) => n.pinned).length;
 
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
@@ -263,7 +279,17 @@ export function Home() {
       secondary: [{ label: 'Valor estimado', value: money(totalPendingValue) }],
     },
     hogar: null,
-    notas: null,
+    notas: {
+      label: 'Activas',
+      value: `${activeNotes.length} ${activeNotes.length === 1 ? 'nota' : 'notas'}`,
+      secondary: [
+        {
+          label: 'Fijadas',
+          value: `${pinnedNotesCount}`,
+          tone: pinnedNotesCount > 0 ? 'low' : undefined,
+        },
+      ],
+    },
     tareas: null,
     habitos: null,
   };
@@ -271,6 +297,7 @@ export function Home() {
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');
     else if (id === 'compras') setView('list');
+    else if (id === 'notas') setView('notes');
     else showToast('Módulo en desarrollo — disponible en próximas etapas');
   };
 
@@ -305,7 +332,7 @@ export function Home() {
           </p>
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => setView('settings')}
             className="mt-6 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-line-strong bg-surface px-5 font-semibold text-ink transition-colors hover:bg-surface-2"
           >
             <Icon name="settings" size={16} />

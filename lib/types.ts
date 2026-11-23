@@ -1,7 +1,7 @@
 export type Priority = 'urgente' | 'alta' | 'media' | 'baja';
 export type StatusFilter = 'todos' | 'pendientes' | 'comprados';
 export type SortMode = 'prioridad' | 'precio-desc' | 'precio-asc' | 'nombre' | 'manual';
-export type View = 'home' | 'list' | 'wishlist' | 'moodboard' | 'dashboard' | 'finance' | 'history' | 'settings';
+export type View = 'home' | 'list' | 'wishlist' | 'moodboard' | 'dashboard' | 'finance' | 'notes' | 'history' | 'settings';
 export type ViewMode = 'grid' | 'table' | 'list';
 export type StartView = 'home' | 'list' | 'finance';
 
@@ -91,13 +91,13 @@ export interface Prefs {
   subcategory: string;
   status: StatusFilter;
   budget: number | null;
+  userName: string;
+  currency: string;
   wishlistSort: SortMode;
   wishlistCategory: string;
   wishlistSubcategory: string;
   viewMode: ViewMode;
-  /** Orden de las tarjetas de cuentas en Mis Finanzas. */
   accountSort?: AccountSortMode;
-  /** Cotización de referencia ARS por USD, configurable por el usuario. */
   usdRate?: number;
   search: string;
   homeLayout: HomeLayout;
@@ -304,4 +304,29 @@ export interface CashflowForecastResult {
   hasNegativeMonth: boolean;
   /** Primer mes en rojo, si existe. */
   firstNegativeMonth: CashflowMonth | null;
+}
+
+// ==========================================
+// MIS NOTAS (Etapa 6.1)
+// ==========================================
+export type NoteColorId = 'default' | 'mint' | 'amber' | 'coral' | 'sky' | 'lavender';
+
+export interface NoteChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  checklist: NoteChecklistItem[];
+  isChecklist: boolean;
+  color: NoteColorId;
+  pinned: boolean;
+  archived: boolean;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
 }

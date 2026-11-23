@@ -1,7 +1,7 @@
 import type {
   Priority, SortMode, StatusFilter, Prefs, ViewMode, AccountType, TransactionType,
   AccountSortMode, Currency, CardAccentColor, CardSurfaceStyle, HomeCardConfig, HomeLayout,
-  HomeModuleId, StartView, ItemFieldVisibility,
+  HomeModuleId, NoteColorId, StartView, ItemFieldVisibility,
 } from './types';
 
 export const DEFAULT_CATEGORIES = [
@@ -23,6 +23,60 @@ export const PRIORITIES: { id: Priority; label: string; rank: number }[] = [
   { id: 'baja', label: 'Baja', rank: 3 },
 ];
 export const PRIORITY = new Map(PRIORITIES.map((p) => [p.id, p]));
+
+// ==========================================
+// MIS NOTAS · PALETA
+// ==========================================
+export interface NoteColorMeta {
+  id: NoteColorId;
+  label: string;
+  /** Fondo + borde de la tarjeta. Translúcido para funcionar en claro y oscuro. */
+  surface: string;
+  /** Punto sólido del selector de color. */
+  dot: string;
+}
+
+export const NOTE_COLORS: readonly NoteColorMeta[] = [
+  {
+    id: 'default',
+    label: 'Predeterminado',
+    surface: 'bg-surface-2/80 border-line',
+    dot: 'bg-surface-3 border border-line-strong',
+  },
+  {
+    id: 'mint',
+    label: 'Menta',
+    surface: 'bg-emerald-500/10 border-emerald-500/30',
+    dot: 'bg-emerald-500',
+  },
+  {
+    id: 'amber',
+    label: 'Ámbar',
+    surface: 'bg-amber-500/10 border-amber-500/30',
+    dot: 'bg-amber-500',
+  },
+  {
+    id: 'coral',
+    label: 'Coral',
+    surface: 'bg-rose-500/10 border-rose-500/30',
+    dot: 'bg-rose-500',
+  },
+  {
+    id: 'sky',
+    label: 'Cielo',
+    surface: 'bg-sky-500/10 border-sky-500/30',
+    dot: 'bg-sky-500',
+  },
+  {
+    id: 'lavender',
+    label: 'Lavanda',
+    surface: 'bg-violet-500/10 border-violet-500/30',
+    dot: 'bg-violet-500',
+  },
+];
+
+export const NOTE_COLOR = new Map(NOTE_COLORS.map((color) => [color.id, color]));
+export const NOTE_COLOR_IDS: ReadonlySet<NoteColorId> = new Set(NOTE_COLORS.map((c) => c.id));
 
 export const STATUS_FILTERS: ReadonlySet<StatusFilter> = new Set(['todos', 'pendientes', 'comprados']);
 export const SORT_MODES: ReadonlySet<SortMode> = new Set(['prioridad', 'precio-desc', 'precio-asc', 'nombre', 'manual']);
@@ -156,8 +210,8 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     id: 'notas',
     title: 'Mis Notas',
     description: 'Notas rápidas y checklists del día a día.',
-    status: 'soon',
-    defaultVisible: false,
+    status: 'active',
+    defaultVisible: true,
     defaultIcon: 'edit',
     defaultColor: 'medium',
     defaultSurface: 'default',
@@ -230,6 +284,8 @@ export const DEFAULT_PREFS: Prefs = {
   status: 'todos',
   search: '',
   budget: null,
+  userName: 'Daniel',
+  currency: 'ARS',
   wishlistSort: 'prioridad',
   wishlistCategory: 'todas',
   wishlistSubcategory: 'todas',

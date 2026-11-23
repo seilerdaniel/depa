@@ -13,6 +13,7 @@ import { Toast } from './Toast';
 import { ItemModal } from './ItemModal';
 import { CategoryManager } from './CategoryManager';
 import { SettingsModal } from './SettingsModal';
+import { SettingsView } from './SettingsView';
 import { BuyItemModal } from './BuyItemModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Icon } from './Icon';
@@ -33,6 +34,14 @@ const FinanceDashboard = dynamic(
   () => import('./FinanceDashboard').then((mod) => mod.FinanceDashboard),
   {
     loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando finanzas...</p>,
+    ssr: false,
+  },
+);
+
+const NotesSection = dynamic(
+  () => import('./NotesSection').then((mod) => mod.default),
+  {
+    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando notas...</p>,
     ssr: false,
   },
 );
@@ -111,7 +120,9 @@ function Shell() {
     const focusSearch = () => {
       const selector = isPurchaseView
         ? '[data-search-target="items"]'
-        : '[data-search-target="finance"]';
+        : view === 'notes'
+          ? '[data-search-target="notes"]'
+          : '[data-search-target="finance"]';
       const input = document.querySelector<HTMLInputElement>(selector);
       input?.focus();
       input?.select();
@@ -132,7 +143,7 @@ function Shell() {
       const slash = event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey;
 
       if (ctrlK || slash) {
-        if (!isPurchaseView && view !== 'finance') return;
+        if (!isPurchaseView && view !== 'finance' && view !== 'notes') return;
         event.preventDefault();
         focusSearch();
       }
@@ -188,11 +199,10 @@ function Shell() {
             <PurchasesPanel />
 
             <div
-              className={`grid items-start gap-6 pt-6 ${
-                view === 'list' && !itemFormOpen
+              className={`grid items-start gap-6 pt-6 ${view === 'list' && !itemFormOpen
                   ? 'grid-cols-1'
                   : 'lg:grid-cols-[370px_minmax(0,1fr)]'
-              }`}
+                }`}
             >
               {view === 'list' && (
                 <>
@@ -231,7 +241,7 @@ function Shell() {
             </div>
           </ErrorBoundary>
         )}
-
+        {view === 'settings' && <SettingsView />}
         {view === 'finance' && (
           <ErrorBoundary key={view}>
             <ModuleHeader
@@ -250,6 +260,17 @@ function Shell() {
               }
             />
             <FinanceDashboard />
+          </ErrorBoundary>
+        )}
+
+        {view === 'notes' && (
+          <ErrorBoundary key={view}>
+            <ModuleHeader
+              title="Mis Notas"
+              subtitle="Ideas rápidas, checklists y recordatorios personales."
+              onBack={() => setView('home')}
+            />
+            <NotesSection />
           </ErrorBoundary>
         )}
       </main>

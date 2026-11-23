@@ -20,11 +20,13 @@ import {
   HOME_ICONS,
   CARD_COLORS,
   CARD_SURFACES,
+  NOTE_COLOR_IDS,
 } from './config';
 import type {
   Account, AccountType, CardAccentColor, CardSurfaceStyle, CashflowForecastResult,
   CashflowMonth, CreditCardStatement, Currency, Debt, Dimensions, HomeCardConfig, HomeModuleId,
-  Installments, Item, ItemOption, Prefs, Priority, RecurringExpense, RecurringExpenseState,
+  Installments, Item, ItemOption, Note, NoteChecklistItem, NoteColorId, Prefs, Priority,
+  RecurringExpense, RecurringExpenseState,
   RecurringExpenseStatus, RecurringFrequency, SavingsGoal, Transaction, TransactionType,
 } from './types';
 

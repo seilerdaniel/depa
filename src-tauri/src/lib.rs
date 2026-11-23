@@ -146,6 +146,27 @@ fn migrations() -> Vec<Migration> {
     ",
             kind: MigrationKind::Up,
         },
+Migration {
+            version: 9,
+            description: "create_notes_table",
+            sql: "
+              CREATE TABLE IF NOT EXISTS notes (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                checklistJson TEXT NOT NULL DEFAULT '[]',
+                isChecklist INTEGER NOT NULL DEFAULT 0,
+                color TEXT NOT NULL DEFAULT 'default',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                archived INTEGER NOT NULL DEFAULT 0,
+                tagsJson TEXT NOT NULL DEFAULT '[]',
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_notes_pinned_updated ON notes(pinned DESC, updatedAt DESC);
+            ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

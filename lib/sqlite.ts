@@ -25,11 +25,44 @@ export async function getDb(): Promise<Database> {
 
     const db = await Database.load(dbUrl);
 
-    // WAL permite lecturas concurrentes sin bloquear escrituras y busy_timeout
-    // evita que SQLITE_BUSY falle de inmediato ante contención en el pool.
+    // Configuración de rendimiento y concurrencia
     await db.execute('PRAGMA journal_mode = WAL;');
     await db.execute('PRAGMA synchronous = NORMAL;');
     await db.execute('PRAGMA busy_timeout = 5000;');
+
+    // 👇 CREACIÓN DE TABLAS (Restaurado y con la tabla de notas incluida)
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS items (
+        id TEXT PRIMARY KEY, name TEXT, category TEXT, subcategory TEXT, price REAL, 
+        priority TEXT, bought INTEGER, wishlist INTEGER, createdAt INTEGER, purchaseUrl TEXT, 
+        imageUrl TEXT, imageData TEXT, storeName TEXT, storeLocation TEXT, dimensions TEXT, 
+        installments TEXT, purchaseMonth TEXT, notes TEXT, brand TEXT, model TEXT, color TEXT, 
+        warranty TEXT, orderNumber TEXT
+      );
+    `);
+    
+    await db.execute(`CREATE TABLE IF NOT EXISTS categories (name TEXT PRIMARY KEY);`);
+    
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY, name TEXT, type TEXT, balance REAL, color TEXT, createdAt INTEGER
+      );
+    `);
+    
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS transactions (
+        id TEXT PRIMARY KEY, accountId TEXT, destinationAccountId TEXT, type TEXT, 
+        amount REAL, date INTEGER, category TEXT, notes TEXT, linkedItemId TEXT
+      );
+    `);
+
+    // 👇 Nueva tabla para que no falle "Mis Notas"
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS notes (
+        id TEXT PRIMARY KEY, title TEXT, content TEXT, checklist TEXT, isChecklist INTEGER, 
+        color TEXT, pinned INTEGER, archived INTEGER, tags TEXT, createdAt INTEGER, updatedAt INTEGER
+      );
+    `);
 
     return db;
   })().catch((error) => {
