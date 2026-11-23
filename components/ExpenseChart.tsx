@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { useFinance, usePrefs } from '@/state/AppProvider';
 import { money, toArs } from '@/lib/utils';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import { Icon } from './Icon'; // 👈 IMPORTANTE: Traemos el Icono
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
@@ -22,8 +23,6 @@ export function ExpenseChart() {
       return t.type === 'gasto' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
     });
 
-    // Agrupar por categoría. Todo se consolida en pesos para que un gasto en
-    // dólares no se sume como si fuera un peso.
     const grouped = currentMonthTx.reduce((acc, t) => {
       const cat = t.category || 'Sin categoría';
       const inArs = toArs(t.amount, currencyOf.get(t.accountId) ?? 'ARS', prefs.usdRate);
@@ -31,16 +30,22 @@ export function ExpenseChart() {
       return acc;
     }, {} as Record<string, number>);
 
-    // Convertir a array para Recharts
     return Object.entries(grouped)
       .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value); // Mayor gasto primero
+      .sort((a, b) => b.value - a.value);
   }, [accounts, transactions, prefs.usdRate]);
 
+  // 👇 NUEVO ESTADO VACÍO: Compacto y amigable
   if (data.length === 0) {
     return (
-      <div className="bg-surface border border-line rounded-3xl p-6 shadow-soft flex flex-col items-center justify-center h-[300px]">
-        <p className="text-sm text-muted italic text-center">No hay gastos registrados este mes.</p>
+      <div className="bg-surface border border-line rounded-3xl p-6 shadow-soft flex flex-col items-center justify-center min-h-[180px]">
+        <div className="w-12 h-12 bg-surface-2 rounded-full flex items-center justify-center mb-3 text-muted">
+          <Icon name="chart" size={24} />
+        </div>
+        <p className="text-sm font-bold text-ink">Sin gastos este mes</p>
+        <p className="text-xs text-muted mt-1 text-center max-w-[250px]">
+          Registrá un gasto en tus cuentas para ver el desglose por categoría acá.
+        </p>
       </div>
     );
   }
@@ -50,7 +55,6 @@ export function ExpenseChart() {
       <h3 className="text-base font-bold text-ink mb-6">Gastos del Mes por Categoría</h3>
       
       <div className="flex flex-col sm:flex-row items-center gap-6">
-        {/* Gráfico */}
         <div className="w-full sm:w-1/2 h-[200px]">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
@@ -76,7 +80,6 @@ export function ExpenseChart() {
           </ResponsiveContainer>
         </div>
 
-        {/* Leyenda */}
         <div className="w-full sm:w-1/2 flex flex-col gap-3">
           {data.map((entry, index) => (
             <div key={entry.name} className="flex items-center justify-between">

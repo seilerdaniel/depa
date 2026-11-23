@@ -31,7 +31,6 @@ import {
 
 export type Theme = 'light' | 'dark' | 'system';
 
-/** Misma clave que usa el script anti-FOUC de `app/layout.tsx`. */
 const THEME_STORAGE_KEY = 'depa.theme';
 
 // ==========================================
@@ -76,45 +75,20 @@ type Action =
   | { type: 'delete-account'; id: string }
   | { type: 'add-transaction'; transaction: Transaction }
   | { type: 'add-transactions-batch'; transactions: Transaction[] }
-  | {
-      /** Edición de metadatos: nunca toca monto, tipo ni cuentas. */
-      type: 'update-transaction';
-      transaction: Transaction;
-    }
+  | { type: 'update-transaction'; transaction: Transaction }
   | { type: 'delete-transaction'; id: string }
   | { type: 'add-savings-goal'; goal: SavingsGoal }
   | { type: 'update-savings-goal'; goal: SavingsGoal }
   | { type: 'delete-savings-goal'; id: string }
-  | {
-      type: 'contribute-goal';
-      goalId: string;
-      /** Positivo = aporte, negativo = retiro. */
-      delta: number;
-      /** Movimiento a registrar (null si no se vinculó cuenta). */
-      transaction: Transaction | null;
-    }
+  | { type: 'contribute-goal'; goalId: string; delta: number; transaction: Transaction | null }
   | { type: 'add-recurring'; expense: RecurringExpense }
   | { type: 'update-recurring'; expense: RecurringExpense }
   | { type: 'delete-recurring'; id: string }
-  | {
-      type: 'pay-recurring';
-      id: string;
-      /** Mes pagado en formato 'YYYY-MM'. */
-      paidMonth: string;
-      /** Movimiento a registrar (null si se pagó sin cuenta). */
-      transaction: Transaction | null;
-    }
+  | { type: 'pay-recurring'; id: string; paidMonth: string; transaction: Transaction | null }
   | { type: 'add-debt'; debt: Debt }
   | { type: 'update-debt'; debt: Debt }
   | { type: 'delete-debt'; id: string }
-  | {
-      type: 'pay-debt';
-      id: string;
-      /** Monto ya acotado al saldo restante. */
-      amount: number;
-      /** Movimiento a registrar (null si se abonó sin cuenta). */
-      transaction: Transaction | null;
-    };
+  | { type: 'pay-debt'; id: string; amount: number; transaction: Transaction | null };
 
 // ==========================================
 // SALDOS: aplicar / revertir movimientos
@@ -140,10 +114,6 @@ const revertFromBalances = (accounts: Account[], t: Transaction): Account[] => {
   return next;
 };
 
-/**
- * Deshace el gasto que creó la compra de un artículo: revierte el saldo y
- * elimina la transacción vinculada.
- */
 const detachLinkedPurchases = (s: AppState, itemId: string) => {
   const linked = s.transactions.filter(
     (t) => t.linkedItemId === itemId && t.type === 'gasto',
@@ -160,10 +130,6 @@ const detachLinkedPurchases = (s: AppState, itemId: string) => {
   };
 };
 
-/**
- * Al marcar una compra, la financiación necesita un mes de inicio para poder
- * calcular qué cuota va.
- */
 const withInstallmentStart = (item: Item): Item => {
   const inst = item.installments;
   if (!inst || inst.count < 1 || inst.amount <= 0 || inst.startMonth) return item;
@@ -172,7 +138,6 @@ const withInstallmentStart = (item: Item): Item => {
   return { ...item, installments: { ...inst, startMonth } };
 };
 
-/** Fecha límite de una meta: 'YYYY-MM-DD' o nada. */
 const normalizeDeadline = (value: string | null | undefined): string | null =>
   typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 
@@ -224,8 +189,6 @@ const reducer = (s: AppState, a: Action): AppState => {
           ? item.installments.amount
           : item.price;
 
-      // El artículo puede estar en USD y la cuenta en pesos (o al revés): el
-      // movimiento se registra en la moneda de la cuenta.
       const amount = convertCurrency(
         rawAmount,
         item.currency ?? 'ARS',
@@ -313,13 +276,11 @@ const reducer = (s: AppState, a: Action): AppState => {
     // ---------- FINANZAS ----------
     case 'add-account':
       return { ...s, accounts: [...s.accounts, a.account] };
-
     case 'update-account':
       return {
         ...s,
         accounts: s.accounts.map((acc) => (acc.id === a.account.id ? a.account : acc)),
       };
-
     case 'delete-account': {
       const affected = s.transactions.filter(
         (t) => t.accountId === a.id || t.destinationAccountId === a.id,
@@ -335,19 +296,14 @@ const reducer = (s: AppState, a: Action): AppState => {
         transactions: s.transactions.filter((t) => !affectedIds.has(t.id)),
       };
     }
-
     case 'add-transaction':
       return {
         ...s,
         accounts: applyToBalances(s.accounts, a.transaction),
         transactions: [a.transaction, ...s.transactions],
       };
-
     case 'add-transactions-batch': {
       if (a.transactions.length === 0) return s;
-
-      // Un solo dispatch: se agrega el neto por cuenta en vez de recorrer el
-      // array de cuentas una vez por movimiento.
       const deltas = new Map<string, number>();
       const bump = (id: string, delta: number) =>
         deltas.set(id, roundMoney((deltas.get(id) ?? 0) + delta));
@@ -362,7 +318,6 @@ const reducer = (s: AppState, a: Action): AppState => {
           bump(transaction.destinationAccountId, transaction.amount);
         }
       }
-
       return {
         ...s,
         accounts: s.accounts.map((account) => {
@@ -372,26 +327,23 @@ const reducer = (s: AppState, a: Action): AppState => {
         transactions: [...a.transactions, ...s.transactions],
       };
     }
-
     case 'update-transaction':
       return {
         ...s,
         transactions: s.transactions.map((t) =>
           t.id === a.transaction.id
             ? {
-                ...t,
-                category: a.transaction.category,
-                notes: a.transaction.notes,
-                date: a.transaction.date,
-              }
+              ...t,
+              category: a.transaction.category,
+              notes: a.transaction.notes,
+              date: a.transaction.date,
+            }
             : t,
         ),
       };
-
     case 'delete-transaction': {
       const transaction = s.transactions.find((t) => t.id === a.id);
       if (!transaction) return s;
-
       return {
         ...s,
         accounts: revertFromBalances(s.accounts, transaction),
@@ -402,16 +354,13 @@ const reducer = (s: AppState, a: Action): AppState => {
     // ---------- METAS DE AHORRO ----------
     case 'add-savings-goal':
       return { ...s, savingsGoals: [a.goal, ...s.savingsGoals] };
-
     case 'update-savings-goal':
       return {
         ...s,
         savingsGoals: s.savingsGoals.map((g) => (g.id === a.goal.id ? a.goal : g)),
       };
-
     case 'delete-savings-goal':
       return { ...s, savingsGoals: s.savingsGoals.filter((g) => g.id !== a.id) };
-
     case 'contribute-goal': {
       const goal = s.savingsGoals.find((g) => g.id === a.goalId);
       if (!goal || a.delta === 0) return s;
@@ -424,9 +373,7 @@ const reducer = (s: AppState, a: Action): AppState => {
             : g,
         ),
       };
-
       if (!a.transaction) return next;
-
       return {
         ...next,
         accounts: applyToBalances(next.accounts, a.transaction),
@@ -437,7 +384,6 @@ const reducer = (s: AppState, a: Action): AppState => {
     // ---------- GASTOS FIJOS ----------
     case 'add-recurring':
       return { ...s, recurringExpenses: [a.expense, ...s.recurringExpenses] };
-
     case 'update-recurring':
       return {
         ...s,
@@ -445,25 +391,19 @@ const reducer = (s: AppState, a: Action): AppState => {
           e.id === a.expense.id ? a.expense : e,
         ),
       };
-
     case 'delete-recurring':
       return {
         ...s,
         recurringExpenses: s.recurringExpenses.filter((e) => e.id !== a.id),
       };
-
     case 'pay-recurring': {
-      // Un único dispatch: el saldo, el movimiento y el mes pagado cambian
-      // juntos o no cambia nada.
       const next: AppState = {
         ...s,
         recurringExpenses: s.recurringExpenses.map((e) =>
           e.id === a.id ? { ...e, lastPaidMonth: a.paidMonth } : e,
         ),
       };
-
       if (!a.transaction) return next;
-
       return {
         ...next,
         accounts: applyToBalances(next.accounts, a.transaction),
@@ -471,41 +411,29 @@ const reducer = (s: AppState, a: Action): AppState => {
       };
     }
 
-    // ---------- DEUDAS Y COMPROMISOS ----------
+    // ---------- DEUDAS ----------
     case 'add-debt':
       return { ...s, debts: [a.debt, ...s.debts] };
-
     case 'update-debt':
       return {
         ...s,
         debts: s.debts.map((d) => (d.id === a.debt.id ? a.debt : d)),
       };
-
     case 'delete-debt':
       return { ...s, debts: s.debts.filter((d) => d.id !== a.id) };
-
     case 'pay-debt': {
       const debt = s.debts.find((d) => d.id === a.id);
       if (!debt || a.amount <= 0) return s;
 
-      // Un único dispatch: deuda, saldo y movimiento cambian juntos.
       const next: AppState = {
         ...s,
         debts: s.debts.map((d) =>
           d.id === a.id
-            ? {
-                ...d,
-                paidAmount: Math.min(
-                  d.totalAmount,
-                  roundMoney(d.paidAmount + a.amount),
-                ),
-              }
+            ? { ...d, paidAmount: Math.min(d.totalAmount, roundMoney(d.paidAmount + a.amount)) }
             : d,
         ),
       };
-
       if (!a.transaction) return next;
-
       return {
         ...next,
         accounts: applyToBalances(next.accounts, a.transaction),
@@ -562,7 +490,6 @@ export interface BackupExportData {
 }
 
 export interface BackupImportData {
-  /** Opcional a propósito: un JSON roto debe fallar con mensaje, no en tipos. */
   items?: unknown[];
   categories?: string[];
   prefs?: unknown;
@@ -588,9 +515,7 @@ export interface DataValue {
   deleteCategory: (name: string) => void;
   exportData: () => void;
   importData: (file: File) => void;
-  /** Respaldo local forzado (ignora el intervalo mínimo). */
   triggerManualLocalBackup: () => Promise<boolean>;
-  /** Restaura una copia automática por nombre de archivo. */
   restoreLocalBackup: (fileName: string) => Promise<boolean>;
 }
 
@@ -599,13 +524,8 @@ export interface PrefsValue {
   setPrefs: (patch: Partial<Prefs>) => void;
 }
 
-/**
- * Moneda en la que viene expresado el monto de un movimiento. Si se omite, se
- * asume la moneda de la cuenta de origen (comportamiento histórico).
- */
 export interface TransactionSource {
   currency?: Currency;
-  /** Impuestos/percepciones a sumar cuando la moneda de origen es USD. */
   taxPercent?: number;
 }
 
@@ -619,15 +539,8 @@ export interface FinanceValue {
   updateAccount: (account: Account) => boolean;
   deleteAccount: (id: string) => void;
   addTransaction: (draft: Omit<Transaction, 'id'>, source?: TransactionSource) => boolean;
-  /** Alta atómica de varios movimientos; devuelve cuántos se importaron. */
-  addTransactionsBatch: (
-    drafts: Array<Omit<Transaction, 'id'>>,
-    source?: TransactionSource,
-  ) => number;
-  updateTransaction: (
-    id: string,
-    patch: { category: string; notes: string; date: number },
-  ) => boolean;
+  addTransactionsBatch: (drafts: Array<Omit<Transaction, 'id'>>, source?: TransactionSource) => number;
+  updateTransaction: (id: string, patch: { category: string; notes: string; date: number }) => boolean;
   deleteTransaction: (id: string) => void;
   addSavingsGoal: (draft: Omit<SavingsGoal, 'id' | 'createdAt'>) => boolean;
   updateSavingsGoal: (goal: SavingsGoal) => boolean;
@@ -636,28 +549,11 @@ export interface FinanceValue {
   addRecurringExpense: (draft: Omit<RecurringExpense, 'id' | 'createdAt'>) => boolean;
   updateRecurringExpense: (expense: RecurringExpense) => boolean;
   deleteRecurringExpense: (id: string) => void;
-  /**
-   * Registra el pago del mes: movimiento (si hay cuenta) + `lastPaidMonth`
-   * en un solo dispatch.
-   */
-  payRecurringExpense: (
-    id: string,
-    accountId?: string | null,
-    customAmount?: number,
-  ) => boolean;
+  payRecurringExpense: (id: string, accountId?: string | null, customAmount?: number) => boolean;
   addDebt: (draft: Omit<Debt, 'id' | 'createdAt'>) => boolean;
   updateDebt: (debt: Debt) => boolean;
   deleteDebt: (id: string) => void;
-  /**
-   * Abono parcial (o total) de una deuda. Si hay cuenta, crea el gasto y
-   * descuenta el saldo en la misma operación.
-   */
-  payDebtInstallment: (
-    debtId: string,
-    amount: number,
-    accountId?: string | null,
-    customNote?: string,
-  ) => boolean;
+  payDebtInstallment: (debtId: string, amount: number, accountId?: string | null, customNote?: string) => boolean;
 }
 
 export interface UIValue {
@@ -749,6 +645,8 @@ export function usePurchasePayment(item: Pick<Item, 'id' | 'bought'>): string | 
 // ==========================================
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+
+  // FIX: Estados movidos adentro del componente
   const [toast, setToast] = useState<ToastState | null>(null);
   const [theme, setThemeState] = useState<Theme>('system');
   const [isCategoryManagerOpen, setCategoryManagerOpen] = useState(false);
@@ -759,9 +657,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setThemeState(nextTheme);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch {
-      // Modo privado o almacenamiento lleno: el tema sigue andando en memoria.
-    }
+    } catch { /* ignore */ }
   }, []);
 
   useEffect(() => {
@@ -770,34 +666,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (stored === 'light' || stored === 'dark' || stored === 'system') {
         setThemeState(stored);
       }
-    } catch {
-      // Sin acceso a localStorage nos quedamos con el tema del sistema.
-    }
+    } catch { /* ignore */ }
   }, []);
 
   // Timers y refs
   const toastTimer = useRef<number | null>(null);
   const announceTimer = useRef<number | null>(null);
   const imageCleanupTimers = useRef<Map<string, number>>(new Map());
-
-  // Marca que la hidratación inicial ya terminó
   const hydrated = useRef(false);
-
-  // Respaldo automático: arranque único y primer cambio ya contado
   const autoBackupStarted = useRef(false);
   const autoBackupHydrated = useRef(false);
-
-  // Debounce de prefs
   const prefsTimer = useRef<number | null>(null);
   const prefsPending = useRef<Prefs | null>(null);
-
-  // Espejo del estado para acciones estables
   const stateRef = useRef(state);
+
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
-  // Limpiar timers pendientes al desmontar
   useEffect(() => {
     const timers = imageCleanupTimers.current;
     return () => {
@@ -838,19 +724,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   // RESPALDO AUTOMÁTICO LOCAL
   // ==========================================
-  /**
-   * Único generador del payload de backup: lo comparten la exportación manual
-   * y los snapshots silenciosos, así nunca divergen.
-   */
   const buildBackupPayload = useCallback(async (): Promise<BackupExportData> => {
     const snapshot = stateRef.current;
-
-    // Las imágenes locales viajan como DataURL: la copia se puede restaurar
-    // incluso si los archivos originales ya no están en disco.
     const items = await Promise.all(
       snapshot.items.map(async (item) => {
         if (!item.imageData || !isLocalImageRef(item.imageData)) return item;
-
         const dataUrl = await readDiskImageAsDataUrl(item.imageData);
         return dataUrl ? { ...item, imageData: dataUrl } : item;
       }),
@@ -869,14 +747,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  /** Escribe un respaldo silencioso. Nunca informa ni interrumpe la UI. */
   const silentAutoBackup = useCallback(async () => {
     try {
-      // Chequeo barato antes de serializar: las fotos locales se leen por IPC
-      // y no tiene sentido pagar ese costo si todavía no toca respaldar.
       const [latest] = await listAutoBackups();
       if (latest && Date.now() - latest.timestamp < MIN_BACKUP_INTERVAL_MS) return;
-
       const payload = await buildBackupPayload();
       await runAutoBackup(JSON.stringify(payload));
     } catch (error) {
@@ -892,14 +766,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async function initDB() {
       const [items, categories, accounts, rawTransactions, savingsGoals, recurringExpenses, debts, prefs] =
         await Promise.all([
-          loadItems(),
-          loadCategories(),
-          loadAccounts(),
-          loadTransactions(),
-          loadSavingsGoals(),
-          loadRecurringExpenses(),
-          loadDebts(),
-          loadPrefs(),
+          loadItems(), loadCategories(), loadAccounts(), loadTransactions(),
+          loadSavingsGoals(), loadRecurringExpenses(), loadDebts(), loadPrefs(),
         ]);
 
       if (!mounted) return;
@@ -910,21 +778,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         saveCategories(categories).catch(console.error);
       }
 
-      // MIGRACIÓN 4.1: Base64 heredado → archivo en disco
       let loadedItems = items;
-
       if (isTauri()) {
         const migrated = await Promise.all(
           items.map(async (item) => {
             if (!item.imageData?.startsWith('data:image/')) return item;
-
             const stored = await persistImageToDisk(item.imageData, item.id);
             return stored === item.imageData ? item : { ...item, imageData: stored };
           }),
         );
-
         const changed = migrated.some((item, index) => item !== items[index]);
-
         if (changed) {
           loadedItems = migrated;
           saveItems(migrated).catch(console.error);
@@ -942,7 +805,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           savingsGoals,
           recurringExpenses,
           debts,
-          view: prefs.startView,
+          view: 'home', // FIX: Forzado a abrir siempre en Home
         },
       });
     }
@@ -954,7 +817,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Persistencia serializada en SQLite
   useEffect(() => {
     if (!state.ready) return;
-
     if (!hydrated.current) {
       hydrated.current = true;
       return;
@@ -967,7 +829,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         accounts: state.accounts,
         savingsGoals: state.savingsGoals,
         recurringExpenses: state.recurringExpenses,
-        debts: state.debts,
+        debts: state.debts, // FIX: Agregado a las dependencias del guardado
         transactions: state.transactions,
       });
 
@@ -977,68 +839,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     })();
   }, [
-    state.items,
-    state.categories,
-    state.accounts,
-    state.transactions,
-    state.savingsGoals,
-    state.recurringExpenses,
-    state.ready,
-    showToast,
+    state.items, state.categories, state.accounts, state.transactions,
+    state.savingsGoals, state.recurringExpenses, state.debts, // FIX: Dependencia de debts
+    state.ready, showToast,
   ]);
 
-  // Respaldo automático de arranque: 3 s para no competir con la hidratación.
+  // Respaldo automático de arranque: 3s
   useEffect(() => {
     if (!state.ready || autoBackupStarted.current) return;
-
     if (!isTauri()) {
       autoBackupStarted.current = true;
       return;
     }
-
     const timer = window.setTimeout(() => {
-      // La marca se pone al disparar: así un remount de StrictMode no lo cancela.
       autoBackupStarted.current = true;
       void silentAutoBackup();
     }, 3000);
-
     return () => window.clearTimeout(timer);
   }, [state.ready, silentAutoBackup]);
 
-  // Respaldo con debounce: 15 s después del último cambio persistido.
-  // `runAutoBackup` aplica además el mínimo de 30 minutos entre copias.
+  // Respaldo con debounce: 15s
   useEffect(() => {
     if (!state.ready || !isTauri()) return;
-
-    // El primer render post-hidratación no cuenta como "cambio".
     if (!autoBackupHydrated.current) {
       autoBackupHydrated.current = true;
       return;
     }
-
-    const timer = window.setTimeout(() => {
-      void silentAutoBackup();
-    }, 15_000);
-
+    const timer = window.setTimeout(() => { void silentAutoBackup(); }, 15_000);
     return () => window.clearTimeout(timer);
   }, [
-    state.items,
-    state.categories,
-    state.accounts,
-    state.transactions,
-    state.savingsGoals,
-    state.recurringExpenses,
-    state.ready,
-    silentAutoBackup,
+    state.items, state.categories, state.accounts, state.transactions,
+    state.savingsGoals, state.recurringExpenses, state.debts, state.ready, silentAutoBackup,
   ]);
 
   // Debounce de Prefs en SQLite
   useEffect(() => {
     if (!state.ready) return;
-
     prefsPending.current = state.prefs;
     if (prefsTimer.current !== null) window.clearTimeout(prefsTimer.current);
-
     prefsTimer.current = window.setTimeout(() => {
       prefsTimer.current = null;
       if (prefsPending.current) {
@@ -1046,7 +884,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         prefsPending.current = null;
       }
     }, 300);
-
     return () => {
       if (prefsTimer.current !== null) {
         window.clearTimeout(prefsTimer.current);
@@ -1055,7 +892,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [state.prefs, state.ready]);
 
-  // Flush al cerrar / ocultar la ventana
+  // Flush al cerrar / ocultar ventana
   useEffect(() => {
     const flush = () => {
       if (prefsPending.current) {
@@ -1066,7 +903,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
     };
-
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -1080,18 +916,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   useEffect(() => {
     const root = document.documentElement;
-
     const apply = () => {
-      const isDark =
-        theme === 'dark' ||
-        (theme === 'system' &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches);
+      const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       root.classList.toggle('dark', isDark);
       root.style.colorScheme = isDark ? 'dark' : 'light';
     };
-
     apply();
-
     if (theme === 'system') {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
       mq.addEventListener('change', apply);
@@ -1100,18 +930,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   // ==========================================
-  // SERVICE WORKER (Solo web, bloqueado en Tauri)
+  // SERVICE WORKER (Web)
   // ==========================================
   useEffect(() => {
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) return;
     if (!('serviceWorker' in navigator)) return;
-
     const register = () => {
-      navigator.serviceWorker
-        .register('/sw.js')
-        .catch((err) => console.warn('SW registration failed', err));
+      navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed', err));
     };
-
     window.addEventListener('load', register);
     return () => window.removeEventListener('load', register);
   }, []);
@@ -1140,7 +966,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const previous = stateRef.current.items.find((i) => i.id === item.id);
     dispatch({ type: 'update', item });
 
-    // Si reemplazó o quitó una foto local en disco, eliminamos la anterior
     if (
       isTauri() &&
       previous?.imageData &&
@@ -1161,7 +986,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     dispatch({ type: 'remove', id });
 
-    // Programamos la limpieza de la imagen en disco una vez vencida la ventana de Deshacer
     if (isTauri() && removed.imageData && isLocalImageRef(removed.imageData)) {
       const imageRef = removed.imageData;
       const timerId = window.setTimeout(() => {
@@ -1259,7 +1083,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [announce, showToast]);
 
   const setPrefs = useCallback<PrefsValue['setPrefs']>((patch) => {
-    // La cotización nunca puede quedar en 0 o NaN: rompería todo consolidado.
     dispatch({
       type: 'set-prefs',
       patch: patch.usdRate === undefined ? patch : { ...patch, usdRate: normalizeUsdRate(patch.usdRate) },
@@ -1356,8 +1179,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const balance = Number(account.balance);
 
-    // Cambiar la moneda reinterpretaría todo el historial de la cuenta: sólo
-    // se permite mientras no tenga movimientos.
     const hasMovements = stateRef.current.transactions.some(
       (t) => t.accountId === account.id || t.destinationAccountId === account.id,
     );
@@ -1374,10 +1195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         currency,
         color: normalizeLabel(account.color, 20) || current.color,
         balance: Number.isFinite(balance) ? roundMoney(balance) : current.balance,
-        // Al dejar de ser tarjeta los días dejan de existir: se limpian a null
-        // (no `undefined`) para que SQLite no conserve el valor anterior.
-        closingDay:
-          account.type === 'tarjeta' ? normalizeBillingDay(account.closingDay) : null,
+        closingDay: account.type === 'tarjeta' ? normalizeBillingDay(account.closingDay) : null,
         dueDay: account.type === 'tarjeta' ? normalizeBillingDay(account.dueDay) : null,
       },
     });
@@ -1411,8 +1229,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const accountCurrency = account.currency ?? 'ARS';
 
-    // El monto llega en la moneda declarada por el formulario (por defecto, la
-    // de la cuenta) y se guarda siempre en la moneda de la cuenta.
     const amount = convertCurrency(
       Number(draft.amount),
       source?.currency ?? accountCurrency,
@@ -1429,9 +1245,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const destination = accounts.find((a) => a.id === draft.destinationAccountId);
       if (!destination) return false;
-
-      // Una transferencia mueve un único monto: origen y destino deben compartir
-      // moneda. Cambiar de moneda es una operación de cambio, no una transferencia.
       if ((destination.currency ?? 'ARS') !== accountCurrency) return false;
 
       destinationAccountId = draft.destinationAccountId;
@@ -1479,11 +1292,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (draft.type === 'transferencia') {
         if (!draft.destinationAccountId) continue;
         if (draft.destinationAccountId === draft.accountId) continue;
-
         const destination = byId.get(draft.destinationAccountId);
         if (!destination) continue;
         if ((destination.currency ?? 'ARS') !== accountCurrency) continue;
-
         destinationAccountId = draft.destinationAccountId;
       } else if (draft.type !== 'ingreso' && draft.type !== 'gasto') {
         continue;
@@ -1511,7 +1322,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return valid.length;
   }, [announce, showToast]);
 
-  const updateTransaction = useCallback<FinanceValue['updateTransaction']>((id, patch) => {    const current = stateRef.current.transactions.find((t) => t.id === id);
+  const updateTransaction = useCallback<FinanceValue['updateTransaction']>((id, patch) => {
+    const current = stateRef.current.transactions.find((t) => t.id === id);
     if (!current) return false;
 
     dispatch({
@@ -1621,8 +1433,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const account = current.accounts.find((a) => a.id === accountId);
         if (!account) return false;
 
-        // Las metas se llevan en pesos: si la cuenta es en USD, el aporte se
-        // registra convertido para que el saldo siga siendo coherente.
         const accountAmount = convertCurrency(
           effective,
           'ARS',
@@ -1692,7 +1502,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!name) return false;
     if (list.some((e) => e.id !== expense.id && sameText(e.name, name))) return false;
 
-    // Normalizar acá evita que un formulario mal tipado ensucie la base.
     const next = normalizeRecurringExpense({
       ...current,
       ...expense,
@@ -1721,14 +1530,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const expense = current.recurringExpenses.find((e) => e.id === id);
       if (!expense) return false;
 
-      // La boleta real puede diferir del estimado (luz, gas, agua).
       const raw = Number(customAmount);
       const requested = roundMoney(
         Number.isFinite(raw) && raw > 0 ? raw : expense.amount,
       );
       if (!Number.isFinite(requested) || requested <= 0) return false;
 
-      // `undefined` = usar la cuenta sugerida; `null` = pagar sin cuenta.
       const targetAccount = accountId === undefined ? expense.accountId : accountId;
 
       let transaction: Transaction | null = null;
@@ -1736,9 +1543,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const account = current.accounts.find((a) => a.id === targetAccount);
         if (!account) return false;
 
-        // El monto del servicio está en su moneda; el gasto se debita en la
-        // moneda de la cuenta. Un servicio USD pagado desde pesos suma la
-        // cotización y las percepciones configuradas.
         const amount = convertCurrency(
           requested,
           expense.currency ?? 'ARS',
@@ -1816,7 +1620,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const debt = current.debts.find((d) => d.id === debtId);
       if (!debt) return false;
 
-      // Nunca se abona más de lo que falta: el saldo restante es el techo.
       const remaining = roundMoney(debt.totalAmount - debt.paidAmount);
       if (remaining <= 0) return false;
 
@@ -1831,7 +1634,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const account = current.accounts.find((a) => a.id === accountId);
         if (!account) return false;
 
-        // La deuda vive en su moneda; la cuenta se debita en la suya.
         const converted = convertCurrency(
           applied,
           debt.currency ?? 'ARS',
@@ -1841,9 +1643,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!Number.isFinite(converted) || converted <= 0) return false;
 
         const creditor = debt.creditor ? ` (${debt.creditor})` : '';
-        const note =
-          normalizeLabel(customNote, 120) ||
-          `Pago deuda: ${debt.title}${creditor}`;
+        const note = normalizeLabel(customNote, 120) || `Pago deuda: ${debt.title}${creditor}`;
 
         transaction = {
           id: createId(),
@@ -1861,9 +1661,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dispatch({ type: 'pay-debt', id: debtId, amount: applied, transaction });
 
       const settled = roundMoney(debt.paidAmount + applied) >= debt.totalAmount;
-      announce(
-        settled ? `Deuda ${debt.title} saldada` : `Abono de ${debt.title} registrado`,
-      );
+      announce(settled ? `Deuda ${debt.title} saldada` : `Abono de ${debt.title} registrado`);
       showToast(settled ? 'Deuda saldada por completo' : 'Abono registrado');
       return true;
     },
@@ -1876,7 +1674,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const exportData = useCallback<DataValue['exportData']>(() => {
     void (async () => {
       const data = await buildBackupPayload();
-
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1888,7 +1685,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })();
   }, [buildBackupPayload, showToast]);
 
-  /** Misma validación para archivo importado y para copia local restaurada. */
   const importPayload = useCallback(async (raw: unknown): Promise<boolean> => {
     try {
       const parsed = (raw ?? {}) as BackupImportData;
@@ -1910,7 +1706,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const importedItems = await Promise.all(
         validItems.map(async (item) => {
           if (!item.imageData?.startsWith('data:image/')) return item;
-
           const stored = await persistImageToDisk(item.imageData, item.id);
           return stored === item.imageData ? item : { ...item, imageData: stored };
         }),
@@ -1934,15 +1729,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .map((entry: unknown) => normalizeSavingsGoal(entry))
         .filter((g: SavingsGoal | null): g is SavingsGoal => g !== null);
 
-      // Backups viejos no traen la clave: se importa vacío, sin fallar.
-      const rawRecurring = Array.isArray(parsed.recurringExpenses)
-        ? parsed.recurringExpenses
-        : [];
+      const rawRecurring = Array.isArray(parsed.recurringExpenses) ? parsed.recurringExpenses : [];
       const validRecurring = rawRecurring
         .map((entry: unknown) => normalizeRecurringExpense(entry))
         .filter((e: RecurringExpense | null): e is RecurringExpense => e !== null);
 
-      // Backups viejos no traen deudas: fallback vacío.
       const rawDebts = Array.isArray(parsed.debts) ? parsed.debts : [];
       const validDebts = rawDebts
         .map((entry: unknown) => normalizeDebt(entry))
@@ -1965,34 +1756,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         },
       });
 
-      // Guardamos también las preferencias importadas en SQLite
       void savePrefs(nextPrefs);
 
-      // Limpiar imágenes locales que pertenecían a artículos anteriores y ya no se usan
       if (isTauri()) {
         const nextRefs = new Set(
           importedItems.map((i) => i.imageData).filter((ref): ref is string => Boolean(ref)),
         );
         for (const oldItem of previousItems) {
-          if (
-            oldItem.imageData &&
-            isLocalImageRef(oldItem.imageData) &&
-            !nextRefs.has(oldItem.imageData)
-          ) {
+          if (oldItem.imageData && isLocalImageRef(oldItem.imageData) && !nextRefs.has(oldItem.imageData)) {
             void deleteDiskImage(oldItem.imageData).catch(console.warn);
           }
         }
       }
 
-      showToast(
-        `Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`,
-      );
+      showToast(`Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`);
       dispatch({ type: 'set-view', view: 'list' });
       return true;
     } catch (err: unknown) {
-      const message = err instanceof Error
-        ? err.message
-        : 'Error al leer el archivo. Asegúrate de que sea un backup válido.';
+      const message = err instanceof Error ? err.message : 'Error al leer el archivo. Asegúrate de que sea un backup válido.';
       showToast(message);
       return false;
     }
@@ -2013,58 +1794,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     reader.readAsText(file);
   }, [importPayload, showToast]);
 
-  const triggerManualLocalBackup = useCallback<DataValue['triggerManualLocalBackup']>(
-    async () => {
-      try {
-        const payload = await buildBackupPayload();
-        const result = await runAutoBackup(JSON.stringify(payload), { force: true });
-
-        if (result.created) {
-          showToast('Respaldo local guardado');
-          return true;
-        }
-      } catch (error) {
-        console.warn('Respaldo manual fallido.', error);
+  const triggerManualLocalBackup = useCallback<DataValue['triggerManualLocalBackup']>(async () => {
+    try {
+      const payload = await buildBackupPayload();
+      const result = await runAutoBackup(JSON.stringify(payload), { force: true });
+      if (result.created) {
+        showToast('Respaldo local guardado');
+        return true;
       }
+    } catch (error) {
+      console.warn('Respaldo manual fallido.', error);
+    }
+    showToast('No se pudo guardar el respaldo local.');
+    return false;
+  }, [buildBackupPayload, showToast]);
 
-      showToast('No se pudo guardar el respaldo local.');
+  const restoreLocalBackup = useCallback<DataValue['restoreLocalBackup']>(async (fileName) => {
+    const content = await readAutoBackupContent(fileName);
+    if (!content) {
+      showToast('No se pudo leer la copia seleccionada.');
       return false;
-    },
-    [buildBackupPayload, showToast],
-  );
-
-  const restoreLocalBackup = useCallback<DataValue['restoreLocalBackup']>(
-    async (fileName) => {
-      const content = await readAutoBackupContent(fileName);
-
-      if (!content) {
-        showToast('No se pudo leer la copia seleccionada.');
-        return false;
-      }
-
-      try {
-        return await importPayload(JSON.parse(content));
-      } catch {
-        showToast('La copia seleccionada está dañada.');
-        return false;
-      }
-    },
-    [importPayload, showToast],
-  );
+    }
+    try {
+      return await importPayload(JSON.parse(content));
+    } catch {
+      showToast('La copia seleccionada está dañada.');
+      return false;
+    }
+  }, [importPayload, showToast]);
 
   // ==========================================
   // VALORES DE CADA CONTEXTO
   // ==========================================
   const toastValue = useMemo<ToastValue>(() => ({
-    toast,
-    showToast,
-    hideToast,
-    announce,
+    toast, showToast, hideToast, announce,
   }), [toast, showToast, hideToast, announce]);
 
   const prefsValue = useMemo<PrefsValue>(() => ({
-    prefs: state.prefs,
-    setPrefs,
+    prefs: state.prefs, setPrefs,
   }), [state.prefs, setPrefs]);
 
   const financeValue = useMemo<FinanceValue>(() => ({

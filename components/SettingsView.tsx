@@ -5,10 +5,40 @@ import { useData, usePrefs, useUI } from '@/state/AppProvider';
 import { 
   HOME_MODULES, 
   HOME_LAYOUT_OPTIONS, 
-  START_VIEW_OPTIONS, 
   ITEM_FIELD_OPTIONS 
 } from '@/lib/config';
 import { Icon } from './Icon';
+
+// 👇 NUEVO COMPONENTE: Miniaturas visuales para los layouts
+function LayoutPreview({ type, isActive }: { type: string, isActive: boolean }) {
+  const colorClass = isActive ? 'bg-accent/40' : 'bg-line-strong';
+  
+  if (type === 'cards-lg') {
+    return (
+      <div className="flex gap-1.5 h-10 w-full mb-3">
+        <div className={`flex-1 rounded-md ${colorClass}`} />
+        <div className={`flex-1 rounded-md ${colorClass}`} />
+      </div>
+    );
+  }
+  if (type === 'cards-sm') {
+    return (
+      <div className="grid grid-cols-3 gap-1.5 h-10 w-full mb-3">
+        <div className={`rounded-md ${colorClass}`} />
+        <div className={`rounded-md ${colorClass}`} />
+        <div className={`rounded-md ${colorClass}`} />
+      </div>
+    );
+  }
+  // list
+  return (
+    <div className="flex flex-col gap-1.5 h-10 w-full mb-3 justify-center">
+      <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
+      <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
+      <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
+    </div>
+  );
+}
 
 export function SettingsView() {
   const { exportData, importData } = useData();
@@ -61,7 +91,7 @@ export function SettingsView() {
           Volver al Inicio
         </button>
         <h1 className="text-2xl font-bold text-ink tracking-tight">Configuración</h1>
-        <p className="text-sm text-muted mt-1">Apariencia, módulos del inicio, presupuesto y copias de seguridad.</p>
+        <p className="text-sm text-muted mt-1">Apariencia, módulos del inicio y copias de seguridad.</p>
       </div>
 
       {/* Tabs Navigation */}
@@ -101,15 +131,6 @@ export function SettingsView() {
               
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Tu Nombre</label>
-                  <input
-                    type="text"
-                    value={prefs.userName || ''}
-                    onChange={(e) => setPrefs({ userName: e.target.value })}
-                    className="w-full bg-surface-2 border border-line rounded-xl px-4 py-2.5 text-ink outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
                   <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Moneda</label>
                   <select
                     value={prefs.currency || 'ARS'}
@@ -120,35 +141,16 @@ export function SettingsView() {
                     <option value="USD">Dólar (US$)</option>
                   </select>
                 </div>
-              </div>
-
-              <div className="mb-6">
-                <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Pantalla Inicial al Abrir DEPA</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {START_VIEW_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      onClick={() => setPrefs({ startView: opt.id })}
-                      className={`flex flex-col items-start p-3 rounded-xl border-2 transition-all text-left ${
-                        prefs.startView === opt.id ? 'border-accent bg-accent-soft/30' : 'border-line hover:border-line-strong'
-                      }`}
-                    >
-                      <span className="text-sm font-bold text-ink">{opt.label}</span>
-                      <span className="text-[0.65rem] text-muted mt-0.5">{opt.hint}</span>
-                    </button>
-                  ))}
+                <div>
+                  <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Presupuesto Límite</label>
+                  <input
+                    type="number"
+                    value={prefs.budget || ''}
+                    onChange={(e) => setPrefs({ budget: e.target.value ? Number(e.target.value) : null })}
+                    placeholder="Sin límite configurado"
+                    className="w-full bg-surface-2 border border-line rounded-xl px-4 py-2.5 text-ink outline-none focus:border-accent"
+                  />
                 </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Presupuesto Límite de Compras</label>
-                <input
-                  type="number"
-                  value={prefs.budget || ''}
-                  onChange={(e) => setPrefs({ budget: e.target.value ? Number(e.target.value) : null })}
-                  placeholder="Sin límite configurado"
-                  className="w-full bg-surface-2 border border-line rounded-xl px-4 py-2.5 text-ink outline-none focus:border-accent"
-                />
               </div>
             </section>
           </>
@@ -170,7 +172,8 @@ export function SettingsView() {
                       prefs.homeLayout === layout.id ? 'border-accent bg-accent-soft/20' : 'border-line hover:border-line-strong'
                     }`}
                   >
-                    <div className={`w-full h-10 rounded-md mb-3 ${prefs.homeLayout === layout.id ? 'bg-accent/30' : 'bg-line'}`}></div>
+                    {/* 👇 Usamos el nuevo componente visual */}
+                    <LayoutPreview type={layout.id} isActive={prefs.homeLayout === layout.id} />
                     <span className="text-sm font-bold text-ink block">{layout.label}</span>
                     <span className="text-[0.65rem] text-muted block mt-1">{layout.hint}</span>
                   </button>

@@ -9,10 +9,6 @@ import { ViewTabs } from './ViewTabs';
 const budgetFormatter = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 const formatBudget = (value: number) => budgetFormatter.format(value);
 
-/**
- * Panel superior de Mis Compras: métricas, presupuesto, pestañas internas
- * y acceso a "Nueva Compra".
- */
 export function PurchasesPanel() {
   const { items } = useData();
   const { prefs, setPrefs } = usePrefs();
@@ -80,6 +76,7 @@ export function PurchasesPanel() {
 
   return (
     <section className="overflow-hidden rounded-3xl border border-line bg-surface shadow-soft">
+      {/* MÉTRICAS */}
       <div className="grid grid-cols-2 divide-y divide-line sm:grid-cols-4 sm:divide-x sm:divide-y-0">
         <Stat
           label="Pendiente"
@@ -105,21 +102,14 @@ export function PurchasesPanel() {
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line bg-surface-2/50 p-3.5">
-        <div className="flex min-w-[220px] flex-1 items-center gap-3">
-          <label
-            htmlFor="purchases-budget"
-            className="whitespace-nowrap text-xs font-bold uppercase tracking-wider text-muted"
-          >
-            Gastado:
-          </label>
-          <div className="relative max-w-[200px] flex-1">
-            <span
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted"
-              aria-hidden="true"
-            >
-              $
-            </span>
+      {/* BARRA DE PRESUPUESTO */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line bg-surface-2/50 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs font-bold uppercase tracking-wider text-muted">
+            Presupuesto:
+          </span>
+          <div className="flex items-center rounded-xl border border-line bg-surface px-3 py-1.5 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent transition-all">
+            <span className="text-sm font-bold text-muted mr-1">$</span>
             <input
               id="purchases-budget"
               type="text"
@@ -135,7 +125,7 @@ export function PurchasesPanel() {
                   event.currentTarget.blur();
                 }
               }}
-              className="min-h-[38px] w-full rounded-xl border border-line-strong bg-surface pl-7 pr-3 text-sm tabular-nums text-ink focus:border-accent focus:outline-none"
+              className="w-28 bg-transparent text-sm font-bold tabular-nums text-ink outline-none placeholder:font-normal"
             />
           </div>
           <p
@@ -161,10 +151,6 @@ export function PurchasesPanel() {
           <div className="flex w-full min-w-[150px] items-center gap-3 sm:w-auto">
             <div
               role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(percent)}
-              aria-label="Consumo del presupuesto de compras"
               className="relative h-2 flex-1 overflow-hidden rounded-full bg-surface-3"
             >
               <span
@@ -185,20 +171,8 @@ export function PurchasesPanel() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line bg-surface-2/30 px-4 py-2 text-[0.7rem] text-muted">
-        <span>
-          Comprado:{' '}
-          <span className="font-bold tabular-nums text-ink">{money(summary.boughtTotal)}</span>
-          {budget !== null && <span> de {money(budget)}</span>}
-        </span>
-        <span>
-          Comprometido:{' '}
-          <span className="font-bold tabular-nums text-ink">{money(summary.grand)}</span>
-          <span> (incluye pendientes)</span>
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3.5">
+      {/* TABS Y BOTÓN NUEVA COMPRA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface px-4 py-3">
         <ViewTabs />
         <button
           type="button"
@@ -213,19 +187,8 @@ export function PurchasesPanel() {
   );
 }
 
-function Stat({
-  label,
-  value,
-  meta,
-  tone,
-}: {
-  label: string;
-  value: string;
-  meta: string;
-  tone?: 'accent' | 'medium';
-}) {
+function Stat({ label, value, meta, tone }: { label: string; value: string; meta: string; tone?: 'accent' | 'medium' }) {
   const toneText = tone === 'accent' ? 'text-accent' : tone === 'medium' ? 'text-medium' : 'text-ink';
-
   return (
     <article className="flex flex-col justify-center p-4 sm:p-5">
       <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">{label}</p>
