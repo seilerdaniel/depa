@@ -5,7 +5,7 @@ use tauri_plugin_sql::{Migration, MigrationKind};
 const DB_NAME: &str = "depa_data.db";
 
 /// Esquema inicial y migraciones incrementales.
-/// NUNCA edites una migración ya publicada (`version: 1` o `version: 2`):
+/// NUNCA edites una migración ya publicada (`version: 1`..`version: 9`):
 /// `sqlx` valida el checksum en `_sqlx_migrations` y rompería bases existentes.
 fn migrations() -> Vec<Migration> {
     vec![
@@ -146,7 +146,7 @@ fn migrations() -> Vec<Migration> {
     ",
             kind: MigrationKind::Up,
         },
-Migration {
+        Migration {
             version: 9,
             description: "create_notes_table",
             sql: "
@@ -167,14 +167,102 @@ Migration {
             ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 10,
+            description: "create_pantry_and_grocery_receipts",
+            sql: "
+              CREATE TABLE IF NOT EXISTS pantry_items (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                aisle TEXT NOT NULL DEFAULT 'almacen',
+                status TEXT NOT NULL DEFAULT 'falta',
+                quantity REAL NOT NULL DEFAULT 1,
+                unit TEXT NOT NULL DEFAULT 'un',
+                netContent REAL,
+                healthProfile TEXT NOT NULL DEFAULT 'basico',
+                dealType TEXT NOT NULL DEFAULT 'normal',
+                regularPrice REAL NOT NULL DEFAULT 0,
+                unitPrice REAL NOT NULL DEFAULT 0,
+                lastPaidPrice REAL,
+                bestPrice REAL,
+                bestPriceStore TEXT NOT NULL DEFAULT '',
+                preferredStore TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                updatedAt INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_pantry_status_aisle ON pantry_items(status, aisle);
+
+              CREATE TABLE IF NOT EXISTS grocery_receipts (
+                id TEXT PRIMARY KEY,
+                store TEXT NOT NULL,
+                date INTEGER NOT NULL,
+                accountId TEXT,
+                transactionId TEXT,
+                subtotalRegular REAL NOT NULL DEFAULT 0,
+                subtotalAfterItemDeals REAL NOT NULL DEFAULT 0,
+                extraDiscount REAL NOT NULL DEFAULT 0,
+                totalPaid REAL NOT NULL DEFAULT 0,
+                totalSaved REAL NOT NULL DEFAULT 0,
+                healthySpend REAL NOT NULL DEFAULT 0,
+                basicSpend REAL NOT NULL DEFAULT 0,
+                treatSpend REAL NOT NULL DEFAULT 0,
+                itemsJson TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '',
+                createdAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_grocery_receipts_date ON grocery_receipts(date DESC);
+            ",
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 11,
+            description: "create_task_lists_tasks_and_habits_tables",
+            sql: "
+              CREATE TABLE IF NOT EXISTS task_lists (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT 'accent',
+                createdAt INTEGER NOT NULL
+              );
+
+              CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY,
+                listId TEXT NOT NULL,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                dueDate TEXT,
+                completed INTEGER NOT NULL DEFAULT 0,
+                important INTEGER NOT NULL DEFAULT 0,
+                subtasksJson TEXT NOT NULL DEFAULT '[]',
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_tasks_list_completed ON tasks(listId, completed);
+
+              CREATE TABLE IF NOT EXISTS habits (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                color TEXT NOT NULL DEFAULT 'accent',
+                frequencyMode TEXT NOT NULL DEFAULT 'daily',
+                daysOfWeekJson TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+                weeklyTarget INTEGER NOT NULL DEFAULT 4,
+                completedDatesJson TEXT NOT NULL DEFAULT '[]',
+                archived INTEGER NOT NULL DEFAULT 0,
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_habits_archived ON habits(archived);
+            ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // Sistema de archivos: necesario para guardar las fotos en
-        // `%LOCALAPPDATA%/<app>/images/` en lugar de inflar SQLite con Base64.
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -185,16 +273,9 @@ pub fn run() {
                 )?;
             }
 
-            // La URL de migración debe ser byte a byte igual a la que usa
-            // `lib/sqlite.ts`, porque plugin-sql busca las migraciones por la cadena
-            // exacta recibida en `Database.load`. En Windows `Path::display()` usa
-            // `\`, así que normalizamos a `/` igual que el lado JavaScript.
             let db_path = app.path().app_local_data_dir()?.join(DB_NAME);
             let db_url = format!("sqlite:{}", db_path.to_string_lossy().replace('\\', "/"));
 
-            // plugin-sql sólo hace `create_dir_all` sobre `app_config_dir`, no sobre
-            // `app_local_data_dir`. Si el directorio no existe, SQLite no puede crear
-            // el archivo y falla con "unable to open database file".
             if let Some(parent) = db_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }

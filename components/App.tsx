@@ -16,24 +16,24 @@ import { SettingsModal } from './SettingsModal';
 import { SettingsView } from './SettingsView';
 import { BuyItemModal } from './BuyItemModal';
 import { ErrorBoundary } from './ErrorBoundary';
+import { TasksSection } from './TasksSection';
+import { HabitsSection } from './HabitsSection';
 import { Icon } from './Icon';
 
-// Los imports dinámicos van AFUERA del componente para evaluarse UNA sola vez.
 const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
   loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando...</p>,
   ssr: false,
 });
 
 const Dashboard = dynamic(() => import('./Dashboard').then((mod) => mod.Dashboard), {
-  loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando dashboard...</p>,
+  loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Dashboard...</p>,
   ssr: false,
 });
 
-// Finanzas arrastra recharts (ExpenseChart) y no debe pesar en el chunk inicial.
 const FinanceDashboard = dynamic(
   () => import('./FinanceDashboard').then((mod) => mod.FinanceDashboard),
   {
-    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando finanzas...</p>,
+    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Finanzas...</p>,
     ssr: false,
   },
 );
@@ -41,12 +41,35 @@ const FinanceDashboard = dynamic(
 const NotesSection = dynamic(
   () => import('./NotesSection').then((mod) => mod.default),
   {
-    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando notas...</p>,
+    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Notas...</p>,
     ssr: false,
   },
 );
 
-// Un único dueño para las vistas que viven dentro de "Mis Compras".
+const WorkoutSection = dynamic(
+  () => import('./WorkoutSection').then((mod) => mod.WorkoutSection),
+  {
+    loading: () => (
+      <p className="p-4 text-center text-sm text-muted animate-pulse">
+        Cargando Entrenamiento en Casa...
+      </p>
+    ),
+    ssr: false,
+  },
+);
+
+const GrocerySection = dynamic(
+  () => import('./GrocerySection').then((mod) => mod.GrocerySection),
+  {
+    loading: () => (
+      <p className="p-4 text-center text-sm text-muted animate-pulse">
+        Cargando Mi Hogar...
+      </p>
+    ),
+    ssr: false,
+  },
+);
+
 const PURCHASE_VIEWS: readonly View[] = ['list', 'wishlist', 'moodboard', 'dashboard', 'history'];
 
 function ModuleHeader({
@@ -102,9 +125,6 @@ function Shell() {
     setEditingItem(null);
   }, [view, setEditingItem]);
 
-  // ==========================================
-  // ATAJOS DE TECLADO (escritorio)
-  // ==========================================
   useEffect(() => {
     const isTyping = (target: EventTarget | null): boolean => {
       if (!(target instanceof HTMLElement)) return false;
@@ -241,7 +261,9 @@ function Shell() {
             </div>
           </ErrorBoundary>
         )}
+
         {view === 'settings' && <SettingsView />}
+
         {view === 'finance' && (
           <ErrorBoundary key={view}>
             <ModuleHeader
@@ -271,6 +293,50 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <NotesSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'hogar' && (
+          <ErrorBoundary key={view}>
+            <ModuleHeader
+              title="Mi Hogar"
+              subtitle="Lista de súper, despensa, ahorro en ofertas y control saludable."
+              onBack={() => setView('home')}
+            />
+            <GrocerySection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'tareas' && (
+          <ErrorBoundary key={view}>
+            <ModuleHeader
+              title="Mis Tareas"
+              subtitle="Listas, vencimientos, subtareas y pendientes diarios."
+              onBack={() => setView('home')}
+            />
+            <TasksSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'habitos' && (
+          <ErrorBoundary key={view}>
+            <ModuleHeader
+              title="Mis Hábitos"
+              subtitle="Rutinas diarias o semanales, rachas y mapa de constancia."
+              onBack={() => setView('home')}
+            />
+            <HabitsSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'entrenamiento' && (
+          <ErrorBoundary key={view}>
+            <ModuleHeader
+              title="Entrenamiento en Casa"
+              subtitle="Rutinas personalizadas, registro de sesiones y constancia semanal."
+              onBack={() => setView('home')}
+            />
+            <WorkoutSection />
           </ErrorBoundary>
         )}
       </main>

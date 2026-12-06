@@ -7,12 +7,14 @@ import {
   currentMonthKey,
   formatMonth,
   money,
+  moneyWithCurrency,
 } from '@/lib/utils';
+import { getFinalSubscriptionPrice, isSubscriptionExpense } from '@/lib/subscriptions';
 import { Icon } from './Icon';
 
 export function NotificationBell() {
   const { items } = useData();
-  const { recurringExpenses, payRecurringExpense } = useFinance();
+  const { accounts, recurringExpenses, payRecurringExpense } = useFinance();
   const { setSelectedItem, setView } = useUI();
   const { showToast } = useToast();
 
@@ -30,8 +32,8 @@ export function NotificationBell() {
     [items, currentMonth],
   );
 
-  // Servicios vencidos o que vencen en los próximos 5 días.
-  const pendingServices = useMemo(
+  // Recurrentes vencidos o por vencer en los próximos 5 días
+  const dueRecurring = useMemo(
     () =>
       recurringExpenses
         .map((expense) => ({
@@ -49,13 +51,22 @@ export function NotificationBell() {
     [recurringExpenses],
   );
 
+  const pendingSubscriptions = useMemo(
+    () => dueRecurring.filter(({ expense }) => isSubscriptionExpense(expense)),
+    [dueRecurring],
+  );
+
+  const pendingServices = useMemo(
+    () => dueRecurring.filter(({ expense }) => !isSubscriptionExpense(expense)),
+    [dueRecurring],
+  );
+
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setPermission(Notification.permission);
     }
   }, []);
 
-  // Cerrar el popover al hacer clic afuera o presionar Escape
   useEffect(() => {
     if (!open) return;
 
@@ -77,21 +88,31 @@ export function NotificationBell() {
     };
   }, [open]);
 
+  const hasPending =
+    pendingThisMonth.length > 0 ||
+    pendingSubscriptions.length > 0 ||
+    pendingServices.length > 0;
+  const totalPending =
+    pendingThisMonth.length + pendingSubscriptions.length + pendingServices.length;
+
   const sendSystemNotification = () => {
     if (!hasPending) {
       new Notification('Depa', {
-        body: 'No tenés compras planificadas ni servicios por vencer. ¡Todo al día!',
+        body: 'No tenés compras planificadas, servicios ni suscripciones por debitar. ¡Todo al día!',
         icon: '/favicon.svg',
       });
       return;
     }
 
     const parts: string[] = [];
-    if (pendingThisMonth.length > 0) {
-      parts.push(`Compras: ${pendingThisMonth.map((i) => i.name).join(', ')}`);
+    if (pendingSubscriptions.length > 0) {
+      parts.push(`Suscripciones: ${pendingSubscriptions.map(({ expense }) => expense.name).join(', ')}`);
     }
     if (pendingServices.length > 0) {
       parts.push(`Servicios: ${pendingServices.map(({ expense }) => expense.name).join(', ')}`);
+    }
+    if (pendingThisMonth.length > 0) {
+      parts.push(`Compras: ${pendingThisMonth.map((i) => i.name).join(', ')}`);
     }
 
     new Notification('Recordatorio de Depa', {
@@ -128,8 +149,71 @@ export function NotificationBell() {
     }
   };
 
-  const hasPending = pendingThisMonth.length > 0 || pendingServices.length > 0;
-  const totalPending = pendingThisMonth.length + pendingServices.length;
+  const renderRecurringRow = ({
+    expense,
+    status,
+  }: (typeof dueRecurring)[number]) => {
+    const days = status.daysUntilDue ?? 0;
+    const isOverdue = status.state === 'overdue';
+    const finalAmount = getFinalSubscriptionPrice(expense);
+    const account = accounts.find((a) => a.id === expense.accountId);
+
+    return (
+      <div
+        key={expense.id}
+        className="flex items-center justify-between gap-2 px-4 py-2.5 transition-colors hover:bg-surface-2"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            setView('finance');
+          }}
+          className="min-w-0 cursor-pointer text-left"
+        >
+          <p className="truncate text-xs font-semibold text-ink">{expense.name}</p>
+          <p
+            className={`text-[0.65rem] ${
+              isOverdue ? 'font-semibold text-danger' : 'text-muted'
+            }`}
+          >
+            {isOverdue
+              ? `Venció hace ${Math.abs(days)} d`
+              : days === 0
+                ? 'Debita hoy'
+                : `En ${days} d`}
+            {account ? ` · ${account.name}` : ''}
+          </p>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-xs font-bold tabular-nums text-ink">
+            {moneyWithCurrency(finalAmount, expense.currency ?? 'ARS')}
+          </span>
+          {expense.accountId ? (
+            <button
+              type="button"
+              onClick={() => payRecurringExpense(expense.id)}
+              className="inline-flex min-h-[28px] cursor-pointer items-center rounded-lg bg-accent px-2.5 text-[0.65rem] font-bold text-accent-on transition-opacity hover:opacity-90"
+            >
+              Pagar
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setView('finance');
+              }}
+              className="cursor-pointer text-[0.65rem] font-bold text-accent hover:underline"
+            >
+              Ver
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div ref={containerRef} className="relative">
@@ -140,11 +224,11 @@ export function NotificationBell() {
         aria-haspopup="dialog"
         aria-label={
           hasPending
-            ? `Recordatorios: ${totalPending} pendientes entre compras y servicios`
+            ? `Recordatorios: ${totalPending} pendientes entre compras, servicios y suscripciones`
             : 'Recordatorios del mes'
         }
-        title="Recordatorios de compra y servicios"
-        className={`relative p-2 rounded-full border transition-colors cursor-pointer ${
+        title="Recordatorios de compras, servicios y suscripciones"
+        className={`relative cursor-pointer rounded-full border p-2 transition-colors ${
           open
             ? 'border-accent bg-accent-soft text-accent-ink'
             : 'border-line bg-surface text-muted hover:text-ink'
@@ -154,7 +238,7 @@ export function NotificationBell() {
         {hasPending && (
           <span
             aria-hidden="true"
-            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-danger animate-pulse"
+            className="absolute right-1.5 top-1.5 h-2 w-2 animate-pulse rounded-full bg-danger"
           />
         )}
       </button>
@@ -162,29 +246,51 @@ export function NotificationBell() {
       {open && (
         <div
           role="dialog"
-          aria-label="Recordatorios de compra"
-          className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-surface shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          aria-label="Recordatorios"
+          className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl animate-in fade-in zoom-in-95 duration-150"
         >
-          <div className="flex items-center justify-between px-4 py-3 border-b border-line bg-surface-2/40">
+          <div className="flex items-center justify-between border-b border-line bg-surface-2/40 px-4 py-3">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
                 Recordatorios
               </h3>
-              <p className="text-[0.68rem] text-muted capitalize">
+              <p className="text-[0.68rem] capitalize text-muted">
                 {formatMonth(currentMonth)}
               </p>
             </div>
             {hasPending && (
-              <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent-ink text-[0.65rem] font-bold">
+              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[0.65rem] font-bold text-accent-ink">
                 {totalPending} {totalPending === 1 ? 'pendiente' : 'pendientes'}
               </span>
             )}
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-line/60">
+          <div className="max-h-80 divide-y divide-line/60 overflow-y-auto">
+            {pendingSubscriptions.length > 0 && (
+              <>
+                <div className="bg-surface-2/30 px-4 py-1.5">
+                  <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
+                    Suscripciones por debitar
+                  </p>
+                </div>
+                {pendingSubscriptions.map(renderRecurringRow)}
+              </>
+            )}
+
+            {pendingServices.length > 0 && (
+              <>
+                <div className="bg-surface-2/30 px-4 py-1.5">
+                  <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
+                    Servicios por vencer
+                  </p>
+                </div>
+                {pendingServices.map(renderRecurringRow)}
+              </>
+            )}
+
             {pendingThisMonth.length > 0 && (
               <>
-                <div className="px-4 py-1.5 bg-surface-2/30">
+                <div className="bg-surface-2/30 px-4 py-1.5">
                   <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
                     Compras planificadas este mes
                   </p>
@@ -197,13 +303,13 @@ export function NotificationBell() {
                       setOpen(false);
                       setSelectedItem(item);
                     }}
-                    className="w-full px-4 py-2.5 text-left hover:bg-surface-2 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-surface-2"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-ink truncate">{item.name}</p>
-                      <p className="text-[0.65rem] text-muted truncate">{item.category}</p>
+                      <p className="truncate text-xs font-semibold text-ink">{item.name}</p>
+                      <p className="truncate text-[0.65rem] text-muted">{item.category}</p>
                     </div>
-                    <span className="text-xs font-bold text-ink tabular-nums shrink-0">
+                    <span className="shrink-0 text-xs font-bold tabular-nums text-ink">
                       {money(item.price)}
                     </span>
                   </button>
@@ -211,86 +317,17 @@ export function NotificationBell() {
               </>
             )}
 
-            {pendingServices.length > 0 && (
-              <>
-                <div className="px-4 py-1.5 bg-surface-2/30">
-                  <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
-                    Servicios por vencer
-                  </p>
-                </div>
-                {pendingServices.map(({ expense, status }) => {
-                  const days = status.daysUntilDue ?? 0;
-                  const isOverdue = status.state === 'overdue';
-
-                  return (
-                    <div
-                      key={expense.id}
-                      className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-surface-2 transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpen(false);
-                          setView('finance');
-                        }}
-                        className="min-w-0 text-left cursor-pointer"
-                      >
-                        <p className="text-xs font-semibold text-ink truncate">{expense.name}</p>
-                        <p
-                          className={`text-[0.65rem] ${
-                            isOverdue ? 'font-semibold text-danger' : 'text-muted'
-                          }`}
-                        >
-                          {isOverdue
-                            ? `Vencido hace ${Math.abs(days)} d`
-                            : days === 0
-                              ? 'Vence hoy'
-                              : `Vence en ${days} d`}
-                        </p>
-                      </button>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-xs font-bold text-ink tabular-nums">
-                          {money(expense.amount)}
-                        </span>
-                        {expense.accountId ? (
-                          <button
-                            type="button"
-                            onClick={() => payRecurringExpense(expense.id)}
-                            className="inline-flex min-h-[28px] cursor-pointer items-center rounded-lg bg-accent px-2.5 text-[0.65rem] font-bold text-accent-on transition-opacity hover:opacity-90"
-                          >
-                            Pagar
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpen(false);
-                              setView('finance');
-                            }}
-                            className="text-[0.65rem] font-bold text-accent hover:underline cursor-pointer"
-                          >
-                            Ver
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </>
-            )}
-
             {!hasPending && (
               <div className="px-4 py-6 text-center">
                 <p className="text-xs font-semibold text-ink">¡Todo al día!</p>
-                <p className="text-[0.7rem] text-muted mt-1">
-                  No tenés compras planificadas ni servicios por vencer este mes.
+                <p className="mt-1 text-[0.7rem] text-muted">
+                  No tenés compras, servicios ni suscripciones por vencer este mes.
                 </p>
               </div>
             )}
           </div>
 
-          <div className="px-4 py-2.5 border-t border-line bg-surface-2/30 flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 border-t border-line bg-surface-2/30 px-4 py-2.5">
             <span className="text-[0.65rem] text-muted">
               {permission === 'granted'
                 ? 'Alertas del sistema activas'
@@ -301,7 +338,7 @@ export function NotificationBell() {
             <button
               type="button"
               onClick={handleSystemAlert}
-              className="text-[0.68rem] font-bold text-accent hover:underline cursor-pointer shrink-0"
+              className="shrink-0 cursor-pointer text-[0.68rem] font-bold text-accent hover:underline"
             >
               {permission === 'granted' ? 'Probar alerta' : 'Activar alerta'}
             </button>

@@ -3,8 +3,13 @@
 import { memo, useMemo, useState } from 'react';
 import { useData, usePurchasePayment, useUI } from '@/state/AppProvider';
 import {
-  money, formatDimensions, formatInstallments, formatMonth,
-  getInstallmentStatus, formatInstallmentProgress, currentMonthKey,
+  money,
+  formatDimensions,
+  formatInstallments,
+  formatMonth,
+  getInstallmentStatus,
+  formatInstallmentProgress,
+  currentMonthKey,
 } from '@/lib/utils';
 import { useResolvedImageSrc } from '@/lib/nativeImages';
 import { PRIORITY } from '@/lib/config';
@@ -21,10 +26,22 @@ const CATEGORY_ICONS: Record<string, string> = {
 };
 
 const PRIO_TONES: Record<Item['priority'], { border: string; badge: string }> = {
-  urgente: { border: 'border-t-urgent', badge: 'bg-urgent-soft text-urgent border border-urgent/20' },
-  alta: { border: 'border-t-high', badge: 'bg-high-soft text-high border border-high/20' },
-  media: { border: 'border-t-medium', badge: 'bg-medium-soft text-medium border border-medium/20' },
-  baja: { border: 'border-t-low', badge: 'bg-low-soft text-low border border-low/20' },
+  urgente: {
+    border: 'border-t-urgent',
+    badge: 'bg-urgent-soft text-urgent border border-urgent/20',
+  },
+  alta: {
+    border: 'border-t-high',
+    badge: 'bg-high-soft text-high border border-high/20',
+  },
+  media: {
+    border: 'border-t-medium',
+    badge: 'bg-medium-soft text-medium border border-medium/20',
+  },
+  baja: {
+    border: 'border-t-low',
+    badge: 'bg-low-soft text-low border border-low/20',
+  },
 };
 
 interface ItemCardProps {
@@ -67,7 +84,9 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
   };
 
   return (
-    <li className={`flex flex-col overflow-hidden border border-line ${tone.border} border-t-[3px] rounded-2xl bg-surface transition-all duration-200 group hover:border-accent/40 hover:shadow-soft min-w-0`}>
+    <li
+      className={`flex flex-col overflow-hidden border border-line ${tone.border} border-t-[3px] rounded-2xl bg-surface transition-all duration-200 group hover:border-accent/40 hover:shadow-soft min-w-0`}
+    >
       {/* IMAGEN CON CLICK PARA ABRIR MODAL */}
       <div
         onClick={() => setSelectedItem(item)}
@@ -79,13 +98,18 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
             src={src}
             alt={`Imagen de ${item.name}`}
             loading="lazy"
-            className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${item.bought && !wishlistMode ? 'grayscale opacity-50' : ''}`}
+            className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${
+              item.bought && !wishlistMode ? 'grayscale opacity-50' : ''
+            }`}
             onError={() => setFailedSrc(src)}
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-3 text-center">
             <Icon name={catIcon} size={28} className="text-muted opacity-40" />
-            <span className="max-w-full truncate text-[0.65rem] font-semibold uppercase tracking-wide text-muted" title={item.category}>
+            <span
+              className="max-w-full truncate text-[0.65rem] font-semibold uppercase tracking-wide text-muted"
+              title={item.category}
+            >
               {item.category}
             </span>
           </div>
@@ -107,12 +131,17 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
       {/* CUERPO */}
       <div className="flex flex-1 flex-col gap-1.5 px-4 pt-3 pb-2 min-w-0">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[0.6rem] font-bold uppercase tracking-wide ${tone.badge}`}>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[0.6rem] font-bold uppercase tracking-wide ${tone.badge}`}
+          >
             <span className="w-1.5 h-1.5 rounded-full bg-current" />
             {PRIORITY.get(item.priority)!.label}
           </span>
 
-          <span className="flex items-center gap-1 text-[0.65rem] text-muted truncate max-w-[110px]" title={item.category}>
+          <span
+            className="flex items-center gap-1 text-[0.65rem] text-muted truncate max-w-[110px]"
+            title={item.category}
+          >
             <Icon name={catIcon} size={10} />
             {item.category}
           </span>
@@ -125,7 +154,9 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
         </div>
 
         <h3
-          className={`text-sm font-semibold leading-tight line-clamp-2 mt-0.5 ${item.bought && !wishlistMode ? 'text-muted line-through' : 'text-ink'}`}
+          className={`text-sm font-semibold leading-tight line-clamp-2 mt-0.5 ${
+            item.bought && !wishlistMode ? 'text-muted line-through' : 'text-ink'
+          }`}
           title={item.name}
         >
           {item.name}
@@ -157,7 +188,11 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
 
         <div className="flex items-end justify-between flex-wrap gap-1 mt-auto pt-2">
           <div className="flex flex-col gap-1 min-w-0">
-            <span className={`text-base font-bold tabular-nums tracking-tight ${item.bought && !wishlistMode ? 'text-muted' : 'text-ink'}`}>
+            <span
+              className={`text-base font-bold tabular-nums tracking-tight ${
+                item.bought && !wishlistMode ? 'text-muted' : 'text-ink'
+              }`}
+            >
               {money(item.price)}
             </span>
 

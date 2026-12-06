@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { usePurchasePayment, useUI } from '@/state/AppProvider';
+import { usePurchasePayment, useUI, useData } from '@/state/AppProvider';
 import {
   money, formatDimensions, formatInstallments, formatMonth,
   getInstallmentStatus, formatInstallmentProgress, currentMonthKey,
@@ -24,7 +24,8 @@ export function ItemModal() {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const { selectedItem, setSelectedItem, setEditingItem } = useUI();
   const payment = usePurchasePayment(selectedItem ?? { id: '', bought: false });
-
+  const { toggleBought } = useData();
+  
   // El resolver es un hook: debe ejecutarse antes del retorno temprano.
   const src = useResolvedImageSrc(selectedItem?.imageData ?? '', selectedItem?.imageUrl ?? '');
 
@@ -115,9 +116,8 @@ export function ItemModal() {
         {/* CONTENIDO */}
         <div className="overflow-y-auto">
           <div
-            className={`relative w-full bg-surface-2 border-b border-line flex items-center justify-center transition-all duration-300 ${
-              showImage ? (isExpanded ? 'h-[60vh]' : 'aspect-video sm:aspect-[21/9]') : 'h-36 sm:h-44'
-            }`}
+            className={`relative w-full bg-surface-2 border-b border-line flex items-center justify-center transition-all duration-300 ${showImage ? (isExpanded ? 'h-[60vh]' : 'aspect-video sm:aspect-[21/9]') : 'h-36 sm:h-44'
+              }`}
           >
             {showImage ? (
               <>
@@ -173,11 +173,10 @@ export function ItemModal() {
               )}
               {payment && (
                 <span
-                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-                    payment === 'Sin cuenta vinculada' || payment === 'Pagado con cuenta eliminada'
-                      ? 'bg-surface-2 text-muted border border-line'
-                      : 'bg-accent-soft text-accent-ink'
-                  }`}
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${payment === 'Sin cuenta vinculada' || payment === 'Pagado con cuenta eliminada'
+                    ? 'bg-surface-2 text-muted border border-line'
+                    : 'bg-accent-soft text-accent-ink'
+                    }`}
                   title={payment}
                 >
                   <Icon name="wallet" size={12} className="shrink-0" />
@@ -197,9 +196,8 @@ export function ItemModal() {
                   <p className="font-bold text-sm text-medium">{installments}</p>
                   {progress && (
                     <p
-                      className={`mt-1 text-[0.7rem] font-bold ${
-                        installmentStatus?.finished ? 'text-muted' : 'text-high'
-                      }`}
+                      className={`mt-1 text-[0.7rem] font-bold ${installmentStatus?.finished ? 'text-muted' : 'text-high'
+                        }`}
                     >
                       {progress}
                     </p>
@@ -288,7 +286,13 @@ export function ItemModal() {
             )}
 
             {/* COMPARADOR DE OPCIONES, TIENDAS Y MODELOS */}
-            <OptionComparator item={item} />
+            <OptionComparator
+              item={item}
+              onMarkBought={(updatedItem) => {
+                toggleBought(updatedItem.id, true);
+                setSelectedItem(null);
+              }}
+            />
           </div>
         </div>
       </div>

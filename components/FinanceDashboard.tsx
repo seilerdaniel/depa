@@ -2,7 +2,17 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useFinance, usePrefs } from '@/state/AppProvider';
-import { moneyWithCurrency, parsePrice, toArs } from '@/lib/utils';
+import {
+  analyzeRecurringExpenseStatus,
+  moneyWithCurrency,
+  parsePrice,
+  toArs,
+} from '@/lib/utils';
+import {
+  getFinalSubscriptionPrice,
+  getMonthlyProratedArs,
+  isSubscriptionExpense,
+} from '@/lib/subscriptions';
 import { DEFAULT_USD_RATE } from '@/lib/config';
 import type { Currency, Transaction, TransactionType } from '@/lib/types';
 import { Icon } from './Icon';
@@ -88,7 +98,7 @@ function UsdRatePill() {
 }
 
 export function FinanceDashboard() {
-  const { accounts, transactions } = useFinance();
+  const { accounts, transactions, recurringExpenses } = useFinance();
   const { prefs } = usePrefs();
   const usdRate = prefs.usdRate ?? DEFAULT_USD_RATE;
 
@@ -129,6 +139,37 @@ export function FinanceDashboard() {
     return { monthlyIncome: income, monthlyExpenses: expenses };
   }, [transactions, currencyOf, usdRate]);
 
+  const subscriptionsSummary = useMemo(() => {
+    const activeSubs = recurringExpenses.filter(
+      (e) => isSubscriptionExpense(e) && e.active,
+    );
+    let monthlyArs = 0;
+    let yearlyArs = 0;
+
+    for (const sub of activeSubs) {
+      const m = getMonthlyProratedArs(sub, usdRate);
+      monthlyArs += m;
+      yearlyArs +=
+        sub.frequency === 'anual'
+          ? toArs(getFinalSubscriptionPrice(sub), sub.currency ?? 'ARS', usdRate)
+          : m * 12;
+    }
+
+    const nextDue =
+      activeSubs
+        .map((sub) => ({ sub, status: analyzeRecurringExpenseStatus(sub) }))
+        .filter(({ status }) => status.appliesThisMonth && !status.isPaidThisMonth)
+        .sort((a, b) => (a.status.daysUntilDue ?? 999) - (b.status.daysUntilDue ?? 999))[0] ??
+      null;
+
+    return {
+      count: activeSubs.length,
+      monthlyArs,
+      yearlyArs,
+      nextDue,
+    };
+  }, [recurringExpenses, usdRate]);
+
   const lastTransaction = useMemo(() => {
     if (transactions.length === 0) return null;
     return [...transactions].sort((a, b) => b.date - a.date)[0];
@@ -156,7 +197,7 @@ export function FinanceDashboard() {
         <UsdRatePill />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <article className="rounded-3xl border border-line bg-surface p-5 shadow-soft">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
@@ -213,6 +254,28 @@ export function FinanceDashboard() {
         <article className="rounded-3xl border border-line bg-surface p-5 shadow-soft">
           <div className="flex items-center justify-between gap-3">
             <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+              Suscripciones ({subscriptionsSummary.count})
+            </p>
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent-soft text-accent">
+              <Icon name="calendar" size={16} />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold tabular-nums tracking-tight text-ink">
+            {moneyWithCurrency(subscriptionsSummary.monthlyArs, 'ARS')}
+            <span className="text-xs font-semibold text-muted">/mes</span>
+          </p>
+          <p className="mt-1 truncate text-xs text-muted">
+            {subscriptionsSummary.count === 0
+              ? 'Sin suscripciones activas'
+              : subscriptionsSummary.nextDue
+                ? `Próx.: ${subscriptionsSummary.nextDue.sub.name} (día ${subscriptionsSummary.nextDue.sub.dueDay})`
+                : `Anual: ${moneyWithCurrency(subscriptionsSummary.yearlyArs, 'ARS')}`}
+          </p>
+        </article>
+
+        <article className="rounded-3xl border border-line bg-surface p-5 shadow-soft">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
               Último movimiento
             </p>
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-surface-2 text-muted">
@@ -259,7 +322,9 @@ export function FinanceDashboard() {
         <CashflowForecast />
       </div>
 
-      <FinanceSection />
+      <div className="mt-4">
+        <FinanceSection />
+      </div>
     </div>
   );
 }

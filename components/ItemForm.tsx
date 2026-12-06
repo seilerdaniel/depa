@@ -1,30 +1,23 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
-import { useData, usePrefs, useToast, useUI } from '@/state/AppProvider';
-import { DEFAULT_ITEM_FIELDS, MAX_UPLOAD_BYTES, PRIORITIES, SUBCATEGORY_MAX_LENGTH } from '@/lib/config';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
+import { useData, usePrefs, useUI, useToast } from '@/state/AppProvider';
+import {
+  DEFAULT_ITEM_FIELDS,
+  NOTES_MAX_LENGTH,
+  PRIORITY_LIST,
+} from '@/lib/config';
+import {
+  createId,
+  normalizeLabel,
+  normalizeProductUrl,
+  optimizePhoto,
+  parsePriceInput,
+  roundMoney,
+} from '@/lib/utils';
 import { persistImageToDisk, useResolvedImageSrc } from '@/lib/nativeImages';
-import { moneyWithCurrency, normalizeLabel, parsePrice, sameText } from '@/lib/utils';
-import type { Currency, Dimensions, Installments, Item, Priority } from '@/lib/types';
-import { CURRENCY_OPTIONS } from '@/lib/config';
+import type { Dimensions, Installments, Item, Priority } from '@/lib/types';
 import { Icon } from './Icon';
-import { QuickCategoryAdd } from './QuickCategoryAdd';
-
-const NAME_MAX_LENGTH = 100;
-const NOTES_MAX_LENGTH = 1000;
-
-async function compressImage(file: File): Promise<string> {
-  const image = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(image.width * scale);
-  canvas.height = Math.round(image.height * scale);
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('No se pudo procesar la imagen.');
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  image.close();
-  return canvas.toDataURL('image/jpeg', 0.82);
-}
 
 type FormTab = 'basic' | 'details' | 'extra';
 
@@ -33,13 +26,15 @@ interface FormState {
   category: string;
   subcategory: string;
   price: string;
-  currency: Currency;
+  quantity: string;
+  shippingCost: string;
   priority: Priority;
-  wishlist: boolean;
   purchaseMonth: string;
+  wishlist: boolean;
   hasInstallments: boolean;
-  installmentsCount: string;
-  installmentsAmount: string;
+  installmentCount: string;
+  installmentAmount: string;
+  installmentStartMonth: string;
   purchaseUrl: string;
   storeName: string;
   storeLocation: string;
@@ -56,374 +51,862 @@ interface FormState {
   imageData: string | null;
 }
 
-const inputCls = (hasError: boolean) =>
-  `w-full rounded-xl border bg-surface px-3 py-2 text-sm text-ink outline-none transition-colors ${hasError ? 'border-danger focus:border-danger' : 'border-line focus:border-accent'
-  }`;
-
-function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-bold text-ink-soft">{label}</span>
-        {hint && <span className="text-[0.68rem] text-muted">{hint}</span>}
-      </div>
-      {children}
-      {error && <p className="text-xs font-medium text-danger">{error}</p>}
-    </label>
-  );
-}
-
-function buildInitialState(editingItem: Item | null, categories: string[], defaultWishlist: boolean): FormState {
-  if (!editingItem) {
+function buildInitialState(
+  item: Item | null,
+  categories: string[],
+  defaultWishlist: boolean,
+): FormState {
+  if (item) {
     return {
-      name: '', category: categories[0] ?? 'Otros', subcategory: '', price: '', currency: 'ARS',
-      priority: 'media', wishlist: defaultWishlist, purchaseMonth: '', hasInstallments: false,
-      installmentsCount: '3', installmentsAmount: '', purchaseUrl: '', storeName: '', storeLocation: '',
-      brand: '', model: '', color: '', width: '', height: '', depth: '', warranty: '', orderNumber: '',
-      notes: '', imageUrl: '', imageData: null,
+      name: item.name,
+      category: item.category || categories[0] || 'Otros',
+      subcategory: item.subcategory || '',
+      price: item.price > 0 ? String(item.price) : '',
+      quantity: item.quantity > 1 ? String(item.quantity) : '1',
+      shippingCost: item.shippingCost > 0 ? String(item.shippingCost) : '',
+      priority: item.priority,
+      purchaseMonth: item.purchaseMonth || '',
+      wishlist: item.wishlist,
+      hasInstallments: Boolean(item.installments),
+      installmentCount: item.installments ? String(item.installments.count) : '3',
+      installmentAmount: item.installments ? String(item.installments.amount) : '',
+      installmentStartMonth: item.installments?.startMonth || item.purchaseMonth || '',
+      purchaseUrl: item.purchaseUrl || '',
+      storeName: item.storeName || '',
+      storeLocation: item.storeLocation || '',
+      brand: item.brand || '',
+      model: item.model || '',
+      color: item.color || '',
+      width: item.dimensions?.width != null ? String(item.dimensions.width) : '',
+      height: item.dimensions?.height != null ? String(item.dimensions.height) : '',
+      depth: item.dimensions?.depth != null ? String(item.dimensions.depth) : '',
+      warranty: item.warranty != null ? String(item.warranty) : '',
+      orderNumber: item.orderNumber || '',
+      notes: item.notes || '',
+      imageUrl: item.imageUrl || '',
+      imageData: item.imageData || null,
     };
   }
+
   return {
-    name: editingItem.name,
-    category: editingItem.category,
-    subcategory: editingItem.subcategory ?? '',
-    price: editingItem.price > 0 ? String(editingItem.price) : '',
-    currency: editingItem.currency ?? 'ARS',
-    priority: editingItem.priority,
-    wishlist: editingItem.wishlist,
-    purchaseMonth: editingItem.purchaseMonth ?? '',
-    hasInstallments: Boolean(editingItem.installments),
-    installmentsCount: editingItem.installments ? String(editingItem.installments.count) : '3',
-    installmentsAmount: editingItem.installments ? String(editingItem.installments.amount) : '',
-    purchaseUrl: editingItem.purchaseUrl ?? '',
-    storeName: editingItem.storeName ?? '',
-    storeLocation: editingItem.storeLocation ?? '',
-    brand: editingItem.brand ?? '',
-    model: editingItem.model ?? '',
-    color: editingItem.color ?? '',
-    width: editingItem.dimensions?.width ? String(editingItem.dimensions.width) : '',
-    height: editingItem.dimensions?.height ? String(editingItem.dimensions.height) : '',
-    depth: editingItem.dimensions?.depth ? String(editingItem.dimensions.depth) : '',
-    warranty: editingItem.warranty ? String(editingItem.warranty) : '',
-    orderNumber: editingItem.orderNumber ?? '',
-    notes: editingItem.notes ?? '',
-    imageUrl: editingItem.imageUrl ?? '',
-    imageData: editingItem.imageData ?? null,
+    name: '',
+    category: categories[0] || 'Otros',
+    subcategory: '',
+    price: '',
+    quantity: '1',
+    shippingCost: '',
+    priority: 'media',
+    purchaseMonth: '',
+    wishlist: defaultWishlist,
+    hasInstallments: false,
+    installmentCount: '3',
+    installmentAmount: '',
+    installmentStartMonth: '',
+    purchaseUrl: '',
+    storeName: '',
+    storeLocation: '',
+    brand: '',
+    model: '',
+    color: '',
+    width: '',
+    height: '',
+    depth: '',
+    warranty: '',
+    orderNumber: '',
+    notes: '',
+    imageUrl: '',
+    imageData: null,
   };
 }
 
-export function ItemForm() {
+export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
   const { items, categories, addItem, updateItem } = useData();
   const { prefs } = usePrefs();
-  const { view, editingItem, setEditingItem } = useUI();
+  const { editingItem, setEditingItem } = useUI();
   const { showToast } = useToast();
 
-  const fields = useMemo(() => ({ ...DEFAULT_ITEM_FIELDS, ...(prefs.itemFields ?? {}) }), [prefs.itemFields]);
+  const fields = prefs.itemFields ?? DEFAULT_ITEM_FIELDS;
 
+  const [form, setForm] = useState<FormState>(() =>
+    buildInitialState(editingItem, categories, wishlistMode),
+  );
   const [activeTab, setActiveTab] = useState<FormTab>('basic');
-  const [form, setForm] = useState<FormState>(() => buildInitialState(editingItem, categories, view === 'wishlist'));
-  const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
-  const [isCompressing, setIsCompressing] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setForm(buildInitialState(editingItem, categories, view === 'wishlist'));
-    setErrors({});
-    setActiveTab('basic');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingItem, view]);
-
-  useEffect(() => {
-    setForm((prev) => categories.some((category) => sameText(category, prev.category)) ? prev : { ...prev, category: categories[0] ?? 'Otros' });
-  }, [categories]);
-
-  const hasDetailsTab = fields.store || fields.specs || fields.warranty || fields.orderNumber;
-  const hasExtraTab = fields.notes || fields.photo;
-
-  const visibleTabs = useMemo(() => {
-    const tabs: { id: FormTab; label: string }[] = [{ id: 'basic', label: 'Básico' }];
-    if (hasDetailsTab) tabs.push({ id: 'details', label: 'Detalles' });
-    if (hasExtraTab) tabs.push({ id: 'extra', label: 'Notas y foto' });
-    return tabs;
-  }, [hasDetailsTab, hasExtraTab]);
-
-  useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === activeTab)) setActiveTab('basic');
-  }, [visibleTabs, activeTab]);
-
-  const subcategoriesForCategory = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of items) {
-      if (item.category === form.category && item.subcategory) set.add(item.subcategory);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  const subcategorySuggestions = useMemo(() => {
+    const sameCategory = items
+      .filter((it) => it.category === form.category && it.subcategory?.trim())
+      .map((it) => it.subcategory!.trim());
+    const source =
+      sameCategory.length > 0
+        ? sameCategory
+        : items
+            .map((it) => it.subcategory?.trim())
+            .filter((s): s is string => Boolean(s));
+    return Array.from(new Set(source)).sort((a, b) => a.localeCompare(b, 'es'));
   }, [items, form.category]);
 
-  const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+  useEffect(() => {
+    setForm(buildInitialState(editingItem, categories, wishlistMode));
+    setActiveTab('basic');
+    setPhotoError(null);
+    setUrlError(null);
+  }, [editingItem, categories, wishlistMode]);
+
+  const hasDetailsTab =
+    fields.purchaseUrl || fields.store || fields.specs || fields.warranty || fields.orderNumber;
+  const hasExtraTab = fields.notes || fields.photo;
+
+  const visibleTabs = useMemo(
+    () => [
+      { id: 'basic' as const, label: 'Básico', hasData: false },
+      ...(hasDetailsTab
+        ? [
+            {
+              id: 'details' as const,
+              label: 'Detalles',
+              hasData: Boolean(
+                form.purchaseUrl.trim() ||
+                form.storeName.trim() ||
+                form.storeLocation.trim() ||
+                form.brand.trim() ||
+                form.model.trim() ||
+                form.color.trim() ||
+                form.width.trim() ||
+                form.height.trim() ||
+                form.depth.trim() ||
+                form.warranty.trim() ||
+                form.orderNumber.trim(),
+              ),
+            },
+          ]
+        : []),
+      ...(hasExtraTab
+        ? [
+            {
+              id: 'extra' as const,
+              label: 'Notas y foto',
+              hasData: Boolean(
+                form.notes.trim() || form.imageUrl.trim() || Boolean(form.imageData),
+              ),
+            },
+          ]
+        : []),
+    ],
+    [form, hasDetailsTab, hasExtraTab],
+  );
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab('basic');
+    }
+  }, [visibleTabs, activeTab]);
+
+  const previewSrc = useResolvedImageSrc(form.imageData, form.imageUrl);
+
+  const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
-    if (errors[key]) setErrors((prev) => ({ ...prev, [key]: undefined }));
   };
 
-  const handlePriceChange = (rawPrice: string) => {
-    update('price', rawPrice);
-    if (form.hasInstallments) {
-      const parsedPrice = parsePrice(rawPrice);
-      const count = parseInt(form.installmentsCount, 10);
-      if (!Number.isNaN(parsedPrice) && parsedPrice > 0 && count > 0) {
-        update('installmentsAmount', String(Math.round((parsedPrice / count) * 100) / 100));
-      }
-    }
-  };
-
-  const handleInstallmentsCountChange = (rawCount: string) => {
-    update('installmentsCount', rawCount);
-    const parsedPrice = parsePrice(form.price);
-    const count = parseInt(rawCount, 10);
-    if (!Number.isNaN(parsedPrice) && parsedPrice > 0 && count > 0) {
-      update('installmentsAmount', String(Math.round((parsedPrice / count) * 100) / 100));
-    }
-  };
-
-  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > MAX_UPLOAD_BYTES) {
-      showToast('La imagen supera el tamaño máximo permitido.');
+
+    setUploadingPhoto(true);
+    setPhotoError(null);
+    try {
+      const dataUrl = await optimizePhoto(file);
+      const targetId = editingItem?.id ?? createId();
+      const storedRef = await persistImageToDisk(dataUrl, targetId);
+      setField('imageData', storedRef);
+      setField('imageUrl', '');
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'No se pudo procesar la imagen');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleUrlBlur = () => {
+    const raw = form.purchaseUrl.trim();
+    if (!raw) {
+      setUrlError(null);
       return;
     }
-    setIsCompressing(true);
-    try {
-      const dataUrl = await compressImage(file);
-      const targetId = editingItem?.id ?? `draft-${Date.now()}`;
-      const storedRef = await persistImageToDisk(dataUrl, targetId);
-      update('imageData', storedRef);
-      update('imageUrl', '');
-    } catch {
-      showToast('No se pudo procesar la imagen seleccionada.');
-    } finally {
-      setIsCompressing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    const normalized = normalizeProductUrl(raw);
+    if (!normalized) {
+      setUrlError('Ingresá un enlace válido (ej. https://articulo.mercadolibre.com.ar/...)');
+    } else {
+      setUrlError(null);
+      setField('purchaseUrl', normalized);
     }
   };
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    const cleanName = normalizeLabel(form.name, NAME_MAX_LENGTH);
-    const parsedPrice = form.price.trim() ? parsePrice(form.price) : 0;
-    const nextErrors: Partial<Record<keyof FormState, string>> = {};
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
 
-    if (!cleanName) nextErrors.name = 'Ingresá un nombre para el artículo.';
-    if (Number.isNaN(parsedPrice) || parsedPrice < 0) nextErrors.price = 'Ingresá un monto válido (0 o mayor).';
-
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
+    const cleanName = normalizeLabel(form.name, 120);
+    if (!cleanName) {
+      showToast('Ingresá el nombre del artículo');
       setActiveTab('basic');
       return;
     }
+
+    const rawTrimmedUrl = form.purchaseUrl.trim();
+    const normalizedUrl = fields.purchaseUrl
+      ? normalizeProductUrl(rawTrimmedUrl)
+      : normalizeProductUrl(editingItem?.purchaseUrl ?? '');
+
+    if (fields.purchaseUrl && rawTrimmedUrl && !normalizedUrl) {
+      setUrlError('Enlace no válido. Verificá que sea una URL de sitio web.');
+      setActiveTab('details');
+      showToast('Revisá el enlace del artículo');
+      return;
+    }
+
+    const price = parsePriceInput(form.price);
+    const parsedQty = fields.quantity ? parseInt(form.quantity, 10) : (editingItem?.quantity ?? 1);
+    const quantity = Number.isFinite(parsedQty) && parsedQty >= 1 ? parsedQty : 1;
+
+    const shippingCost = fields.shippingCost
+      ? parsePriceInput(form.shippingCost)
+      : roundMoney(editingItem?.shippingCost ?? 0);
+
+    const priority: Priority = fields.priority ? form.priority : (editingItem?.priority ?? 'media');
+
+    const subcategory = fields.subcategory
+      ? normalizeLabel(form.subcategory, 60)
+      : (editingItem?.subcategory ?? '');
+
+    const purchaseMonth = fields.purchaseMonth
+      ? form.purchaseMonth.trim() || null
+      : (editingItem?.purchaseMonth ?? null);
+
+    let installments: Installments | null = editingItem?.installments ?? null;
+    if (fields.installments) {
+      if (form.hasInstallments) {
+        const count = Math.max(2, parseInt(form.installmentCount, 10) || 3);
+        const amount =
+          parsePriceInput(form.installmentAmount) ||
+          (price > 0 ? roundMoney(price / count) : 0);
+        installments = {
+          count,
+          amount,
+          startMonth: form.installmentStartMonth.trim() || purchaseMonth || undefined,
+        };
+      } else {
+        installments = null;
+      }
+    }
+
+    const storeName = fields.store
+      ? normalizeLabel(form.storeName, 80)
+      : (editingItem?.storeName ?? '');
+
+    const storeLocation = fields.store
+      ? normalizeLabel(form.storeLocation, 80)
+      : (editingItem?.storeLocation ?? '');
+
+    const brand = fields.specs ? normalizeLabel(form.brand, 60) : (editingItem?.brand ?? '');
+    const model = fields.specs ? normalizeLabel(form.model, 60) : (editingItem?.model ?? '');
+    const color = fields.specs ? normalizeLabel(form.color, 40) : (editingItem?.color ?? '');
+
+    let dimensions: Dimensions | null = editingItem?.dimensions ?? null;
+    if (fields.specs) {
+      const w = parseFloat(form.width);
+      const h = parseFloat(form.height);
+      const d = parseFloat(form.depth);
+      const hasAnyDim =
+        (Number.isFinite(w) && w > 0) ||
+        (Number.isFinite(h) && h > 0) ||
+        (Number.isFinite(d) && d > 0);
+      dimensions = hasAnyDim
+        ? {
+            width: Number.isFinite(w) && w > 0 ? w : null,
+            height: Number.isFinite(h) && h > 0 ? h : null,
+            depth: Number.isFinite(d) && d > 0 ? d : null,
+          }
+        : null;
+    }
+
+    let warranty: number | null = editingItem?.warranty ?? null;
+    if (fields.warranty) {
+      const parsedWarranty = parseInt(form.warranty, 10);
+      warranty = Number.isFinite(parsedWarranty) && parsedWarranty > 0 ? parsedWarranty : null;
+    }
+
+    const orderNumber = fields.orderNumber
+      ? normalizeLabel(form.orderNumber, 60)
+      : (editingItem?.orderNumber ?? '');
+
+    const notes = fields.notes
+      ? normalizeLabel(form.notes, NOTES_MAX_LENGTH)
+      : (editingItem?.notes ?? '');
+
+    const imageUrl = fields.photo
+      ? form.imageUrl.trim()
+      : (editingItem?.imageUrl ?? '');
+
+    const imageData = fields.photo
+      ? form.imageData
+      : (editingItem?.imageData ?? null);
 
     const payload = {
       name: cleanName,
-      category: form.category || 'Otros',
-      subcategory: fields.subcategory ? normalizeLabel(form.subcategory, SUBCATEGORY_MAX_LENGTH) : (editingItem?.subcategory ?? ''),
-      price: Math.round(parsedPrice * 100) / 100,
-      currency: form.currency,
-      priority: fields.priority ? form.priority : (editingItem?.priority ?? 'media'),
+      category: form.category || categories[0] || 'Otros',
+      subcategory,
+      price,
+      quantity,
+      shippingCost,
+      priority,
+      purchaseMonth,
       wishlist: form.wishlist,
-      purchaseMonth: fields.purchaseMonth ? (form.purchaseMonth.trim() || null) : (editingItem?.purchaseMonth ?? null),
-      installments: fields.installments
-        ? (form.hasInstallments
-          ? {
-            count: Math.max(1, parseInt(form.installmentsCount, 10) || 1),
-            amount: parsePrice(form.installmentsAmount) > 0 ? parsePrice(form.installmentsAmount) : Math.round((parsedPrice / Math.max(1, parseInt(form.installmentsCount, 10))) * 100) / 100,
-          }
-          : null)
-        : (editingItem?.installments ?? null),
-      purchaseUrl: fields.purchaseUrl ? form.purchaseUrl.trim() : (editingItem?.purchaseUrl ?? ''),
-      storeName: fields.store ? normalizeLabel(form.storeName, 80) : (editingItem?.storeName ?? ''),
-      storeLocation: fields.store ? normalizeLabel(form.storeLocation, 80) : (editingItem?.storeLocation ?? ''),
-      brand: fields.specs ? normalizeLabel(form.brand, 60) : (editingItem?.brand ?? ''),
-      model: fields.specs ? normalizeLabel(form.model, 60) : (editingItem?.model ?? ''),
-      color: fields.specs ? normalizeLabel(form.color, 40) : (editingItem?.color ?? ''),
-      dimensions: fields.specs
-        ? (parseFloat(form.width) > 0 || parseFloat(form.height) > 0 || parseFloat(form.depth) > 0
-          ? { width: parseFloat(form.width) > 0 ? parseFloat(form.width) : null, height: parseFloat(form.height) > 0 ? parseFloat(form.height) : null, depth: parseFloat(form.depth) > 0 ? parseFloat(form.depth) : null }
-          : null)
-        : (editingItem?.dimensions ?? null),
-      warranty: fields.warranty ? (parseInt(form.warranty, 10) > 0 ? parseInt(form.warranty, 10) : null) : (editingItem?.warranty ?? null),
-      orderNumber: fields.orderNumber ? normalizeLabel(form.orderNumber, 60) : (editingItem?.orderNumber ?? ''),
-      notes: fields.notes ? normalizeLabel(form.notes, NOTES_MAX_LENGTH) : (editingItem?.notes ?? ''),
-      imageUrl: fields.photo ? form.imageUrl.trim() : (editingItem?.imageUrl ?? ''),
-      imageData: fields.photo ? (form.imageData ?? '') : (editingItem?.imageData ?? ''),
+      installments,
+      purchaseUrl: normalizedUrl,
+      storeName,
+      storeLocation,
+      brand,
+      model,
+      color,
+      dimensions,
+      warranty,
+      orderNumber,
+      notes,
+      imageUrl,
+      imageData,
     };
 
     if (editingItem) {
-      updateItem({ ...editingItem, ...payload, bought: payload.wishlist ? false : editingItem.bought });
+      updateItem({
+        ...editingItem,
+        ...payload,
+      });
+      setEditingItem(null);
+      showToast('Artículo actualizado');
     } else {
-      addItem(payload);
-      setForm(buildInitialState(null, categories, view === 'wishlist'));
+      addItem({
+        ...payload,
+        options: [],
+        selectedOptionId: null,
+      });
+      setForm(buildInitialState(null, categories, wishlistMode));
       setActiveTab('basic');
+      showToast(form.wishlist ? 'Guardado en Wishlist' : 'Artículo agregado');
     }
   };
 
-  const previewImage = useResolvedImageSrc(form.imageData ?? '', form.imageUrl.trim());
-
   return (
-    <form onSubmit={handleSubmit} className="rounded-3xl border border-line bg-surface p-4 shadow-soft sm:p-5">
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-2xl border border-line bg-surface p-5 shadow-soft"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
+        <div className="flex items-center gap-2">
+          <Icon name={editingItem ? 'edit' : 'plus'} size={16} className="text-accent" />
+          <h2 className="text-sm font-bold text-ink">
+            {editingItem ? `Editando: ${editingItem.name}` : 'Nuevo artículo'}
+          </h2>
+        </div>
 
-      {/* CABECERA */}
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-bold text-ink">
-          <Icon name={editingItem ? 'edit' : 'plus'} size={18} className="text-accent" />
-          {editingItem ? 'Editar artículo' : 'Nuevo artículo'}
-        </h2>
-        {editingItem && (
-          <button type="button" onClick={() => setEditingItem(null)} className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 py-1 text-xs font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink">
-            <Icon name="cancel" size={14} /> Cancelar
-          </button>
-        )}
+        <div className="flex items-center gap-1.5" role="tablist" aria-label="Secciones del artículo">
+          {visibleTabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(t.id)}
+                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-accent text-accent-on'
+                    : 'bg-surface-2 text-muted hover:text-ink'
+                }`}
+              >
+                <span>{t.label}</span>
+                {t.hasData && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      active ? 'bg-accent-on' : 'bg-accent'
+                    }`}
+                    title="Contiene datos cargados"
+                  />
+                )}
+              </button>
+            );
+          })}
+
+          {editingItem && (
+            <button
+              type="button"
+              onClick={() => setEditingItem(null)}
+              className="ml-1 px-2.5 py-1.5 rounded-full text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink cursor-pointer"
+            >
+              Cancelar
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* PESTAÑAS */}
-      {visibleTabs.length > 1 && (
-        <div role="tablist" className="mb-4 flex gap-1.5 border-b border-line pb-2.5">
-          {visibleTabs.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={activeTab === t.id} onClick={() => setActiveTab(t.id)} className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${activeTab === t.id ? 'bg-accent text-accent-on shadow-sm' : 'bg-surface-2/60 text-muted hover:text-ink'}`}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* BÁSICO */}
+      {/* PESTAÑA BÁSICO */}
       {activeTab === 'basic' && (
-        <div className="space-y-4">
-          <Field label="Nombre del artículo *" error={errors.name}>
-            <input type="text" placeholder="Ej. Heladera No Frost Samsung" maxLength={NAME_MAX_LENGTH} value={form.name} onChange={(e) => update('name', e.target.value)} className={inputCls(Boolean(errors.name))} />
-          </Field>
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-ink mb-1">
+              Nombre del artículo *
+            </label>
+            <input
+              type="text"
+              required
+              value={form.name}
+              onChange={(e) => setField('name', e.target.value)}
+              placeholder="Ej. Heladera No Frost Samsung"
+              className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+            />
+          </div>
 
-          <div className={`grid gap-3 ${fields.subcategory ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
-            <div className="grid gap-1.5">
-              <span className="text-xs font-bold text-ink-soft">Categoría</span>
-              <div className="flex items-stretch gap-2">
-                <div className="relative flex-1">
-                  <select value={form.category} onChange={(e) => update('category', e.target.value)} className={`${inputCls(false)} cursor-pointer appearance-none pr-9`}>
-                    {categories.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
-                  </select>
-                  <Icon name="chevron" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
-                </div>
-                <QuickCategoryAdd variant="icon" onCreated={(name) => update('category', name)} />
-              </div>
+          <div>
+            <label className="block text-xs font-semibold text-ink mb-1">Categoría</label>
+            <select
+              value={form.category}
+              onChange={(e) => setField('category', e.target.value)}
+              className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+            >
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {fields.subcategory && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">Subcategoría</label>
+              <input
+                type="text"
+                list="subcategory-suggestions"
+                value={form.subcategory}
+                onChange={(e) => setField('subcategory', e.target.value)}
+                placeholder="Ej. Electrodomésticos"
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+              <datalist id="subcategory-suggestions">
+                {subcategorySuggestions.map((sub) => (
+                  <option key={sub} value={sub} />
+                ))}
+              </datalist>
             </div>
-            {fields.subcategory && (
-              <Field label="Subcategoría">
-                <input type="text" list="depa-subcategories" placeholder="Ej. Electrodomésticos" maxLength={SUBCATEGORY_MAX_LENGTH} value={form.subcategory} onChange={(e) => update('subcategory', e.target.value)} className={inputCls(false)} />
-                <datalist id="depa-subcategories">{subcategoriesForCategory.map((sub) => <option key={sub} value={sub} />)}</datalist>
-              </Field>
-            )}
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-ink mb-1">Precio total</label>
+            <div className="flex items-center rounded-xl border border-line bg-surface-2/50 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 transition">
+              <span className="pl-3.5 pr-1 text-sm font-bold text-muted select-none">$</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={form.price}
+                onChange={(e) => setField('price', e.target.value)}
+                placeholder="0"
+                className="w-full min-w-0 bg-transparent px-2 py-2.5 text-sm font-semibold tabular-nums text-ink focus:outline-none"
+              />
+              <span className="px-3 py-2.5 text-xs font-bold text-muted bg-surface-2 border-l border-line rounded-r-xl select-none">
+                {prefs.currency}
+              </span>
+            </div>
           </div>
 
-          <div className={`grid gap-3 ${fields.priority ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            <Field label="Precio total" error={errors.price}>
-              {/* INPUT DE PRECIO UNIFICADO */}
-              <div className={`flex items-center rounded-xl border bg-surface overflow-hidden focus-within:border-accent focus-within:ring-1 focus-within:ring-accent transition-all ${errors.price ? 'border-danger' : 'border-line'}`}>
-                <span className="pl-3 text-muted font-bold text-sm select-none">$</span>
-                <input type="text" inputMode="decimal" placeholder="0" value={form.price} onChange={(e) => handlePriceChange(e.target.value)} className="flex-1 bg-transparent px-2 py-2 text-sm font-bold tabular-nums text-ink outline-none min-w-0" />
-                <select aria-label="Moneda" value={form.currency} onChange={(e) => update('currency', e.target.value as Currency)} className="bg-surface-2 border-l border-line px-2 py-2 text-xs font-bold text-ink outline-none cursor-pointer h-full">
-                  {CURRENCY_OPTIONS.map((opt) => <option key={opt.id} value={opt.id}>{opt.id}</option>)}
-                </select>
-              </div>
-            </Field>
+          {fields.priority && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">Prioridad</label>
+              <select
+                value={form.priority}
+                onChange={(e) => setField('priority', e.target.value as Priority)}
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+              >
+                {PRIORITY_LIST.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-            {fields.priority && (
-              <Field label="Prioridad">
-                <div className="relative">
-                  <select value={form.priority} onChange={(e) => update('priority', e.target.value as Priority)} className={`${inputCls(false)} cursor-pointer appearance-none pr-9`}>
-                    {PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                  </select>
-                  <Icon name="chevron" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
-                </div>
-              </Field>
-            )}
-          </div>
+          {fields.quantity && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">Cantidad</label>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={form.quantity}
+                onChange={(e) => setField('quantity', e.target.value)}
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm tabular-nums text-ink focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
+
+          {fields.shippingCost && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">
+                Costo de envío (opcional)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={form.shippingCost}
+                onChange={(e) => setField('shippingCost', e.target.value)}
+                placeholder="Ej. 15000 (vacío = gratis o incluido)"
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm tabular-nums text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
 
           {fields.purchaseMonth && (
-            <Field label="Mes estimado de compra">
+            <div className={fields.quantity || fields.shippingCost ? '' : 'sm:col-span-2'}>
+              <label className="block text-xs font-semibold text-ink mb-1">
+                Mes estimado de compra
+              </label>
               <input
                 type="month"
                 value={form.purchaseMonth}
-                onChange={(e) => update('purchaseMonth', e.target.value)}
-                // Forzamos que se vea bien en Windows
-                className={`${inputCls(false)} text-ink h-10 px-3 py-2 w-full appearance-none`}
+                onChange={(e) => setField('purchaseMonth', e.target.value)}
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
               />
-            </Field>
+            </div>
           )}
 
-          {/* CHECKBOX DE WISHLIST MEJORADO */}
-          <label className="flex items-start gap-3 p-3 rounded-xl border border-line bg-surface-2 cursor-pointer hover:bg-surface-3 transition-colors">
-            <input type="checkbox" checked={form.wishlist} onChange={(e) => update('wishlist', e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-line text-accent focus:ring-accent cursor-pointer" />
-            <div className="flex flex-col">
-              <span className="text-xs font-bold text-ink">Guardar en Wishlist</span>
-              <span className="text-[0.65rem] text-muted leading-tight">Es una idea a futuro, no suma al presupuesto.</span>
+          {fields.installments && (
+            <div className="sm:col-span-2 rounded-xl border border-line bg-surface-2/30 p-3.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.hasInstallments}
+                  onChange={(e) => setField('hasInstallments', e.target.checked)}
+                  className="h-4 w-4 rounded border-line-strong accent-accent"
+                />
+                <span>Pagar en cuotas</span>
+              </label>
+
+              {form.hasInstallments && (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[0.7rem] font-semibold text-muted mb-1">
+                      Cantidad de cuotas
+                    </label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={60}
+                      value={form.installmentCount}
+                      onChange={(e) => setField('installmentCount', e.target.value)}
+                      className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[0.7rem] font-semibold text-muted mb-1">
+                      Monto por cuota
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={form.installmentAmount}
+                      onChange={(e) => setField('installmentAmount', e.target.value)}
+                      placeholder="Auto si queda vacío"
+                      className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[0.7rem] font-semibold text-muted mb-1">
+                      Mes inicio
+                    </label>
+                    <input
+                      type="month"
+                      value={form.installmentStartMonth}
+                      onChange={(e) => setField('installmentStartMonth', e.target.value)}
+                      className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-          </label>
+          )}
+
+          <div className="sm:col-span-2 rounded-xl border border-line bg-surface-2/40 p-3.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.wishlist}
+                onChange={(e) => setField('wishlist', e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-accent"
+              />
+              <span>
+                <span className="block text-xs font-bold text-ink">Guardar en Wishlist</span>
+                <span className="block text-[0.7rem] text-muted">
+                  Es una idea a futuro, no suma al presupuesto.
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
       )}
 
-      {/* DETALLES */}
+      {/* PESTAÑA DETALLES */}
       {activeTab === 'details' && hasDetailsTab && (
-        <div className="space-y-4">
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           {fields.store && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Tienda / Local"><input type="text" placeholder="Ej. Mercado Libre" value={form.storeName} onChange={(e) => update('storeName', e.target.value)} className={inputCls(false)} /></Field>
-              <Field label="Ubicación / Sucursal"><input type="text" placeholder="Ej. Online" value={form.storeLocation} onChange={(e) => update('storeLocation', e.target.value)} className={inputCls(false)} /></Field>
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">Tienda / Local</label>
+                <input
+                  type="text"
+                  value={form.storeName}
+                  onChange={(e) => setField('storeName', e.target.value)}
+                  placeholder="Ej. Mercado Libre"
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  Ubicación / Sucursal
+                </label>
+                <input
+                  type="text"
+                  value={form.storeLocation}
+                  onChange={(e) => setField('storeLocation', e.target.value)}
+                  placeholder="Ej. Online"
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+            </>
+          )}
+
+          {fields.purchaseUrl && (
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-ink">
+                  Enlace del artículo / Sitio web
+                </label>
+                {normalizeProductUrl(form.purchaseUrl) && (
+                  <a
+                    href={normalizeProductUrl(form.purchaseUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[0.7rem] font-semibold text-accent hover:underline"
+                  >
+                    <Icon name="globe" size={11} /> Probar enlace
+                  </a>
+                )}
+              </div>
+              <input
+                type="url"
+                value={form.purchaseUrl}
+                onChange={(e) => {
+                  setField('purchaseUrl', e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                onBlur={handleUrlBlur}
+                placeholder="https://articulo.mercadolibre.com.ar/..."
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+              {urlError && <p className="mt-1 text-xs text-danger">{urlError}</p>}
             </div>
           )}
+
           {fields.specs && (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label="Marca"><input type="text" placeholder="Ej. Samsung" value={form.brand} onChange={(e) => update('brand', e.target.value)} className={inputCls(false)} /></Field>
-                <Field label="Modelo"><input type="text" placeholder="Ej. RT38" value={form.model} onChange={(e) => update('model', e.target.value)} className={inputCls(false)} /></Field>
-                <Field label="Color"><input type="text" placeholder="Ej. Inox" value={form.color} onChange={(e) => update('color', e.target.value)} className={inputCls(false)} /></Field>
-              </div>
               <div>
-                <span className="mb-1.5 block text-xs font-bold text-ink-soft">Medidas en cm (Ancho × Alto × Prof.)</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <input type="number" min={0} step="0.1" placeholder="Ancho" value={form.width} onChange={(e) => update('width', e.target.value)} className={`${inputCls(false)} tabular-nums`} />
-                  <input type="number" min={0} step="0.1" placeholder="Alto" value={form.height} onChange={(e) => update('height', e.target.value)} className={`${inputCls(false)} tabular-nums`} />
-                  <input type="number" min={0} step="0.1" placeholder="Prof." value={form.depth} onChange={(e) => update('depth', e.target.value)} className={`${inputCls(false)} tabular-nums`} />
+                <label className="block text-xs font-semibold text-ink mb-1">Marca</label>
+                <input
+                  type="text"
+                  value={form.brand}
+                  onChange={(e) => setField('brand', e.target.value)}
+                  placeholder="Ej. Samsung"
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">Modelo</label>
+                <input
+                  type="text"
+                  value={form.model}
+                  onChange={(e) => setField('model', e.target.value)}
+                  placeholder="Ej. RT38"
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink mb-1">Color</label>
+                <input
+                  type="text"
+                  value={form.color}
+                  onChange={(e) => setField('color', e.target.value)}
+                  placeholder="Ej. Inox"
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  Medidas en cm (Ancho × Alto × Prof.)
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.width}
+                    onChange={(e) => setField('width', e.target.value)}
+                    placeholder="Ancho"
+                    className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.height}
+                    onChange={(e) => setField('height', e.target.value)}
+                    placeholder="Alto"
+                    className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.depth}
+                    onChange={(e) => setField('depth', e.target.value)}
+                    placeholder="Prof."
+                    className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                  />
                 </div>
               </div>
             </>
           )}
+
+          {fields.warranty && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">
+                Garantía (meses)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={form.warranty}
+                onChange={(e) => setField('warranty', e.target.value)}
+                placeholder="Ej. 12"
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
+
+          {fields.orderNumber && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">Número de pedido</label>
+              <input
+                type="text"
+                value={form.orderNumber}
+                onChange={(e) => setField('orderNumber', e.target.value)}
+                placeholder="Ej. #ML-123456"
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
         </div>
       )}
 
-      {/* NOTAS Y FOTO */}
+      {/* PESTAÑA NOTAS Y FOTO */}
       {activeTab === 'extra' && hasExtraTab && (
-        <div className="space-y-4">
+        <div className="mt-4 space-y-4">
           {fields.notes && (
-            <Field label="Notas" hint={`${form.notes.length}/${NOTES_MAX_LENGTH}`}>
-              <textarea rows={3} maxLength={NOTES_MAX_LENGTH} placeholder="Detalles de entrega, descuentos..." value={form.notes} onChange={(e) => update('notes', e.target.value)} className={`${inputCls(false)} resize-none`} />
-            </Field>
-          )}
-          {fields.photo && (
-            <div className="space-y-2.5">
-              <span className="block text-xs font-bold text-ink-soft">Foto del artículo</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" disabled={isCompressing} onClick={() => fileInputRef.current?.click()} className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs font-bold text-ink transition-colors hover:border-line-strong disabled:opacity-50">
-                  <Icon name="upload" size={14} /> {isCompressing ? 'Procesando...' : 'Subir imagen'}
-                </button>
-                {(previewImage || form.imageData || form.imageUrl) && (
-                  <button type="button" onClick={() => { update('imageData', null); update('imageUrl', ''); }} className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-danger/30 bg-danger-soft px-2.5 py-2 text-xs font-semibold text-danger">
-                    <Icon name="trash" size={14} /> Quitar
-                  </button>
-                )}
-                <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <label className="font-semibold text-ink">Notas</label>
+                <span className="text-[0.7rem] tabular-nums text-muted">
+                  {form.notes.length}/{NOTES_MAX_LENGTH}
+                </span>
               </div>
-              <Field label="O pegar URL de imagen"><input type="url" placeholder="https://..." value={form.imageUrl} onChange={(e) => { update('imageUrl', e.target.value); if (e.target.value.trim()) update('imageData', null); }} className={inputCls(false)} /></Field>
-              {previewImage && (
-                <div className="overflow-hidden rounded-2xl border border-line bg-surface-2 p-2">
-                  <img src={previewImage} alt="Vista previa" className="mx-auto max-h-40 rounded-xl object-contain" />
+              <textarea
+                rows={3}
+                maxLength={NOTES_MAX_LENGTH}
+                value={form.notes}
+                onChange={(e) => setField('notes', e.target.value)}
+                placeholder="Detalles de entrega, descuentos, alternativas..."
+                className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
+
+          {fields.photo && (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1.5">
+                  Foto del artículo
+                </label>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 py-2 text-xs font-semibold text-ink hover:border-accent cursor-pointer disabled:opacity-60"
+                  >
+                    <Icon name="upload" size={14} />
+                    <span>{uploadingPhoto ? 'Procesando...' : 'Subir imagen'}</span>
+                  </button>
+
+                  {(form.imageData || form.imageUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setField('imageData', null);
+                        setField('imageUrl', '');
+                      }}
+                      className="rounded-xl px-3 py-2 text-xs font-semibold text-danger hover:bg-danger-soft cursor-pointer"
+                    >
+                      Quitar foto
+                    </button>
+                  )}
+                </div>
+                {photoError && <p className="mt-1 text-xs text-danger">{photoError}</p>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink mb-1">
+                  O pegar URL de imagen
+                </label>
+                <input
+                  type="url"
+                  value={form.imageUrl}
+                  onChange={(e) => {
+                    setField('imageUrl', e.target.value);
+                    if (form.imageData) setField('imageData', null);
+                  }}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              {previewSrc && (
+                <div className="w-36 aspect-[16/10] rounded-xl overflow-hidden border border-line bg-surface-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewSrc}
+                    alt="Vista previa del artículo"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
               )}
             </div>
@@ -431,16 +914,13 @@ export function ItemForm() {
         </div>
       )}
 
-      {/* BOTÓN GUARDAR (Full Width) */}
-      <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
-        {parsePrice(form.price) > 0 && (
-          <div className="text-xs font-semibold text-muted tabular-nums text-right">
-            Total: {moneyWithCurrency(parsePrice(form.price), form.currency)}
-          </div>
-        )}
-        <button type="submit" className="w-full inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-bold text-accent-on shadow-sm transition-all hover:brightness-110 active:scale-[0.99]">
+      <div className="mt-5 pt-4 border-t border-line">
+        <button
+          type="submit"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-bold text-accent-on hover:brightness-105 transition cursor-pointer"
+        >
           <Icon name="check" size={16} />
-          {editingItem ? 'Guardar cambios' : 'Agregar artículo'}
+          <span>{editingItem ? 'Guardar cambios' : 'Agregar artículo'}</span>
         </button>
       </div>
     </form>

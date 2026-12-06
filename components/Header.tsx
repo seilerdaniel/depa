@@ -6,21 +6,23 @@ import { Icon } from './Icon';
 import { NotificationBell } from './NotificationBell';
 
 export function Header() {
-  // Eliminamos setSettingsOpen de aquí y agregamos setView
-  const { view, setView, setTheme, theme } = useUI();
+  const { view, setView, theme, setTheme, isSettingsOpen, setSettingsOpen } = useUI();
 
   const [systemDark, setSystemDark] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const sync = () => setSystemDark(mq.matches);
-
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    setSystemDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
   const isDark = theme === 'dark' || (theme === 'system' && systemDark);
+
+  const toggleTheme = () => {
+    setTheme(isDark ? 'light' : 'dark');
+  };
 
   return (
     <header className="pt-7 pb-3">
@@ -30,8 +32,8 @@ export function Header() {
             <button
               type="button"
               onClick={() => setView('home')}
-              title={view === 'home' ? 'Depa — Inicio' : 'Ir al Inicio'}
-              aria-label={view === 'home' ? 'Depa — Inicio' : 'Ir al Inicio'}
+              title={view === 'home' ? 'Depa — Inicio' : 'Volver al Inicio'}
+              aria-label={view === 'home' ? 'Depa — Inicio' : 'Volver al Inicio'}
               className="flex cursor-pointer items-center gap-4 rounded-2xl text-left transition-opacity hover:opacity-85 sm:gap-5"
             >
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-accent text-accent-on shadow-soft">
@@ -51,27 +53,28 @@ export function Header() {
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
             <NotificationBell />
 
+            {/* TOGGLE DIRECTO CLARO / OSCURO */}
             <button
               type="button"
-              onClick={() => setTheme(isDark ? 'light' : 'dark')}
+              onClick={toggleTheme}
               className="grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-ink"
               title={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
             >
-              <Icon name={isDark ? 'sun' : 'moon'} size={18} />
+              {isDark ? <Icon name="sun" size={18} /> : <Icon name="moon" size={18} />}
             </button>
 
-            {/* 👇 CAMBIO AQUÍ: Navegamos a la vista de ajustes en lugar de abrir un modal */}
+            {/* BOTÓN ÚNICO DE CONFIGURACIÓN */}
             <button
               type="button"
-              onClick={() => setView('settings')}
+              onClick={() => setSettingsOpen(true)}
               className={`grid h-10 w-10 cursor-pointer place-items-center rounded-full border transition-colors ${
-                view === 'settings'
-                  ? 'border-accent bg-accent-soft text-accent'
+                isSettingsOpen
+                  ? 'border-accent bg-accent-soft text-accent-ink'
                   : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
               }`}
-              title="Ajustes"
-              aria-label="Ajustes"
+              title="Configuración"
+              aria-label="Configuración"
             >
               <Icon name="settings" size={18} />
             </button>

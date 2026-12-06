@@ -13,7 +13,7 @@ import { money, parsePrice } from '@/lib/utils';
 import { isTauri } from '@/lib/nativeImages';
 import { listAutoBackups, type AutoBackupEntry } from '@/lib/autoBackup';
 import { ACCENT_THEMES } from './homeCardTheme';
-import type { CardAccentColor, HomeCardConfig, HomeLayout, HomeModuleId } from '@/lib/types';
+import type { CardAccentColor, Currency, HomeCardConfig, HomeLayout, HomeModuleId } from '@/lib/types';
 import { Icon } from './Icon';
 
 type SettingsTab = 'general' | 'home' | 'data';
@@ -24,6 +24,11 @@ const THEME_OPTIONS: { id: Theme; label: string; hint: string }[] = [
   { id: 'light', label: 'Claro', hint: 'Fondo cálido de día' },
   { id: 'dark', label: 'Oscuro', hint: 'Alto contraste nocturno' },
   { id: 'system', label: 'Sistema', hint: 'Sigue a Windows' },
+];
+
+const CURRENCY_OPTIONS: { id: Currency; label: string; symbol: string }[] = [
+  { id: 'ARS', label: 'Peso Argentino', symbol: '$' },
+  { id: 'USD', label: 'Dólar Estadounidense', symbol: 'US$' },
 ];
 
 const SWATCH: Record<CardAccentColor, string> = {
@@ -97,10 +102,15 @@ export function SettingsModal() {
 
   const [tab, setTab] = useState<SettingsTab>('general');
   const [expanded, setExpanded] = useState<HomeModuleId | null>(null);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+  const [confirmResetHome, setConfirmResetHome] = useState(false);
+
+  const [userNameInput, setUserNameInput] = useState('');
   const [budgetInput, setBudgetInput] = useState('');
+  const [usdRateInput, setUsdRateInput] = useState('');
+  const [savedField, setSavedField] = useState<'name' | 'usd' | 'budget' | null>(null);
   const [lastBackup, setLastBackup] = useState<string | null>(null);
 
-  // ----- RESPALDOS AUTOMÁTICOS LOCALES -----
   const [inTauri, setInTauri] = useState(false);
   const [localBackups, setLocalBackups] = useState<AutoBackupEntry[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
@@ -110,22 +120,45 @@ export function SettingsModal() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const skipFocusRestoreRef = useRef(false);
+  const savedTimerRef = useRef<number | null>(null);
   const titleId = useId();
   const panelBaseId = useId();
+  const fieldsPanelId = useId();
+
+  const flashSaved = (field: 'name' | 'usd' | 'budget') => {
+    setSavedField(field);
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => {
+      setSavedField(null);
+    }, 1800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
+    setConfirmRestoreName(null);
+    setConfirmResetHome(false);
+    setSavedField(null);
+    setUserNameInput(prefs.userName ?? '');
     setBudgetInput(prefs.budget ? String(prefs.budget) : '');
+    setUsdRateInput(prefs.usdRate ? String(prefs.usdRate) : '');
     try {
       setLastBackup(localStorage.getItem(LAST_BACKUP_KEY));
     } catch {
       setLastBackup(null);
     }
-  }, [isSettingsOpen, prefs.budget]);
+  }, [isSettingsOpen, prefs.userName, prefs.budget, prefs.usdRate]);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
 
+    skipFocusRestoreRef.current = false;
     restoreFocusRef.current = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
@@ -163,7 +196,9 @@ export function SettingsModal() {
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      restoreFocusRef.current?.focus();
+      if (!skipFocusRestoreRef.current) {
+        restoreFocusRef.current?.focus();
+      }
       restoreFocusRef.current = null;
     };
   }, [isSettingsOpen, setSettingsOpen]);
@@ -181,7 +216,6 @@ export function SettingsModal() {
     setInTauri(isTauri());
   }, []);
 
-  // Al abrir la pestaña de datos se releen las copias en disco.
   useEffect(() => {
     if (!isSettingsOpen || tab !== 'data') return;
     setConfirmRestoreName(null);
@@ -191,12 +225,18 @@ export function SettingsModal() {
   if (!isSettingsOpen) return null;
 
   const updateCard = (id: HomeModuleId, patch: Partial<HomeCardConfig>) => {
+    setConfirmResetHome(false);
     setPrefs({
       homeCards: { ...prefs.homeCards, [id]: { ...prefs.homeCards[id], ...patch } },
     });
   };
 
-  const resetDesign = () => {
+  const handleResetDesign = () => {
+    if (!confirmResetHome) {
+      setConfirmResetHome(true);
+      return;
+    }
+    setConfirmResetHome(false);
     setPrefs({
       homeLayout: DEFAULT_PREFS.homeLayout,
       homeCards: createDefaultHomeCards(),
@@ -205,20 +245,47 @@ export function SettingsModal() {
     showToast('Diseño del Inicio restaurado');
   };
 
-  const handleSaveBudget = () => {
+  const commitUserName = () => {
+    const clean = userNameInput.trim().slice(0, 40) || DEFAULT_PREFS.userName;
+    setUserNameInput(clean);
+    if (clean !== prefs.userName) {
+      setPrefs({ userName: clean });
+      flashSaved('name');
+    }
+  };
+
+  const commitBudget = () => {
     const trimmed = budgetInput.trim();
     if (!trimmed) {
-      setPrefs({ budget: null });
-      showToast('Presupuesto límite eliminado');
+      if (prefs.budget !== null) {
+        setPrefs({ budget: null });
+        flashSaved('budget');
+      }
       return;
     }
     const parsed = parsePrice(trimmed);
     if (Number.isNaN(parsed) || parsed <= 0) {
+      setBudgetInput(prefs.budget ? String(prefs.budget) : '');
       showToast('Ingresá un monto válido mayor a 0');
       return;
     }
-    setPrefs({ budget: parsed });
-    showToast(`Presupuesto actualizado a ${money(parsed)}`);
+    if (parsed !== prefs.budget) {
+      setPrefs({ budget: parsed });
+      flashSaved('budget');
+    }
+  };
+
+  const commitUsdRate = () => {
+    const parsed = parsePrice(usdRateInput.trim());
+    if (Number.isNaN(parsed) || parsed <= 0) {
+      setUsdRateInput(prefs.usdRate ? String(prefs.usdRate) : '');
+      showToast('Ingresá una cotización válida mayor a 0');
+      return;
+    }
+    if (parsed !== prefs.usdRate) {
+      setPrefs({ usdRate: parsed });
+      flashSaved('usd');
+    }
   };
 
   const handleExport = () => {
@@ -241,11 +308,13 @@ export function SettingsModal() {
   };
 
   const openCategories = () => {
+    skipFocusRestoreRef.current = true;
     setSettingsOpen(false);
     setCategoryManagerOpen(true);
   };
 
   const handleManualBackup = async () => {
+    setConfirmRestoreName(null);
     setBackingUp(true);
     const ok = await triggerManualLocalBackup();
     setBackingUp(false);
@@ -267,6 +336,18 @@ export function SettingsModal() {
     }
   };
 
+  const toggleAllFields = (value: boolean) => {
+    const next = { ...DEFAULT_ITEM_FIELDS };
+    for (const field of ITEM_FIELD_OPTIONS) {
+      next[field.key] = value;
+    }
+    setPrefs({ itemFields: next });
+  };
+
+  const activeFieldsCount = ITEM_FIELD_OPTIONS.filter(
+    (f) => prefs.itemFields?.[f.key] ?? true,
+  ).length;
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-6"
@@ -281,7 +362,6 @@ export function SettingsModal() {
         onClick={(event) => event.stopPropagation()}
         className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl outline-none"
       >
-        {/* CABECERA FIJA */}
         <div className="shrink-0 border-b border-line bg-surface-2/50 px-5 pt-3.5 pb-3">
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
@@ -303,7 +383,6 @@ export function SettingsModal() {
             </button>
           </div>
 
-          {/* NAVEGACIÓN DE PESTAÑAS */}
           <div role="tablist" aria-label="Secciones de configuración" className="mt-3.5 flex gap-1.5">
             {(
               [
@@ -319,7 +398,10 @@ export function SettingsModal() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    setTab(item.id);
+                    setConfirmResetHome(false);
+                  }}
                   className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
                     active
                       ? 'bg-accent text-accent-on shadow-sm'
@@ -333,11 +415,9 @@ export function SettingsModal() {
           </div>
         </div>
 
-        {/* CUERPO SCROLLEABLE */}
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-5">
           {tab === 'general' && (
             <>
-              {/* APARIENCIA */}
               <section aria-labelledby={`${titleId}-theme`}>
                 <h3
                   id={`${titleId}-theme`}
@@ -396,7 +476,103 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              {/* PANTALLA INICIAL */}
+              <section aria-labelledby={`${titleId}-profile`}>
+                <h3
+                  id={`${titleId}-profile`}
+                  className="text-[0.7rem] font-bold uppercase tracking-wider text-muted"
+                >
+                  Perfil y moneda
+                </h3>
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="rounded-2xl border border-line bg-surface-2/40 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={`${titleId}-username`} className="text-sm font-bold text-ink">
+                        Tu nombre
+                      </label>
+                      {savedField === 'name' && (
+                        <span className="text-[0.68rem] font-bold text-low">✓ Guardado</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted">Se muestra en el saludo del Inicio.</p>
+                    <input
+                      id={`${titleId}-username`}
+                      type="text"
+                      maxLength={40}
+                      placeholder="Ej. Daniel"
+                      value={userNameInput}
+                      onChange={(e) => setUserNameInput(e.target.value)}
+                      onBlur={commitUserName}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                      className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink outline-none focus:border-accent"
+                    />
+                  </div>
+
+                  <div className="rounded-2xl border border-line bg-surface-2/40 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor={`${titleId}-usdrate`} className="text-sm font-bold text-ink">
+                        Cotización USD (ARS)
+                      </label>
+                      {savedField === 'usd' && (
+                        <span className="text-[0.68rem] font-bold text-low">✓ Guardado</span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Referencia para conversiones rápidas.
+                    </p>
+                    <input
+                      id={`${titleId}-usdrate`}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Ej. 1200"
+                      value={usdRateInput}
+                      onChange={(e) => setUsdRateInput(e.target.value)}
+                      onBlur={commitUsdRate}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                      className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {CURRENCY_OPTIONS.map((curr) => {
+                    const active = prefs.currency === curr.id;
+                    return (
+                      <button
+                        key={curr.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setPrefs({ currency: curr.id })}
+                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${
+                          active
+                            ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
+                            : 'border-line bg-surface-2/40 hover:border-line-strong'
+                        }`}
+                      >
+                        <span
+                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-extrabold ${
+                            active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
+                          }`}
+                        >
+                          {curr.symbol}
+                        </span>
+                        <span className="min-w-0">
+                          <span
+                            className={`block text-xs font-bold ${
+                              active ? 'text-accent-ink' : 'text-ink'
+                            }`}
+                          >
+                            {curr.label} ({curr.id})
+                          </span>
+                          <span className="mt-0.5 block truncate text-[0.68rem] leading-tight text-muted">
+                            Moneda principal de visualización
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               <section aria-labelledby={`${titleId}-start-view`}>
                 <h3
                   id={`${titleId}-start-view`}
@@ -446,7 +622,6 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              {/* PRESUPUESTO DE COMPRAS */}
               <section aria-labelledby={`${titleId}-budget`}>
                 <h3
                   id={`${titleId}-budget`}
@@ -457,37 +632,35 @@ export function SettingsModal() {
                 <div className="mt-2.5 rounded-2xl border border-line bg-surface-2/40 p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-ink">Tope global de equipamiento</p>
+                      <div className="flex items-center gap-2">
+                        <label htmlFor={`${titleId}-budget-input`} className="text-sm font-bold text-ink">
+                          Tope global de equipamiento
+                        </label>
+                        {savedField === 'budget' && (
+                          <span className="text-[0.68rem] font-bold text-low">✓ Guardado</span>
+                        )}
+                      </div>
                       <p className="mt-0.5 text-xs text-muted">
                         {prefs.budget
-                          ? `Límite actual: ${money(prefs.budget)}`
+                          ? `Límite actual: ${money(prefs.budget)} (dejá vacío para quitar)`
                           : 'Sin límite configurado actualmente.'}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Ej. 2500000"
-                        value={budgetInput}
-                        onChange={(e) => setBudgetInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleSaveBudget()}
-                        aria-label="Monto de presupuesto límite"
-                        className="w-36 rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveBudget}
-                        className="cursor-pointer rounded-xl bg-accent px-3.5 py-1.5 text-xs font-bold text-accent-on transition-all hover:brightness-110"
-                      >
-                        Guardar
-                      </button>
-                    </div>
+                    <input
+                      id={`${titleId}-budget-input`}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Ej. 2500000"
+                      value={budgetInput}
+                      onChange={(e) => setBudgetInput(e.target.value)}
+                      onBlur={commitBudget}
+                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent sm:w-40"
+                    />
                   </div>
                 </div>
               </section>
 
-              {/* CATEGORÍAS */}
               <section aria-labelledby={`${titleId}-categories`}>
                 <h3
                   id={`${titleId}-categories`}
@@ -499,7 +672,9 @@ export function SettingsModal() {
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-ink">Categorías de artículos</p>
                     <p className="mt-0.5 text-xs text-muted">
-                      {categories.length} categorías configuradas (Cocina, Living, Electro, etc.).
+                      {categories.length > 0
+                        ? `${categories.length} categoría${categories.length === 1 ? '' : 's'} configurada${categories.length === 1 ? '' : 's'}.`
+                        : 'Sin categorías personalizadas aún (se usa "Otros" por defecto).'}
                     </p>
                   </div>
                   <button
@@ -513,66 +688,100 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              {/* MIS COMPRAS · CAMPOS DEL FORMULARIO */}
               <section aria-labelledby={`${titleId}-item-fields`}>
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3
-                    id={`${titleId}-item-fields`}
-                    className="text-[0.7rem] font-bold uppercase tracking-wider text-muted"
-                  >
-                    Mis Compras · Campos del formulario
-                  </h3>
+                <div className="overflow-hidden rounded-2xl border border-line bg-surface-2/40">
                   <button
                     type="button"
-                    onClick={() => setPrefs({ itemFields: { ...DEFAULT_ITEM_FIELDS } })}
-                    className="cursor-pointer text-[0.68rem] font-semibold text-accent-ink hover:underline"
+                    onClick={() => setFieldsOpen((v) => !v)}
+                    aria-expanded={fieldsOpen}
+                    aria-controls={fieldsPanelId}
+                    className="flex w-full cursor-pointer items-center justify-between gap-4 p-4 text-left transition-colors hover:bg-surface-2/70"
                   >
-                    Marcar todos
+                    <div className="min-w-0">
+                      <h3 id={`${titleId}-item-fields`} className="text-sm font-bold text-ink">
+                        Mis Compras · Campos del formulario
+                      </h3>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {activeFieldsCount} de {ITEM_FIELD_OPTIONS.length} campos opcionales activos
+                      </p>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-muted">
+                      <span>{fieldsOpen ? 'Ocultar' : 'Configurar'}</span>
+                      <Icon
+                        name="chevron"
+                        size={14}
+                        className={`transition-transform ${fieldsOpen ? 'rotate-180' : ''}`}
+                      />
+                    </span>
                   </button>
-                </div>
-                <p className="mt-1 text-xs text-muted">
-                  Elegí qué datos querés completar al agregar o editar un artículo. Nombre, precio y categoría siempre están activos.
-                </p>
 
-                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {ITEM_FIELD_OPTIONS.map((field) => {
-                    const checked = prefs.itemFields?.[field.key] ?? true;
-                    const toggleField = () => {
-                      setPrefs({
-                        itemFields: {
-                          ...DEFAULT_ITEM_FIELDS,
-                          ...prefs.itemFields,
-                          [field.key]: !checked,
-                        },
-                      });
-                    };
+                  {fieldsOpen && (
+                    <div id={fieldsPanelId} className="border-t border-line p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-muted">
+                          Nombre, precio y categoría siempre están activos.
+                        </p>
+                        <div className="flex items-center gap-3 text-[0.68rem] font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => toggleAllFields(true)}
+                            className="cursor-pointer text-accent-ink hover:underline"
+                          >
+                            Marcar todos
+                          </button>
+                          <span aria-hidden="true" className="text-line-strong">·</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleAllFields(false)}
+                            className="cursor-pointer text-muted hover:text-ink hover:underline"
+                          >
+                            Desmarcar todos
+                          </button>
+                        </div>
+                      </div>
 
-                    return (
-                      <label
-                        key={field.key}
-                        className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors ${
-                          checked
-                            ? 'border-accent/40 bg-accent-soft/30'
-                            : 'border-line bg-surface-2/40 hover:border-line-strong'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={toggleField}
-                          className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-line-strong accent-accent"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-xs font-bold text-ink">
-                            {field.label}
-                          </span>
-                          <span className="mt-0.5 block text-[0.68rem] leading-tight text-muted">
-                            {field.hint}
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })}
+                      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {ITEM_FIELD_OPTIONS.map((field) => {
+                          const checked = prefs.itemFields?.[field.key] ?? true;
+                          const toggleField = () => {
+                            setPrefs({
+                              itemFields: {
+                                ...DEFAULT_ITEM_FIELDS,
+                                ...prefs.itemFields,
+                                [field.key]: !checked,
+                              },
+                            });
+                          };
+
+                          return (
+                            <label
+                              key={field.key}
+                              className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors ${
+                                checked
+                                  ? 'border-accent/40 bg-accent-soft/30'
+                                  : 'border-line bg-surface hover:border-line-strong'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={toggleField}
+                                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-line-strong accent-accent"
+                              />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-bold text-ink">
+                                  {field.label}
+                                </span>
+                                <span className="mt-0.5 block text-[0.68rem] leading-tight text-muted">
+                                  {field.hint}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </section>
             </>
@@ -580,7 +789,6 @@ export function SettingsModal() {
 
           {tab === 'home' && (
             <>
-              {/* VISTA Y DENSIDAD */}
               <section aria-labelledby={`${titleId}-layout`}>
                 <h3
                   id={`${titleId}-layout`}
@@ -596,7 +804,10 @@ export function SettingsModal() {
                         key={option.id}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setPrefs({ homeLayout: option.id })}
+                        onClick={() => {
+                          setConfirmResetHome(false);
+                          setPrefs({ homeLayout: option.id });
+                        }}
                         className={`flex cursor-pointer flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${
                           active
                             ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
@@ -624,7 +835,6 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              {/* MÓDULOS */}
               <section aria-labelledby={`${titleId}-modules`}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3
@@ -833,7 +1043,6 @@ export function SettingsModal() {
                 Copias de seguridad (JSON portable)
               </h3>
 
-              {/* RESUMEN DE DATOS ACTUALES */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {[
                   { label: 'Artículos', value: items.length },
@@ -853,7 +1062,6 @@ export function SettingsModal() {
                 ))}
               </div>
 
-              {/* EXPORTAR */}
               <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 sm:flex-row sm:items-center">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-ink">Exportar copia de seguridad</p>
@@ -875,13 +1083,11 @@ export function SettingsModal() {
                 </button>
               </div>
 
-              {/* IMPORTAR */}
               <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 sm:flex-row sm:items-center">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-ink">Restaurar desde archivo</p>
                   <p className="mt-0.5 text-xs text-muted">
-                    Reemplaza los datos actuales por los de un backup anterior (compatible con v1
-                    a v4).
+                    Reemplaza los datos actuales por los de una copia de seguridad de DEPA.
                   </p>
                 </div>
                 <button
@@ -901,11 +1107,17 @@ export function SettingsModal() {
                 />
               </div>
 
-              {/* RESPALDOS AUTOMÁTICOS LOCALES */}
               <div className="rounded-2xl border border-line bg-surface-2/40 p-4">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-ink">Respaldos automáticos locales</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold text-ink">Respaldos automáticos locales</p>
+                      {!inTauri && (
+                        <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-muted">
+                          Solo escritorio
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 text-xs text-muted">
                       Se conservan automáticamente las últimas 5 copias en la carpeta local de
                       DEPA.
@@ -924,7 +1136,7 @@ export function SettingsModal() {
 
                 {!inTauri ? (
                   <p className="mt-3 rounded-xl border border-line bg-surface px-3 py-2 text-[0.7rem] text-muted">
-                    Los respaldos automáticos sólo están disponibles en la app de escritorio.
+                    Estás en la versión web: usá <strong>Descargar JSON</strong> arriba para guardar copias manuales.
                   </p>
                 ) : loadingBackups ? (
                   <p className="mt-3 text-[0.7rem] text-muted">Buscando copias en disco…</p>
@@ -984,16 +1196,19 @@ export function SettingsModal() {
           )}
         </div>
 
-        {/* PIE FIJO */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-2/50 px-5 py-3">
           {tab === 'home' ? (
             <button
               type="button"
-              onClick={resetDesign}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
+              onClick={handleResetDesign}
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                confirmResetHome
+                  ? 'border-danger/40 bg-danger-soft text-danger'
+                  : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+              }`}
             >
-              <Icon name="history" size={14} />
-              Restaurar diseño del Inicio
+              <Icon name={confirmResetHome ? 'check' : 'history'} size={14} />
+              {confirmResetHome ? 'Confirmar restauración' : 'Restaurar diseño del Inicio'}
             </button>
           ) : (
             <span className="text-[0.7rem] text-muted">

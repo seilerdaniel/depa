@@ -10,6 +10,7 @@ import {
   toArs,
   RECURRING_CATEGORIES,
 } from '@/lib/utils';
+import { isSubscriptionExpense } from '@/lib/subscriptions';
 import type {
   Currency,
   RecurringExpense,
@@ -110,6 +111,7 @@ export function RecurringExpensesSection() {
   const decorated = useMemo(
     () =>
       recurringExpenses
+        .filter((expense) => !isSubscriptionExpense(expense))
         .map((expense) => ({
           expense,
           status: analyzeRecurringExpenseStatus(expense),
@@ -137,8 +139,6 @@ export function RecurringExpensesSection() {
     for (const row of decorated) {
       if (!row.expense.active || !row.status.appliesThisMonth) continue;
 
-      // El consolidado del panel se expresa en pesos: un servicio en USD suma
-      // la cotización y las percepciones configuradas.
       const inArs = toArs(
         row.expense.amount,
         row.expense.currency ?? 'ARS',
@@ -228,7 +228,6 @@ export function RecurringExpensesSection() {
       category: category.trim() || 'Servicios',
       amount: parsedAmount,
       currency,
-      // Los impuestos sólo tienen sentido en dólares: en pesos se guarda 0.
       taxPercent: currency === 'USD' ? parsedTax : 0,
       dueDay: parsedDay,
       frequency,
@@ -251,7 +250,6 @@ export function RecurringExpensesSection() {
       ? updateRecurringExpense({
           ...existing,
           ...draft,
-          // Editar no puede "despagar" el mes ya registrado.
           lastPaidMonth: existing.lastPaidMonth,
         })
       : addRecurringExpense(draft);
@@ -412,7 +410,7 @@ export function RecurringExpensesSection() {
                 className={INPUT_CLASS}
               />
               <datalist id="recurring-categories">
-                {RECURRING_CATEGORIES.map((option) => (
+                {RECURRING_CATEGORIES.filter((c) => c !== 'Suscripciones').map((option) => (
                   <option key={option} value={option} />
                 ))}
               </datalist>

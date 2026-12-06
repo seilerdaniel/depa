@@ -3,8 +3,13 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useData, useToast, useUI } from '@/state/AppProvider';
 import {
-  createId, formatInstallments,
-  money, normalizeLabel, normalizeUrl, parsePrice,
+  analyzeItemOptions,
+  createId,
+  formatInstallments,
+  money,
+  normalizeLabel,
+  normalizeUrl,
+  parsePrice,
 } from '@/lib/utils';
 import type { Installments, Item, ItemOption } from '@/lib/types';
 import { Icon } from './Icon';
@@ -62,35 +67,13 @@ const draftFromOption = (opt: ItemOption): OptionDraft => ({
   cons: opt.cons,
 });
 
-const analyzeOptions = (options: ItemOption[]) => {
-  const pricedOptions = options.filter((option) => option.price > 0);
-  const bestCash = pricedOptions.reduce<ItemOption | null>(
-    (best, option) => (!best || option.price < best.price ? option : best),
-    null,
-  );
-  const installmentOptions = pricedOptions.filter(
-    (option) => option.installments && option.installments.amount > 0,
-  );
-  const lowestInstallment = installmentOptions.reduce<ItemOption | null>(
-    (best, option) =>
-      !best || option.installments!.amount < best.installments!.amount ? option : best,
-    null,
-  );
-  const bestValue = pricedOptions.reduce<ItemOption | null>((best, option) => {
-    if (!best) return option;
-    const optionValue = option.rating / option.price;
-    const bestValue = best.rating / best.price;
-    return optionValue > bestValue ? option : best;
-  }, null);
-
-  return {
-    bestCashId: bestCash?.id,
-    lowestInstallmentId: lowestInstallment?.id,
-    bestValueId: bestValue?.id,
-  };
-};
-
-export function OptionComparator({ item }: { item: Item }) {
+export function OptionComparator({
+  item,
+  onMarkBought,
+}: {
+  item: Item;
+  onMarkBought?: (updatedItem: Item) => void;
+}) {
   const { updateItem } = useData();
   const { setSelectedItem } = useUI();
   const { showToast } = useToast();
@@ -100,9 +83,12 @@ export function OptionComparator({ item }: { item: Item }) {
   const [editingOptionId, setEditingOptionId] = useState<string | null>(null);
   const [draft, setDraft] = useState<OptionDraft>(() => emptyDraft(item));
 
-  const winners = useMemo(() => analyzeOptions(options), [options]);
+  const winners = useMemo(() => analyzeItemOptions(options), [options]);
 
-  const persistOptions = (nextOptions: ItemOption[], nextSelectedId = item.selectedOptionId ?? null) => {
+  const persistOptions = (
+    nextOptions: ItemOption[],
+    nextSelectedId: string | null = item.selectedOptionId ?? null,
+  ) => {
     const updated: Item = {
       ...item,
       options: nextOptions,
@@ -131,7 +117,7 @@ export function OptionComparator({ item }: { item: Item }) {
 
   const handlePriceChange = (raw: string) => {
     const parsed = parsePrice(raw);
-    const count = parseInt(draft.installmentsCount, 10) || 3;
+    const count = Math.max(1, parseInt(draft.installmentsCount, 10) || 3);
     setDraft((prev) => ({
       ...prev,
       price: raw,
@@ -144,12 +130,12 @@ export function OptionComparator({ item }: { item: Item }) {
 
   const handleCountChange = (rawCount: string) => {
     const parsed = parsePrice(draft.price);
-    const count = parseInt(rawCount, 10) || 1;
+    const count = Math.max(1, parseInt(rawCount, 10) || 1);
     setDraft((prev) => ({
       ...prev,
       installmentsCount: rawCount,
       installmentsAmount:
-        !Number.isNaN(parsed) && parsed > 0 && count > 0
+        prev.hasInstallments && !Number.isNaN(parsed) && parsed > 0
           ? String(Math.round((parsed / count) * 100) / 100)
           : prev.installmentsAmount,
     }));
@@ -178,9 +164,10 @@ export function OptionComparator({ item }: { item: Item }) {
     if (draft.hasInstallments) {
       const count = Math.min(72, Math.max(1, parseInt(draft.installmentsCount, 10) || 1));
       const rawAmt = parsePrice(draft.installmentsAmount);
-      const amount = !Number.isNaN(rawAmt) && rawAmt > 0
-        ? rawAmt
-        : Math.round((parsedPrice / count) * 100) / 100;
+      const amount =
+        !Number.isNaN(rawAmt) && rawAmt > 0
+          ? rawAmt
+          : Math.round((parsedPrice / count) * 100) / 100;
       if (amount > 0) {
         installments = { count, amount: Math.round(amount * 100) / 100 };
       }
@@ -221,25 +208,25 @@ export function OptionComparator({ item }: { item: Item }) {
     showToast('Opción eliminada');
   };
 
-  const handleChooseOption = (opt: ItemOption) => {
-    const updated: Item = {
-      ...item,
-      price: opt.price > 0 ? opt.price : item.price,
-      installments: opt.installments,
-      storeName: opt.storeName || item.storeName,
-      storeLocation: opt.storeLocation || item.storeLocation,
-      purchaseUrl: opt.purchaseUrl || item.purchaseUrl,
-      brand: opt.brand || item.brand,
-      model: opt.model || item.model,
-      selectedOptionId: opt.id,
-    };
+  const buildAppliedItem = (opt: ItemOption): Item => ({
+    ...item,
+    price: opt.price > 0 ? opt.price : item.price,
+    installments: opt.installments,
+    storeName: opt.storeName || item.storeName,
+    storeLocation: opt.storeLocation || item.storeLocation,
+    purchaseUrl: opt.purchaseUrl || item.purchaseUrl,
+    brand: opt.brand || item.brand,
+    model: opt.model || item.model,
+    selectedOptionId: opt.id,
+  });
 
+  const handleChooseOption = (opt: ItemOption) => {
+    const updated = buildAppliedItem(opt);
     updateItem(updated);
     setSelectedItem(updated);
     showToast(`Opción "${opt.label || opt.storeName || opt.model || 'elegida'}" aplicada al artículo`);
   };
 
-  /** Importa los datos actuales del artículo como primera alternativa base. */
   const handleSnapshotCurrent = () => {
     const baseOption: ItemOption = {
       id: createId(),
@@ -263,14 +250,13 @@ export function OptionComparator({ item }: { item: Item }) {
 
   return (
     <div className="border-t border-line pt-5">
-      {/* CABECERA DEL COMPARADOR */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-xs font-bold text-ink uppercase tracking-wider flex items-center gap-1.5">
+          <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-ink">
             <Icon name="finance" size={14} className="text-accent" />
             Comparador de opciones ({options.length})
           </h4>
-          <p className="text-[0.7rem] text-muted mt-0.5">
+          <p className="mt-0.5 text-[0.7rem] text-muted">
             Evaluá tiendas o modelos sin inflar el presupuesto hasta elegir uno.
           </p>
         </div>
@@ -280,7 +266,7 @@ export function OptionComparator({ item }: { item: Item }) {
             <button
               type="button"
               onClick={handleSnapshotCurrent}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-line bg-surface-2 text-[0.7rem] font-semibold text-ink hover:border-line-strong transition-colors cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-line bg-surface-2 px-2.5 py-1.5 text-[0.7rem] font-semibold text-ink transition-colors hover:border-line-strong"
               title="Guarda los datos actuales del artículo como primera opción"
             >
               Guardar actual como base
@@ -290,7 +276,7 @@ export function OptionComparator({ item }: { item: Item }) {
             <button
               type="button"
               onClick={openNew}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-accent text-accent-on text-xs font-bold shadow-sm hover:brightness-110 transition-all cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
             >
               <Icon name="plus" size={14} />
               Agregar opción
@@ -299,11 +285,10 @@ export function OptionComparator({ item }: { item: Item }) {
         </div>
       </div>
 
-      {/* FORMULARIO DE ALTA / EDICIÓN DE OPCIÓN */}
       {isAdding && (
         <form
           onSubmit={handleSaveOption}
-          className="mb-4 rounded-2xl border border-accent/40 bg-surface-2/60 p-4 space-y-3 animate-in fade-in duration-150"
+          className="mb-4 space-y-3 rounded-2xl border border-accent/40 bg-surface-2/60 p-4 animate-in fade-in duration-150"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-ink">
@@ -312,13 +297,13 @@ export function OptionComparator({ item }: { item: Item }) {
             <button
               type="button"
               onClick={closeForm}
-              className="text-xs font-semibold text-muted hover:text-ink cursor-pointer"
+              className="cursor-pointer text-xs font-semibold text-muted hover:text-ink"
             >
               Cancelar
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <input
               type="text"
               placeholder="Etiqueta (Ej. Versión Inverter / Oferta)"
@@ -335,7 +320,7 @@ export function OptionComparator({ item }: { item: Item }) {
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             <input
               type="text"
               placeholder="Marca"
@@ -356,13 +341,12 @@ export function OptionComparator({ item }: { item: Item }) {
               placeholder="Precio contado *"
               value={draft.price}
               onChange={(e) => handlePriceChange(e.target.value)}
-              className="col-span-2 sm:col-span-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold tabular-nums text-ink outline-none focus:border-accent"
+              className="col-span-2 w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold tabular-nums text-ink outline-none focus:border-accent sm:col-span-1"
             />
           </div>
 
-          {/* CUOTAS DE LA OPCIÓN */}
           <div className="rounded-xl border border-line bg-surface p-2.5">
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <label className="flex cursor-pointer items-center justify-between gap-2">
               <span className="text-[0.7rem] font-bold text-ink">Financiación / Cuotas</span>
               <input
                 type="checkbox"
@@ -370,7 +354,7 @@ export function OptionComparator({ item }: { item: Item }) {
                 onChange={(e) => {
                   const checked = e.target.checked;
                   const parsed = parsePrice(draft.price);
-                  const count = parseInt(draft.installmentsCount, 10) || 3;
+                  const count = Math.max(1, parseInt(draft.installmentsCount, 10) || 3);
                   setDraft({
                     ...draft,
                     hasInstallments: checked,
@@ -380,7 +364,7 @@ export function OptionComparator({ item }: { item: Item }) {
                         : draft.installmentsAmount,
                   });
                 }}
-                className="h-3.5 w-3.5 accent-accent cursor-pointer"
+                className="h-3.5 w-3.5 cursor-pointer accent-accent"
               />
             </label>
             {draft.hasInstallments && (
@@ -406,7 +390,7 @@ export function OptionComparator({ item }: { item: Item }) {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <input
               type="url"
               placeholder="URL del producto (https://...)"
@@ -423,8 +407,7 @@ export function OptionComparator({ item }: { item: Item }) {
             />
           </div>
 
-          {/* PUNTAJE Y ETIQUETA */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+          <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-2">
             <div className="flex items-center justify-between rounded-xl border border-line bg-surface px-3 py-1.5">
               <span className="text-[0.7rem] font-bold text-ink-soft">Calidad:</span>
               <div className="flex items-center gap-1">
@@ -433,7 +416,7 @@ export function OptionComparator({ item }: { item: Item }) {
                     key={star}
                     type="button"
                     onClick={() => setDraft({ ...draft, rating: draft.rating === star ? 0 : star })}
-                    className={`text-sm font-bold px-1 transition-transform hover:scale-110 cursor-pointer ${
+                    className={`cursor-pointer px-1 text-sm font-bold transition-transform hover:scale-110 ${
                       star <= draft.rating ? 'text-medium' : 'text-muted/40'
                     }`}
                     aria-label={`${star} estrellas`}
@@ -447,17 +430,18 @@ export function OptionComparator({ item }: { item: Item }) {
             <select
               value={draft.badge}
               onChange={(e) => setDraft({ ...draft, badge: e.target.value })}
-              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-accent cursor-pointer"
+              className="w-full cursor-pointer rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-accent"
             >
               <option value="">Sin etiqueta destacada</option>
               {PRESET_BADGES.filter(Boolean).map((b) => (
-                <option key={b} value={b}>{b}</option>
+                <option key={b} value={b}>
+                  {b}
+                </option>
               ))}
             </select>
           </div>
 
-          {/* PROS / CONTRAS */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <input
               type="text"
               placeholder="+ Pros (Ej. Envío en 24h, 2 años garantía)"
@@ -478,13 +462,13 @@ export function OptionComparator({ item }: { item: Item }) {
             <button
               type="button"
               onClick={closeForm}
-              className="px-3 py-1.5 rounded-xl border border-line bg-surface text-xs font-semibold text-muted hover:text-ink cursor-pointer"
+              className="cursor-pointer rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-muted hover:text-ink"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-accent text-accent-on text-xs font-bold shadow-sm hover:brightness-110 cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-bold text-accent-on shadow-sm hover:brightness-110"
             >
               <Icon name="check" size={14} />
               {editingOptionId ? 'Guardar opción' : 'Añadir'}
@@ -493,16 +477,23 @@ export function OptionComparator({ item }: { item: Item }) {
         </form>
       )}
 
-      {/* MATRIZ VISUAL DE DECISIÓN */}
       {options.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {options.map((opt) => {
             const isChosen = item.selectedOptionId === opt.id;
             const isBestCash = winners.bestCashId === opt.id;
             const isLowestInst = winners.lowestInstallmentId === opt.id;
             const isBestValue = winners.bestValueId === opt.id;
-            const title = opt.label || [opt.brand, opt.model].filter(Boolean).join(' ') || opt.storeName || 'Alternativa';
-            const subtitle = [opt.storeName, opt.storeLocation, opt.label ? [opt.brand, opt.model].filter(Boolean).join(' ') : '']
+            const title =
+              opt.label ||
+              [opt.brand, opt.model].filter(Boolean).join(' ') ||
+              opt.storeName ||
+              'Alternativa';
+            const subtitle = [
+              opt.storeName,
+              opt.storeLocation,
+              opt.label ? [opt.brand, opt.model].filter(Boolean).join(' ') : '',
+            ]
               .filter(Boolean)
               .join(' · ');
             const instText = formatInstallments(opt.installments);
@@ -517,43 +508,41 @@ export function OptionComparator({ item }: { item: Item }) {
                 }`}
               >
                 <div>
-                  {/* BADGES AUTOMÁTICOS Y PERSONALIZADOS */}
-                  <div className="flex flex-wrap items-center gap-1 mb-2">
+                  <div className="mb-2 flex flex-wrap items-center gap-1">
                     {isChosen && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent text-accent-on text-[0.6rem] font-bold uppercase tracking-wide">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-accent-on">
                         <Icon name="check" size={10} /> Elegida
                       </span>
                     )}
                     {isBestCash && (
-                      <span className="px-2 py-0.5 rounded-full bg-low-soft text-low border border-low/20 text-[0.6rem] font-bold">
+                      <span className="rounded-full border border-low/20 bg-low-soft px-2 py-0.5 text-[0.6rem] font-bold text-low">
                         Mejor contado
                       </span>
                     )}
                     {isLowestInst && (
-                      <span className="px-2 py-0.5 rounded-full bg-medium-soft text-medium border border-medium/20 text-[0.6rem] font-bold">
+                      <span className="rounded-full border border-medium/20 bg-medium-soft px-2 py-0.5 text-[0.6rem] font-bold text-medium">
                         Cuota más baja
                       </span>
                     )}
                     {isBestValue && !isBestCash && (
-                      <span className="px-2 py-0.5 rounded-full bg-high-soft text-high border border-high/20 text-[0.6rem] font-bold">
+                      <span className="rounded-full border border-high/20 bg-high-soft px-2 py-0.5 text-[0.6rem] font-bold text-high">
                         Mejor precio/calidad
                       </span>
                     )}
                     {opt.badge && (
-                      <span className="px-2 py-0.5 rounded-full bg-surface border border-line text-ink-soft text-[0.6rem] font-bold">
+                      <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[0.6rem] font-bold text-ink-soft">
                         {opt.badge}
                       </span>
                     )}
                   </div>
 
-                  {/* TÍTULO Y ESTRELLAS */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h5 className="text-sm font-bold text-ink truncate" title={title}>
+                      <h5 className="truncate text-sm font-bold text-ink" title={title}>
                         {title}
                       </h5>
                       {subtitle && (
-                        <p className="text-[0.68rem] text-muted truncate" title={subtitle}>
+                        <p className="truncate text-[0.68rem] text-muted" title={subtitle}>
                           {subtitle}
                         </p>
                       )}
@@ -561,7 +550,7 @@ export function OptionComparator({ item }: { item: Item }) {
 
                     {opt.rating > 0 && (
                       <span
-                        className="shrink-0 text-xs font-bold text-medium tracking-tight"
+                        className="shrink-0 text-xs font-bold tracking-tight text-medium"
                         title={`Calidad: ${opt.rating}/5`}
                       >
                         {'★'.repeat(opt.rating)}
@@ -570,28 +559,26 @@ export function OptionComparator({ item }: { item: Item }) {
                     )}
                   </div>
 
-                  {/* PRECIO Y CUOTAS */}
                   <div className="mt-2.5 flex flex-wrap items-baseline gap-2">
-                    <span className="text-base font-bold text-ink tabular-nums">
+                    <span className="text-base font-bold tabular-nums text-ink">
                       {money(opt.price)}
                     </span>
                     {instText && (
-                      <span className="text-[0.68rem] font-semibold text-medium bg-medium-soft px-2 py-0.5 rounded-full">
+                      <span className="rounded-full bg-medium-soft px-2 py-0.5 text-[0.68rem] font-semibold text-medium">
                         {instText}
                       </span>
                     )}
                   </div>
 
-                  {/* PROS / CONTRAS */}
                   {(opt.pros || opt.cons) && (
                     <div className="mt-2.5 space-y-1 text-[0.68rem]">
                       {opt.pros && (
-                        <p className="text-low font-medium line-clamp-1" title={opt.pros}>
+                        <p className="line-clamp-1 font-medium text-low" title={opt.pros}>
                           + {opt.pros}
                         </p>
                       )}
                       {opt.cons && (
-                        <p className="text-danger font-medium line-clamp-1" title={opt.cons}>
+                        <p className="line-clamp-1 font-medium text-danger" title={opt.cons}>
                           − {opt.cons}
                         </p>
                       )}
@@ -599,20 +586,32 @@ export function OptionComparator({ item }: { item: Item }) {
                   )}
                 </div>
 
-                {/* ACCIONES DE LA OPCIÓN */}
-                <div className="mt-3 pt-2.5 border-t border-line/60 flex items-center justify-between gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleChooseOption(opt)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[0.7rem] font-bold transition-colors cursor-pointer ${
-                      isChosen
-                        ? 'bg-accent/15 text-accent-ink'
-                        : 'bg-accent text-accent-on hover:brightness-110'
-                    }`}
-                  >
-                    <Icon name="check" size={12} />
-                    {isChosen ? 'Aplicada' : 'Elegir esta opción'}
-                  </button>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-line/60 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleChooseOption(opt)}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[0.7rem] font-bold transition-colors ${
+                        isChosen
+                          ? 'bg-accent/15 text-accent-ink'
+                          : 'bg-accent text-accent-on hover:brightness-110'
+                      }`}
+                    >
+                      <Icon name="check" size={12} />
+                      {isChosen ? 'Aplicada' : 'Elegir esta opción'}
+                    </button>
+
+                    {onMarkBought && !item.bought && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkBought(buildAppliedItem(opt))}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-[0.68rem] font-bold text-ink transition-colors hover:bg-surface-2"
+                        title="Aplicar esta opción y registrar la compra en Finanzas"
+                      >
+                        Comprar
+                      </button>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-0.5">
                     {opt.purchaseUrl && (
@@ -620,7 +619,7 @@ export function OptionComparator({ item }: { item: Item }) {
                         href={opt.purchaseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="grid place-items-center w-7 h-7 rounded-lg text-muted hover:bg-surface hover:text-accent transition-colors"
+                        className="grid h-7 w-7 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-accent"
                         title="Abrir enlace"
                         aria-label="Abrir enlace"
                       >
@@ -630,7 +629,7 @@ export function OptionComparator({ item }: { item: Item }) {
                     <button
                       type="button"
                       onClick={() => openEdit(opt)}
-                      className="grid place-items-center w-7 h-7 rounded-lg text-muted hover:bg-surface hover:text-ink transition-colors cursor-pointer"
+                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
                       title="Editar opción"
                       aria-label="Editar opción"
                     >
@@ -639,7 +638,7 @@ export function OptionComparator({ item }: { item: Item }) {
                     <button
                       type="button"
                       onClick={() => handleDeleteOption(opt.id)}
-                      className="grid place-items-center w-7 h-7 rounded-lg text-muted hover:bg-danger-soft hover:text-danger transition-colors cursor-pointer"
+                      className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-muted transition-colors hover:bg-danger-soft hover:text-danger"
                       title="Eliminar opción"
                       aria-label="Eliminar opción"
                     >
@@ -653,7 +652,7 @@ export function OptionComparator({ item }: { item: Item }) {
         </div>
       ) : (
         !isAdding && (
-          <p className="text-xs text-muted italic bg-surface-2/50 border border-dashed border-line rounded-2xl p-4 text-center">
+          <p className="rounded-2xl border border-dashed border-line bg-surface-2/50 p-4 text-center text-xs italic text-muted">
             Todavía no cargaste alternativas para este artículo.
           </p>
         )

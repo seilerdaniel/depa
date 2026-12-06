@@ -11,6 +11,7 @@ import {
   PHOTO_QUALITIES,
   MAX_UPLOAD_BYTES,
   DEFAULT_PREFS,
+  DEFAULT_ITEM_FIELDS,
   SORT_MODES,
   STATUS_FILTERS,
   VIEW_MODES,
@@ -21,12 +22,13 @@ import {
   CARD_COLORS,
   CARD_SURFACES,
   NOTE_COLOR_IDS,
+  createDefaultHomeCards,
 } from './config';
 import type {
   Account, AccountType, CardAccentColor, CardSurfaceStyle, CashflowForecastResult,
   CashflowMonth, CreditCardStatement, Currency, Debt, Dimensions, HomeCardConfig, HomeModuleId,
-  Installments, Item, ItemOption, Note, NoteChecklistItem, NoteColorId, Prefs, Priority,
-  RecurringExpense, RecurringExpenseState,
+  Installments, Item, ItemFieldVisibility, ItemOption, Note, NoteChecklistItem, NoteColorId,
+  Prefs, Priority, RecurringExpense, RecurringExpenseState,
   RecurringExpenseStatus, RecurringFrequency, SavingsGoal, Transaction, TransactionType,
 } from './types';
 
@@ -189,6 +191,14 @@ export function parsePrice(raw: unknown): number {
 }
 
 /**
+ * Variante segura para formularios: devuelve `0` si está vacío o no es válido.
+ */
+export function parsePriceInput(raw: unknown): number {
+  const parsed = parsePrice(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? roundMoney(parsed) : 0;
+}
+
+/**
  * Convierte un string de dimensión a número (retorna NaN si es inválido, null si está vacío).
  */
 export function parseDimension(raw: unknown): number | null {
@@ -217,6 +227,14 @@ export function normalizeUrl(rawValue: unknown, allowDataImage = false): string 
   } catch {
     return null;
   }
+}
+
+/**
+ * Normaliza enlaces de producto: devuelve string vacío si está vacío o inválido.
+ */
+export function normalizeProductUrl(rawValue: unknown): string {
+  const normalized = normalizeUrl(rawValue, false);
+  return normalized ?? '';
 }
 
 // ==========================================
@@ -372,6 +390,10 @@ export function normalizeItem(raw: unknown): Item | null {
   const wishlist = r.wishlist === true;
 
   const notes = normalizeLabel(r.notes, 250);
+  const rawQty = Number(r.quantity);
+  const quantity = Number.isFinite(rawQty) && rawQty >= 1 ? Math.round(rawQty) : 1;
+  const rawShipping = Number(r.shippingCost);
+  const shippingCost = Number.isFinite(rawShipping) && rawShipping > 0 ? roundMoney(rawShipping) : 0;
 
   return {
     id: typeof r.id === 'string' && r.id ? r.id : createId(),
@@ -380,13 +402,15 @@ export function normalizeItem(raw: unknown): Item | null {
     subcategory: normalizeLabel(r.subcategory, SUBCATEGORY_MAX_LENGTH),
     price: Math.round(price * 100) / 100,
     currency: normalizeCurrency(r.currency),
+    quantity,
+    shippingCost,
     priority: PRIORITY.has(r.priority as any) ? (r.priority as Item['priority']) : 'media',
     bought: wishlist ? false : r.bought === true,
     wishlist,
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
     purchaseUrl: normalizeUrl(r.purchaseUrl) || '',
     imageUrl: normalizeUrl(r.imageUrl, true) || '',
-    imageData: normalizeImageData(r.imageData),
+    imageData: normalizeImageData(r.imageData) || null,
     storeName: normalizeLabel(r.storeName, 80),
     storeLocation: normalizeLabel(r.storeLocation, 120),
     dimensions: normalizeDimensions(r.dimensions),
@@ -434,8 +458,6 @@ export function normalizeAccount(raw: unknown): Account | null {
     ? (r.type as AccountType)
     : 'efectivo';
 
-  // Los días de facturación sólo tienen sentido en una tarjeta: en el resto
-  // se fuerzan a null para que un backup raro no deje datos fantasma.
   const isCard = type === 'tarjeta';
 
   return {
@@ -530,7 +552,6 @@ export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
 // ==========================================
 const DEBT_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])(-([0-2]\d|3[0-1]))?$/;
 
-/** Fecha límite de una deuda: 'YYYY-MM-DD', 'YYYY-MM' o null. */
 function normalizeDebtDueDate(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -547,7 +568,6 @@ export function normalizeDebt(raw: unknown): Debt | null {
   const total = roundMoney(Number(r.totalAmount));
   if (!Number.isFinite(total) || total <= 0) return null;
 
-  // Un abono nunca puede superar el total ni ser negativo.
   const rawPaid = roundMoney(Number(r.paidAmount) || 0);
   const paid = Number.isFinite(rawPaid) ? Math.min(total, Math.max(0, rawPaid)) : 0;
 
@@ -568,11 +588,11 @@ export function normalizeDebt(raw: unknown): Debt | null {
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
   };
 }
+
 const RECURRING_FREQUENCIES: ReadonlySet<RecurringFrequency> = new Set([
   'mensual', 'bimestral', 'anual',
 ]);
 
-/** Meses entre pagos de cada frecuencia. */
 const FREQUENCY_STEP: Record<RecurringFrequency, number> = {
   mensual: 1,
   bimestral: 2,
@@ -605,10 +625,7 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
     category: normalizeLabel(r.category, 40) || 'Servicios',
     amount,
     currency,
-    // Los impuestos sólo aplican a montos en dólares: en pesos se limpia para
-    // que un cambio de moneda no deje un porcentaje fantasma.
-    taxPercent: currency === 'USD' ? clampTaxPercent(Number(r.taxPercent)) : 0,
-    // 10 es un default razonable: la mayoría de los servicios vencen a mitad de mes.
+    taxPercent: clampTaxPercent(Number(r.taxPercent)),
     dueDay: normalizeBillingDay(r.dueDay) ?? 10,
     frequency,
     accountId: typeof r.accountId === 'string' && r.accountId ? r.accountId : null,
@@ -619,13 +636,6 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
   };
 }
 
-/**
- * Un bimestral/anual sólo "cae" en los meses que corresponden a su ciclo,
- * contado desde el mes en que se dio de alta. Un mensual cae siempre.
- *
- * Es la lectura más defendible de "aplica según el ciclo desde createdAt":
- * si el servicio se creó en marzo y es bimestral, toca marzo, mayo, julio…
- */
 export function recurringAppliesToMonth(expense: RecurringExpense, month: string): boolean {
   if (expense.frequency === 'mensual') return true;
 
@@ -647,8 +657,6 @@ export function analyzeRecurringExpenseStatus(
   const appliesThisMonth = recurringAppliesToMonth(expense, currentKey);
   const isPaidThisMonth = expense.lastPaidMonth === currentKey;
 
-  // `dateInMonth` recorta el día a fin de mes: un vencimiento el 31 cae el 28
-  // en febrero y el 30 en abril, en vez de desbordar al mes siguiente.
   const dueDateThisMonth = dateInMonth(now.getFullYear(), now.getMonth(), expense.dueDay);
   const daysUntilDue = daysBetween(dueDateThisMonth, now);
 
@@ -699,13 +707,39 @@ export function normalizeHomeCards(raw: unknown): Record<HomeModuleId, HomeCardC
 }
 
 export function normalizePrefs(raw: unknown): Prefs {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFS, homeCards: normalizeHomeCards(null) };
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_PREFS,
+      homeCards: createDefaultHomeCards(),
+      itemFields: { ...DEFAULT_ITEM_FIELDS },
+    };
+  }
 
   const prefs = raw as Record<string, unknown>;
+  const rawFields =
+    prefs.itemFields && typeof prefs.itemFields === 'object'
+      ? (prefs.itemFields as Record<string, unknown>)
+      : {};
+
+  const itemFields: ItemFieldVisibility = { ...DEFAULT_ITEM_FIELDS };
+  for (const key of Object.keys(DEFAULT_ITEM_FIELDS) as (keyof ItemFieldVisibility)[]) {
+    if (typeof rawFields[key] === 'boolean') {
+      itemFields[key] = rawFields[key] as boolean;
+    }
+  }
 
   return {
     ...DEFAULT_PREFS,
     ...prefs,
+    userName:
+      typeof prefs.userName === 'string' && prefs.userName.trim()
+        ? prefs.userName.trim().slice(0, 40)
+        : DEFAULT_PREFS.userName,
+    category: cleanFilterValue(prefs.category),
+    subcategory: cleanFilterValue(prefs.subcategory),
+    wishlistCategory: cleanFilterValue(prefs.wishlistCategory),
+    wishlistSubcategory: cleanFilterValue(prefs.wishlistSubcategory),
+    search: typeof prefs.search === 'string' ? prefs.search.slice(0, 100) : DEFAULT_PREFS.search,
     sort: pickEnum(prefs.sort, SORT_MODES, DEFAULT_PREFS.sort),
     wishlistSort: pickEnum(prefs.wishlistSort, SORT_MODES, DEFAULT_PREFS.wishlistSort),
     status: pickEnum(prefs.status, STATUS_FILTERS, DEFAULT_PREFS.status),
@@ -714,6 +748,7 @@ export function normalizePrefs(raw: unknown): Prefs {
     usdRate: normalizeUsdRate(prefs.usdRate),
     homeLayout: pickEnum(prefs.homeLayout, HOME_LAYOUTS, DEFAULT_PREFS.homeLayout),
     homeCards: normalizeHomeCards(prefs.homeCards),
+    itemFields,
   };
 }
 
@@ -862,13 +897,10 @@ export function summarizePurchases(
 // ==========================================
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-/** Último día real del mes (28/29/30/31). `monthIndex0` va de 0 a 11. */
 function lastDayOfMonth(year: number, monthIndex0: number): number {
-  // Día 0 del mes siguiente = último día del mes actual.
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
-/** Fecha del día pedido dentro del mes, recortada a fin de mes. */
 function dateInMonth(year: number, monthIndex0: number, day: number): Date {
   return new Date(year, monthIndex0, Math.min(day, lastDayOfMonth(year, monthIndex0)));
 }
@@ -879,12 +911,10 @@ const startOfDay = (date: Date): Date =>
 const endOfDay = (date: Date): Date =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
 
-/** Diferencia en días calendario, inmune a los cambios de horario (DST). */
 export function daysBetween(target: Date, from: Date): number {
   return Math.round((startOfDay(target).getTime() - startOfDay(from).getTime()) / MS_PER_DAY);
 }
 
-/** Próxima vez que cae `day`: este mes si todavía no pasó, si no el que viene. */
 function nextOccurrence(day: number, now: Date): Date {
   const today = startOfDay(now);
   const thisMonth = dateInMonth(now.getFullYear(), now.getMonth(), day);
@@ -894,7 +924,6 @@ function nextOccurrence(day: number, now: Date): Date {
   return dateInMonth(next.getFullYear(), next.getMonth(), day);
 }
 
-/** Última vez que cayó `day`, estrictamente antes de hoy. */
 function previousOccurrence(day: number, now: Date): Date {
   const today = startOfDay(now);
   const thisMonth = dateInMonth(now.getFullYear(), now.getMonth(), day);
@@ -904,13 +933,6 @@ function previousOccurrence(day: number, now: Date): Date {
   return dateInMonth(prev.getFullYear(), prev.getMonth(), day);
 }
 
-/**
- * Estado del resumen de una tarjeta: cuánto hay que pagar, cuándo cierra,
- * cuándo vence y cuánto se gastó en el ciclo en curso.
- *
- * Los días de cierre/vencimiento son opcionales: si faltan, las fechas
- * quedan en `null` y sólo se calcula el monto.
- */
 export function analyzeCreditCardStatement(
   account: Account,
   transactions: Transaction[],
@@ -925,8 +947,6 @@ export function analyzeCreditCardStatement(
   const nextClosingDate = closingDay === null ? null : nextOccurrence(closingDay, now);
   const nextDueDate = dueDay === null ? null : nextOccurrence(dueDay, now);
 
-  // El último cierre marca el arranque del ciclo actual. Sin día configurado
-  // se usa el inicio del mes calendario, que es la aproximación más honesta.
   const cycleStart =
     closingDay === null
       ? new Date(now.getFullYear(), now.getMonth(), 1)
@@ -953,10 +973,6 @@ export function analyzeCreditCardStatement(
 // ==========================================
 const MONTH_LABEL_FORMATTER = new Intl.DateTimeFormat('es-AR', { month: 'short' });
 
-/**
- * Ingreso mensual de referencia: promedio de los últimos 3 meses calendario
- * que hayan tenido ingresos. Los meses vacíos no castigan el promedio.
- */
 export function estimateBaselineMonthlyIncome(
   transactions: Transaction[],
   now: Date = new Date(),
@@ -983,13 +999,6 @@ export function estimateBaselineMonthlyIncome(
   return roundMoney(withIncome.reduce((sum, v) => sum + v, 0) / withIncome.length);
 }
 
-/**
- * Proyección a 6 meses del flujo de caja.
- *
- * Cruza tres fuentes: ingresos estimados, cuotas ya vigentes y compras
- * planificadas (pendientes con `purchaseMonth`). No muta nada: es puramente
- * derivada, así que se puede llamar en cada render sin riesgo.
- */
 export function buildCashflowForecast(
   items: Item[],
   transactions: Transaction[],
@@ -1002,8 +1011,6 @@ export function buildCashflowForecast(
 ): CashflowForecastResult {
   const currencyOf = new Map(accounts.map((a) => [a.id, a.currency ?? 'ARS'] as const));
 
-  // Todo el flujo se proyecta en pesos: las cuentas y servicios en USD se
-  // consolidan con la cotización de referencia.
   const startingLiquidity = roundMoney(
     accounts
       .filter((a) => a.type !== 'tarjeta')
@@ -1012,7 +1019,6 @@ export function buildCashflowForecast(
 
   const defaultMonthlyIncome = estimateBaselineMonthlyIncome(transactions, now, accounts, usdRate);
 
-  // Un override negativo o inválido se descarta: el promedio automático manda.
   const override =
     typeof monthlyIncomeOverride === 'number' &&
     Number.isFinite(monthlyIncomeOverride) &&
@@ -1039,8 +1045,6 @@ export function buildCashflowForecast(
     const pivot = new Date(now.getFullYear(), now.getMonth() + i, 1);
     const key = currentMonthKey(pivot);
 
-    // En el mes en curso, lo ya cobrado puede superar el promedio histórico:
-    // proyectar menos de lo que hay en la cuenta sería engañoso.
     const estimatedIncome =
       i === 0 && override === null
         ? roundMoney(Math.max(baseIncome, incomeThisMonth))
@@ -1049,13 +1053,13 @@ export function buildCashflowForecast(
     let installmentsTotal = 0;
     let plannedTotal = 0;
     let recurringTotal = 0;
+    let subscriptionsTotal = 0;
     let debtTotal = 0;
 
     for (const item of items) {
       if (item.wishlist) continue;
 
       if (item.bought) {
-        // Compras ya hechas: las cuotas mandan según el mes de la proyección.
         const status = getInstallmentStatus(item.installments, key);
         if (status?.active && status.monthlyAmount > 0) {
           installmentsTotal += toArs(status.monthlyAmount, item.currency ?? 'ARS', usdRate);
@@ -1063,7 +1067,6 @@ export function buildCashflowForecast(
         continue;
       }
 
-      // Compras planificadas: sólo pesan desde el mes elegido.
       const startMonth = normalizeMonth(item.purchaseMonth);
       if (!startMonth) continue;
 
@@ -1078,10 +1081,8 @@ export function buildCashflowForecast(
       const hasPlan = !!plan && plan.count > 1 && plan.amount > 0;
 
       if (offset === 0) {
-        // Desembolso de este mes: cuota 1 si hay plan, si no el precio.
         plannedTotal += toArs(hasPlan ? plan.amount : item.price, item.currency ?? 'ARS', usdRate);
       } else if (hasPlan && offset < plan.count) {
-        // Cuotas 2..N: ya no son "compra planificada", son cuota viva.
         installmentsTotal += toArs(plan.amount, item.currency ?? 'ARS', usdRate);
       }
     }
@@ -1089,26 +1090,28 @@ export function buildCashflowForecast(
     const activeInstallments = roundMoney(installmentsTotal);
     const plannedPurchases = roundMoney(plannedTotal);
 
-    // Gastos fijos: sólo los activos y sólo los meses que les toca.
-    // En el mes en curso se saltea lo ya pagado: ese gasto ya está descontado
-    // del saldo líquido y contarlo otra vez inflaría el egreso.
     for (const expense of recurringExpenses) {
       if (!expense.active) continue;
       if (!recurringAppliesToMonth(expense, key)) continue;
       if (i === 0 && expense.lastPaidMonth === currentKey) continue;
-      recurringTotal += toArs(
+
+      const amountInArs = toArs(
         expense.amount,
         expense.currency ?? 'ARS',
         usdRate,
         expense.taxPercent ?? 0,
       );
+
+      if (expense.category.trim().toLowerCase() === 'suscripciones') {
+        subscriptionsTotal += amountInArs;
+      } else {
+        recurringTotal += amountInArs;
+      }
     }
 
     const recurring = roundMoney(recurringTotal);
+    const subscriptions = roundMoney(subscriptionsTotal);
 
-    // Deudas y compromisos: pesan en el mes en que vencen, por el saldo que
-    // todavía falta pagar (no el total original). Un pago parcial ya hecho
-    // no debe volver a proyectarse.
     for (const debt of debts) {
       const due = debt.dueDate;
       if (!due || !due.startsWith(key)) continue;
@@ -1120,7 +1123,9 @@ export function buildCashflowForecast(
     }
 
     const debtOutflow = roundMoney(debtTotal);
-    const totalOutflow = roundMoney(activeInstallments + plannedPurchases + recurring + debtOutflow);
+    const totalOutflow = roundMoney(
+      activeInstallments + plannedPurchases + recurring + subscriptions + debtOutflow,
+    );
     const netCashflow = roundMoney(estimatedIncome - totalOutflow);
     runningLiquidity = roundMoney(runningLiquidity + netCashflow);
 
@@ -1131,6 +1136,7 @@ export function buildCashflowForecast(
       activeInstallments,
       plannedPurchases,
       recurringTotal: recurring,
+      subscriptionsTotal: subscriptions,
       debtOutflow,
       totalOutflow,
       netCashflow,
