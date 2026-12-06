@@ -277,10 +277,12 @@ export function WorkoutSection() {
       effort: sessionEffort,
       notes: sessionNotes,
       exercises: sessionExercises.map((ex) => ({
+        id: ex.id,
         name: ex.name,
         muscleGroup: ex.muscleGroup,
         notes: ex.notes,
-        sets: ex.sets.map(({ reps, seconds, weightKg, completed }) => ({
+        sets: ex.sets.map(({ id, reps, seconds, weightKg, completed }) => ({
+          id,
           reps,
           seconds,
           weightKg,

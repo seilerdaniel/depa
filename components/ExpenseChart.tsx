@@ -25,7 +25,7 @@ export function ExpenseChart() {
 
     const grouped = currentMonthTx.reduce((acc, t) => {
       const cat = t.category || 'Sin categoría';
-      const inArs = toArs(t.amount, currencyOf.get(t.accountId) ?? 'ARS', prefs.usdRate);
+      const inArs = toArs(t.amount, currencyOf.get(t.accountId) ?? 'ARS', prefs.usdRate ?? undefined);
       acc[cat] = (acc[cat] || 0) + inArs;
       return acc;
     }, {} as Record<string, number>);

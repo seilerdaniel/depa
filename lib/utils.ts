@@ -1,7 +1,7 @@
 import {
   CATEGORY_MAX_LENGTH,
   SUBCATEGORY_MAX_LENGTH,
-  PRIORITY,
+  VALID_PRIORITIES,
   ACCOUNT_TYPES,
   TRANSACTION_TYPES,
   CURRENCIES,
@@ -21,15 +21,34 @@ import {
   HOME_ICONS,
   CARD_COLORS,
   CARD_SURFACES,
-  NOTE_COLOR_IDS,
   createDefaultHomeCards,
 } from './config';
 import type {
-  Account, AccountType, CardAccentColor, CardSurfaceStyle, CashflowForecastResult,
-  CashflowMonth, CreditCardStatement, Currency, Debt, Dimensions, HomeCardConfig, HomeModuleId,
-  Installments, Item, ItemFieldVisibility, ItemOption, Note, NoteChecklistItem, NoteColorId,
-  Prefs, Priority, RecurringExpense, RecurringExpenseState,
-  RecurringExpenseStatus, RecurringFrequency, SavingsGoal, Transaction, TransactionType,
+  Account,
+  AccountType,
+  CardAccentColor,
+  CardSurfaceStyle,
+  CashflowForecastResult,
+  CashflowMonth,
+  CreditCardStatement,
+  Currency,
+  Debt,
+  Dimensions,
+  HomeCardConfig,
+  HomeModuleId,
+  Installments,
+  Item,
+  ItemFieldVisibility,
+  ItemOption,
+  Prefs,
+  Priority,
+  RecurringExpense,
+  RecurringExpenseState,
+  RecurringExpenseStatus,
+  RecurringFrequency,
+  SavingsGoal,
+  Transaction,
+  TransactionType,
 } from './types';
 
 // ==========================================
@@ -41,13 +60,11 @@ export const dimensionFormatter = new Intl.NumberFormat('es-AR', { maximumFracti
 export const money = (v: number) => `$ ${priceFormatter.format(v)}`;
 export const pluralize = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`;
 
-/** Los dólares se muestran siempre con dos decimales: US$ 13,50. */
 const usdFormatter = new Intl.NumberFormat('es-AR', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-/** Formatea según la moneda: `$ 1.200` para ARS, `US$ 13,50` para USD. */
 export function moneyWithCurrency(amount: number, currency: Currency = 'ARS'): string {
   const value = Number.isFinite(amount) ? amount : 0;
   return currency === 'USD' ? `US$ ${usdFormatter.format(value)}` : money(value);
@@ -56,17 +73,12 @@ export function moneyWithCurrency(amount: number, currency: Currency = 'ARS'): s
 // ==========================================
 // MULTI-MONEDA
 // ==========================================
-/** Cotización saneada: nunca deja dividir por 0 ni por NaN. */
 const safeUsdRate = (usdRate: number): number =>
   Number.isFinite(usdRate) && usdRate > 0 ? usdRate : DEFAULT_USD_RATE;
 
 const clampTaxPercent = (value: number): number =>
   Number.isFinite(value) ? Math.min(Math.max(value, 0), 200) : 0;
 
-/**
- * Convierte a pesos. En USD aplica la cotización y, si viene, el porcentaje
- * de impuestos/percepciones (suscripciones digitales: 21, 30, 60…).
- */
 export function toArs(
   amount: number,
   currency: Currency = 'ARS',
@@ -81,10 +93,6 @@ export function toArs(
   return roundMoney(value * rate * (1 + clampTaxPercent(taxPercent) / 100));
 }
 
-/**
- * Convierte entre dos monedas usando la cotización de referencia. Convierte
- * siempre vía ARS para que ida y vuelta no acumulen diferencias de redondeo.
- */
 export function convertCurrency(
   amount: number,
   from: Currency = 'ARS',
@@ -100,20 +108,17 @@ export function convertCurrency(
   return to === 'ARS' ? inArs : roundMoney(inArs / safeUsdRate(usdRate));
 }
 
-/** Valida la moneda de un registro crudo. Cualquier cosa rara cae en ARS. */
 export function normalizeCurrency(value: unknown): Currency {
   return typeof value === 'string' && CURRENCIES.has(value.toUpperCase() as Currency)
     ? (value.toUpperCase() as Currency)
     : 'ARS';
 }
 
-/** Cotización configurable: sólo positivos finitos; el resto usa el default. */
 export function normalizeUsdRate(value: unknown): number {
   const rate = Number(value);
   return Number.isFinite(rate) && rate > 0 ? roundMoney(rate) : DEFAULT_USD_RATE;
 }
 
-/** Redondeo a centavos. Evita arrastrar errores de coma flotante en saldos. */
 export const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
 // ==========================================
@@ -137,9 +142,6 @@ export function priorityWeight(value: unknown): number {
   return PRIORITY_WEIGHTS[key] ?? 0;
 }
 
-/**
- * Formatea un string 'YYYY-MM' a un texto legible (ej: 'Dic 2024').
- */
 export function formatMonth(monthStr: string | null | undefined): string {
   if (!monthStr) return '';
   const [year, month] = monthStr.split('-');
@@ -157,18 +159,15 @@ export const sameText = (a?: string, b?: string) =>
 export const normalizeLabel = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
 
-/** Texto comparable: minúsculas y sin acentos, para buscadores. */
 export const foldText = (value: unknown): string =>
   String(value ?? '')
     .toLocaleLowerCase('es')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-/** Valida un mes 'YYYY-MM' (incluye el rango 01-12). Cualquier otra cosa → null. */
 export const normalizeMonth = (value: unknown): string | null =>
   typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : null;
 
-/** Clave del mes actual en formato 'YYYY-MM', para comparar con `startMonth`. */
 export function currentMonthKey(date: Date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
@@ -178,9 +177,6 @@ export const createId = () =>
     ? crypto.randomUUID()
     : `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 
-/**
- * Convierte un string de precio (ej: "1.200,50") a número flotante.
- */
 export function parsePrice(raw: unknown): number {
   let value = String(raw ?? '').trim().replace(/[$%\s]/g, '');
   if (!value) return NaN;
@@ -190,17 +186,11 @@ export function parsePrice(raw: unknown): number {
   return Number(value);
 }
 
-/**
- * Variante segura para formularios: devuelve `0` si está vacío o no es válido.
- */
 export function parsePriceInput(raw: unknown): number {
   const parsed = parsePrice(raw);
   return Number.isFinite(parsed) && parsed >= 0 ? roundMoney(parsed) : 0;
 }
 
-/**
- * Convierte un string de dimensión a número (retorna NaN si es inválido, null si está vacío).
- */
 export function parseDimension(raw: unknown): number | null {
   const value = String(raw ?? '').trim().replace(/\s*cm$/i, '').replace(',', '.');
   if (!value) return null;
@@ -209,9 +199,6 @@ export function parseDimension(raw: unknown): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : NaN;
 }
 
-/**
- * Valida y normaliza URLs (agrega https:// si falta).
- */
 export function normalizeUrl(rawValue: unknown, allowDataImage = false): string | null {
   const raw = String(rawValue ?? '').trim();
   if (!raw) return '';
@@ -229,9 +216,6 @@ export function normalizeUrl(rawValue: unknown, allowDataImage = false): string 
   }
 }
 
-/**
- * Normaliza enlaces de producto: devuelve string vacío si está vacío o inválido.
- */
 export function normalizeProductUrl(rawValue: unknown): string {
   const normalized = normalizeUrl(rawValue, false);
   return normalized ?? '';
@@ -269,7 +253,6 @@ export function normalizeInstallments(raw: unknown): Installments | null {
   };
 }
 
-/** Referencia a una foto guardada en disco: `local-img://<archivo>`. */
 const LOCAL_IMAGE_REF = /^local-img:\/\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 
 export const normalizeImageData = (value: unknown): string => {
@@ -339,10 +322,6 @@ export interface OptionWinners {
   bestValueId: string | null;
 }
 
-/**
- * Detecta las opciones ganadoras según precio al contado, cuota mensual
- * y relación precio/calidad (requiere al menos 2 opciones comparables).
- */
 export function analyzeItemOptions(options: ItemOption[]): OptionWinners {
   if (options.length < 2) {
     return { bestCashId: null, lowestInstallmentId: null, bestValueId: null };
@@ -377,9 +356,6 @@ export function analyzeItemOptions(options: ItemOption[]): OptionWinners {
   };
 }
 
-/**
- * Toma un objeto crudo (de SQLite / backup) y lo convierte en un Item seguro y validado.
- */
 export function normalizeItem(raw: unknown): Item | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -404,7 +380,7 @@ export function normalizeItem(raw: unknown): Item | null {
     currency: normalizeCurrency(r.currency),
     quantity,
     shippingCost,
-    priority: PRIORITY.has(r.priority as any) ? (r.priority as Item['priority']) : 'media',
+    priority: VALID_PRIORITIES.has(r.priority as Priority) ? (r.priority as Priority) : 'media',
     bought: wishlist ? false : r.bought === true,
     wishlist,
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
@@ -415,31 +391,30 @@ export function normalizeItem(raw: unknown): Item | null {
     storeLocation: normalizeLabel(r.storeLocation, 120),
     dimensions: normalizeDimensions(r.dimensions),
     installments: normalizeInstallments(r.installments),
-    purchaseMonth: typeof r.purchaseMonth === 'string' && /^\d{4}-\d{2}$/.test(r.purchaseMonth) ? r.purchaseMonth : null,
+    purchaseMonth:
+      typeof r.purchaseMonth === 'string' && /^\d{4}-\d{2}$/.test(r.purchaseMonth)
+        ? r.purchaseMonth
+        : null,
     notes,
     brand: normalizeLabel(r.brand, 40),
     model: normalizeLabel(r.model, 40),
     color: normalizeLabel(r.color, 30),
-    warranty: r.warranty === null || r.warranty === undefined || r.warranty === ''
-      ? null
-      : Number.isFinite(Number(r.warranty)) && Number(r.warranty) >= 0
-        ? Math.round(Number(r.warranty))
-        : null,
+    warranty:
+      r.warranty === null || r.warranty === undefined || r.warranty === ''
+        ? null
+        : Number.isFinite(Number(r.warranty)) && Number(r.warranty) >= 0
+          ? Math.round(Number(r.warranty))
+          : null,
     orderNumber: normalizeLabel(r.orderNumber, 50),
     options: normalizeItemOptions(r.options),
-    selectedOptionId: typeof r.selectedOptionId === 'string' && r.selectedOptionId
-      ? r.selectedOptionId
-      : null,
+    selectedOptionId:
+      typeof r.selectedOptionId === 'string' && r.selectedOptionId ? r.selectedOptionId : null,
   };
 }
 
 // ==========================================
 // NORMALIZACIÓN DE ENTIDADES FINANCIERAS
 // ==========================================
-/**
- * Día de facturación de una tarjeta (cierre o vencimiento).
- * Acepta enteros 1..31; vacío, decimal o fuera de rango → null.
- */
 export function normalizeBillingDay(value: unknown): number | null {
   const day = Number(value);
   if (!Number.isInteger(day) || day < 1 || day > 31) return null;
@@ -487,13 +462,15 @@ export function normalizeTransaction(raw: unknown): Transaction | null {
     ? (r.type as TransactionType)
     : 'gasto';
 
-  const destination = typeof r.destinationAccountId === 'string' && r.destinationAccountId
-    ? r.destinationAccountId
-    : null;
+  const destination =
+    typeof r.destinationAccountId === 'string' && r.destinationAccountId
+      ? r.destinationAccountId
+      : null;
 
-  const linkedItemId = typeof r.linkedItemId === 'string' && r.linkedItemId
-    ? r.linkedItemId
-    : null;
+  const linkedItemId =
+    typeof r.linkedItemId === 'string' && r.linkedItemId ? r.linkedItemId : null;
+
+  const date = Number.isFinite(r.date) ? (r.date as number) : Date.now();
 
   return {
     id: typeof r.id === 'string' && r.id ? r.id : createId(),
@@ -501,7 +478,7 @@ export function normalizeTransaction(raw: unknown): Transaction | null {
     destinationAccountId: type === 'transferencia' ? destination : null,
     type,
     amount: roundMoney(amount),
-    date: Number.isFinite(r.date) ? (r.date as number) : Date.now(),
+    date,
     category: normalizeLabel(r.category, 40),
     notes: normalizeLabel(r.notes, 250),
     linkedItemId,
@@ -509,6 +486,7 @@ export function normalizeTransaction(raw: unknown): Transaction | null {
       typeof r.recurringExpenseId === 'string' && r.recurringExpenseId
         ? r.recurringExpenseId
         : null,
+    createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : date,
   };
 }
 
@@ -540,9 +518,10 @@ export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
     targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
     currentAmount: Number.isFinite(current) && current > 0 ? current : 0,
     color: normalizeLabel(r.color, 20) || 'accent',
-    deadline: typeof r.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.deadline)
-      ? r.deadline
-      : null,
+    deadline:
+      typeof r.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.deadline)
+        ? r.deadline
+        : null,
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
   };
 }
@@ -562,7 +541,7 @@ export function normalizeDebt(raw: unknown): Debt | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
 
-  const title = normalizeLabel(r.title, 60);
+  const title = normalizeLabel(r.title ?? r.name, 60);
   if (!title) return null;
 
   const total = roundMoney(Number(r.totalAmount));
@@ -571,7 +550,7 @@ export function normalizeDebt(raw: unknown): Debt | null {
   const rawPaid = roundMoney(Number(r.paidAmount) || 0);
   const paid = Number.isFinite(rawPaid) ? Math.min(total, Math.max(0, rawPaid)) : 0;
 
-  const priority: Priority = PRIORITY.has(r.priority as Priority)
+  const priority: Priority = VALID_PRIORITIES.has(r.priority as Priority)
     ? (r.priority as Priority)
     : 'media';
 
@@ -581,6 +560,7 @@ export function normalizeDebt(raw: unknown): Debt | null {
     creditor: normalizeLabel(r.creditor, 60),
     totalAmount: total,
     paidAmount: paid,
+    remainingAmount: roundMoney(Math.max(0, total - paid)),
     currency: normalizeCurrency(r.currency),
     dueDate: normalizeDebtDueDate(r.dueDate),
     priority,
@@ -590,17 +570,25 @@ export function normalizeDebt(raw: unknown): Debt | null {
 }
 
 const RECURRING_FREQUENCIES: ReadonlySet<RecurringFrequency> = new Set([
-  'mensual', 'bimestral', 'anual',
+  'mensual',
+  'semanal',
+  'bimestral',
+  'anual',
 ]);
 
-const FREQUENCY_STEP: Record<RecurringFrequency, number> = {
+const FREQUENCY_STEP: Record<Exclude<RecurringFrequency, 'semanal'>, number> = {
   mensual: 1,
   bimestral: 2,
   anual: 12,
 };
 
 export const RECURRING_CATEGORIES: readonly string[] = [
-  'Alquiler', 'Expensas', 'Servicios', 'Seguros', 'Suscripciones', 'Impuestos',
+  'Alquiler',
+  'Expensas',
+  'Servicios',
+  'Seguros',
+  'Suscripciones',
+  'Impuestos',
 ];
 
 export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null {
@@ -626,7 +614,7 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
     amount,
     currency,
     taxPercent: clampTaxPercent(Number(r.taxPercent)),
-    dueDay: normalizeBillingDay(r.dueDay) ?? 10,
+    dueDay: normalizeBillingDay(r.dueDay ?? r.dayOfMonth) ?? 10,
     frequency,
     accountId: typeof r.accountId === 'string' && r.accountId ? r.accountId : null,
     active: typeof r.active === 'boolean' ? r.active : true,
@@ -637,7 +625,7 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
 }
 
 export function recurringAppliesToMonth(expense: RecurringExpense, month: string): boolean {
-  if (expense.frequency === 'mensual') return true;
+  if (expense.frequency === 'mensual' || expense.frequency === 'semanal') return true;
 
   const target = monthIndex(month);
   const start = monthIndex(currentMonthKey(new Date(expense.createdAt)));
@@ -693,11 +681,15 @@ export function normalizeHomeCards(raw: unknown): Record<HomeModuleId, HomeCardC
 
   for (const module of HOME_MODULES) {
     const rawCard = source[module.id];
-    const card = rawCard && typeof rawCard === 'object' ? (rawCard as Record<string, unknown>) : {};
+    const card =
+      rawCard && typeof rawCard === 'object' ? (rawCard as Record<string, unknown>) : {};
 
     cards[module.id] = {
       visible: typeof card.visible === 'boolean' ? card.visible : module.defaultVisible,
-      icon: typeof card.icon === 'string' && HOME_ICONS.has(card.icon) ? card.icon : module.defaultIcon,
+      icon:
+        typeof card.icon === 'string' && HOME_ICONS.has(card.icon)
+          ? card.icon
+          : module.defaultIcon,
       color: pickEnum<CardAccentColor>(card.color, CARD_COLORS, module.defaultColor),
       surface: pickEnum<CardSurfaceStyle>(card.surface, CARD_SURFACES, module.defaultSurface),
     };
@@ -730,21 +722,26 @@ export function normalizePrefs(raw: unknown): Prefs {
 
   return {
     ...DEFAULT_PREFS,
-    ...prefs,
+    ...(prefs as Partial<Prefs>),
     userName:
       typeof prefs.userName === 'string' && prefs.userName.trim()
         ? prefs.userName.trim().slice(0, 40)
         : DEFAULT_PREFS.userName,
     category: cleanFilterValue(prefs.category),
-    subcategory: cleanFilterValue(prefs.subcategory),
-    wishlistCategory: cleanFilterValue(prefs.wishlistCategory),
-    wishlistSubcategory: cleanFilterValue(prefs.wishlistSubcategory),
     search: typeof prefs.search === 'string' ? prefs.search.slice(0, 100) : DEFAULT_PREFS.search,
-    sort: pickEnum(prefs.sort, SORT_MODES, DEFAULT_PREFS.sort),
-    wishlistSort: pickEnum(prefs.wishlistSort, SORT_MODES, DEFAULT_PREFS.wishlistSort),
-    status: pickEnum(prefs.status, STATUS_FILTERS, DEFAULT_PREFS.status),
-    viewMode: pickEnum(prefs.viewMode, VIEW_MODES, DEFAULT_PREFS.viewMode),
-    accountSort: pickEnum(prefs.accountSort, ACCOUNT_SORT_MODES, DEFAULT_PREFS.accountSort ?? 'manual'),
+    sort: pickEnum(prefs.sort, SORT_MODES, DEFAULT_PREFS.sort ?? 'prioridad'),
+    wishlistSort: pickEnum(
+      prefs.wishlistSort,
+      SORT_MODES,
+      DEFAULT_PREFS.wishlistSort ?? 'prioridad',
+    ),
+    status: pickEnum(prefs.status, STATUS_FILTERS, DEFAULT_PREFS.status ?? 'todos'),
+    viewMode: pickEnum(prefs.viewMode, VIEW_MODES, DEFAULT_PREFS.viewMode ?? 'grid'),
+    accountSort: pickEnum(
+      prefs.accountSort,
+      ACCOUNT_SORT_MODES,
+      DEFAULT_PREFS.accountSort ?? 'manual',
+    ),
     usdRate: normalizeUsdRate(prefs.usdRate),
     homeLayout: pickEnum(prefs.homeLayout, HOME_LAYOUTS, DEFAULT_PREFS.homeLayout),
     homeCards: normalizeHomeCards(prefs.homeCards),
@@ -938,8 +935,7 @@ export function analyzeCreditCardStatement(
   transactions: Transaction[],
   now: Date = new Date(),
 ): CreditCardStatement {
-  const statementToPay =
-    account.balance < 0 ? roundMoney(Math.abs(account.balance)) : 0;
+  const statementToPay = account.balance < 0 ? roundMoney(Math.abs(account.balance)) : 0;
 
   const closingDay = normalizeBillingDay(account.closingDay);
   const dueDay = normalizeBillingDay(account.dueDay);
@@ -1116,7 +1112,7 @@ export function buildCashflowForecast(
       const due = debt.dueDate;
       if (!due || !due.startsWith(key)) continue;
 
-      const remaining = roundMoney(debt.totalAmount - debt.paidAmount);
+      const remaining = roundMoney(debt.totalAmount - (debt.paidAmount ?? 0));
       if (remaining <= 0) continue;
 
       debtTotal += toArs(remaining, debt.currency ?? 'ARS', usdRate);

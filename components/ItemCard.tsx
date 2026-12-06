@@ -135,7 +135,7 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[0.6rem] font-bold uppercase tracking-wide ${tone.badge}`}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-current" />
-            {PRIORITY.get(item.priority)!.label}
+            {PRIORITY[item.priority]?.label ?? 'Media'}
           </span>
 
           <span

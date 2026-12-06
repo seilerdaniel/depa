@@ -66,7 +66,7 @@ export function ItemModal() {
   const installmentStatus = getInstallmentStatus(item.installments, currentMonthKey());
   const progress = formatInstallmentProgress(installmentStatus);
   const hasTechnicalDetails = Boolean(item.brand || item.model || item.color);
-  const hasWarranty = item.warranty != null && item.warranty > 0;
+  const hasWarranty = item.warranty != null && Number(item.warranty) > 0;
 
   const handleEdit = () => {
     setSelectedItem(null);
@@ -156,7 +156,7 @@ export function ItemModal() {
           <div className="p-5 sm:p-6 grid gap-6">
             <div className="flex flex-wrap items-center gap-2">
               <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${PRIO_BADGE[item.priority]}`}>
-                Prioridad {PRIORITY.get(item.priority)!.label}
+                Prioridad {PRIORITY[item.priority].label}
               </span>
               <span className="max-w-full truncate rounded-full bg-surface-2 px-3 py-1 text-xs font-bold uppercase tracking-wide text-muted border border-line" title={item.category}>
                 {item.category}

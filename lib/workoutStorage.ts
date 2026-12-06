@@ -1,3 +1,4 @@
+
 import type {
   EffortLevel,
   ExerciseSetLog,
@@ -235,7 +236,7 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
   if (!isTauriEnv()) {
     try {
       window.localStorage.setItem(LS_ROUTINES_KEY, JSON.stringify(routines));
-    } catch {}
+    } catch { }
     return;
   }
   try {
@@ -309,7 +310,7 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
   if (!isTauriEnv()) {
     try {
       window.localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify(sessions));
-    } catch {}
+    } catch { }
     return;
   }
   try {

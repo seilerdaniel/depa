@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useData, usePrefs, useUI } from '@/state/AppProvider';
-import { PRIORITY } from '@/lib/config';
+import { PRIORITY, PRIORITY_MAP } from '@/lib/config';
 import {
   formatMonth, money, parsePrice, pluralize, currentMonthKey, summarizePurchases,
 } from '@/lib/utils';
@@ -38,7 +38,7 @@ export function Dashboard() {
 
   // Misma función que usa PurchasesPanel: las dos pantallas no pueden divergir.
   const totals = useMemo(
-    () => summarizePurchases(items, currentMonthKey(), prefs.usdRate),
+    () => summarizePurchases(items, currentMonthKey(), prefs.usdRate ?? undefined),
     [items, prefs.usdRate],
   );
 
@@ -318,7 +318,7 @@ export function Dashboard() {
 
                 <ul className="grid gap-1.5 border-t border-line px-4 py-3">
                   {group.items.map((item) => {
-                    const priority = PRIORITY.get(item.priority);
+                    const priority = PRIORITY_MAP.get(item.priority);
                     return (
                       <li
                         key={item.id}

@@ -231,13 +231,13 @@ export function OptionComparator({
     const baseOption: ItemOption = {
       id: createId(),
       label: 'Opción base',
-      brand: item.brand,
-      model: item.model,
-      storeName: item.storeName,
-      storeLocation: item.storeLocation,
+      brand: item.brand ?? '',
+      model: item.model ?? '',
+      storeName: item.storeName ?? '',
+      storeLocation: item.storeLocation ?? '',
+      purchaseUrl: item.purchaseUrl ?? '',
       price: item.price,
       installments: item.installments,
-      purchaseUrl: item.purchaseUrl,
       rating: 3,
       badge: '',
       pros: '',
@@ -416,9 +416,8 @@ export function OptionComparator({
                     key={star}
                     type="button"
                     onClick={() => setDraft({ ...draft, rating: draft.rating === star ? 0 : star })}
-                    className={`cursor-pointer px-1 text-sm font-bold transition-transform hover:scale-110 ${
-                      star <= draft.rating ? 'text-medium' : 'text-muted/40'
-                    }`}
+                    className={`cursor-pointer px-1 text-sm font-bold transition-transform hover:scale-110 ${star <= draft.rating ? 'text-medium' : 'text-muted/40'
+                      }`}
                     aria-label={`${star} estrellas`}
                   >
                     ★
@@ -501,11 +500,10 @@ export function OptionComparator({
             return (
               <div
                 key={opt.id}
-                className={`flex flex-col justify-between rounded-2xl border p-3.5 transition-all ${
-                  isChosen
+                className={`flex flex-col justify-between rounded-2xl border p-3.5 transition-all ${isChosen
                     ? 'border-accent bg-accent-soft/25 shadow-sm'
                     : 'border-line bg-surface-2/60 hover:border-line-strong'
-                }`}
+                  }`}
               >
                 <div>
                   <div className="mb-2 flex flex-wrap items-center gap-1">
@@ -591,11 +589,10 @@ export function OptionComparator({
                     <button
                       type="button"
                       onClick={() => handleChooseOption(opt)}
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[0.7rem] font-bold transition-colors ${
-                        isChosen
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[0.7rem] font-bold transition-colors ${isChosen
                           ? 'bg-accent/15 text-accent-ink'
                           : 'bg-accent text-accent-on hover:brightness-110'
-                      }`}
+                        }`}
                     >
                       <Icon name="check" size={12} />
                       {isChosen ? 'Aplicada' : 'Elegir esta opción'}

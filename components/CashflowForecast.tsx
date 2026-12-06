@@ -28,10 +28,10 @@ export function CashflowForecast() {
 
   const forecast = useMemo(() => {
     const parsed = incomeDraft === null ? null : parsePrice(incomeDraft);
-    const override = parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+    const override = parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 
     return buildCashflowForecast(
-      items, transactions, accounts, override, recurringExpenses, new Date(), prefs.usdRate, debts,
+      items, transactions, accounts, override, recurringExpenses, new Date(), prefs.usdRate ?? undefined, debts,
     );
   }, [items, transactions, accounts, incomeDraft, recurringExpenses, prefs.usdRate, debts]);
 

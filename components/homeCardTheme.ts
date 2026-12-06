@@ -65,13 +65,13 @@ export const ACCENT_THEMES: Record<CardAccentColor, AccentTheme> = {
 
 export const SURFACE_THEMES: Record<CardSurfaceStyle, string> = {
   default: 'border border-line bg-surface shadow-soft',
-  bordered: 'border-2 bg-surface shadow-soft',
+  elevated: 'border border-line bg-surface shadow-lg',
+  outlined: 'border-2 bg-surface shadow-soft',
   tinted: 'border border-line shadow-soft',
-  minimal: 'border border-line/60 bg-transparent',
-};
+}
 
 export function accentSurfaceClass(surface: CardSurfaceStyle, accent: AccentTheme): string {
-  if (surface === 'bordered') return accent.border;
+  if (surface === 'outlined') return accent.border;
   if (surface === 'tinted') return accent.soft;
   return '';
 }

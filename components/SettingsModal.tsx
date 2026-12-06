@@ -247,7 +247,7 @@ export function SettingsModal() {
 
   const commitUserName = () => {
     const clean = userNameInput.trim().slice(0, 40) || DEFAULT_PREFS.userName;
-    setUserNameInput(clean);
+    setUserNameInput(clean ?? '');
     if (clean !== prefs.userName) {
       setPrefs({ userName: clean });
       flashSaved('name');

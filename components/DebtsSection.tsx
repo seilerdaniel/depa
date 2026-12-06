@@ -95,9 +95,9 @@ export function DebtsSection() {
 
     for (const debt of debts) {
       const remaining = remainingOf(debt);
-      paid += toArs(debt.paidAmount, debt.currency ?? 'ARS', usdRate);
+      paid += toArs(debt.paidAmount, debt.currency ?? 'ARS', usdRate ?? undefined);
       if (remaining > 0) {
-        pending += toArs(remaining, debt.currency ?? 'ARS', usdRate);
+        pending += toArs(remaining, debt.currency ?? 'ARS', usdRate ?? undefined);
         active += 1;
       }
     }
@@ -114,8 +114,8 @@ export function DebtsSection() {
 
     return filtered.sort((a, b) => {
       // Primero lo urgente; a igual prioridad, lo que vence antes.
-      const rankA = PRIORITY.get(a.priority)?.rank ?? 99;
-      const rankB = PRIORITY.get(b.priority)?.rank ?? 99;
+      const rankA = PRIORITY[a.priority]?.rank ?? 99;
+      const rankB = PRIORITY[b.priority]?.rank ?? 99;
       if (rankA !== rankB) return rankA - rankB;
 
       const dueA = a.dueDate ?? '9999-99-99';
@@ -597,7 +597,7 @@ export function DebtsSection() {
                     <span
                       className={`rounded-full px-2 py-0.5 text-[0.62rem] font-bold ${PRIORITY_CHIP[debt.priority]}`}
                     >
-                      {PRIORITY.get(debt.priority)?.label ?? debt.priority}
+                      {PRIORITY[debt.priority].label}
                     </span>
                     {settled && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-low-soft px-2 py-0.5 text-[0.62rem] font-bold text-low">
@@ -622,7 +622,7 @@ export function DebtsSection() {
                     </p>
                     {(debt.currency ?? 'ARS') === 'USD' && (
                       <p className="text-[0.65rem] font-semibold tabular-nums text-muted">
-                        ≈ {money(toArs(debt.totalAmount, 'USD', usdRate))}
+                        ≈ {money(toArs(debt.totalAmount, 'USD', usdRate ?? undefined))}
                       </p>
                     )}
                   </div>

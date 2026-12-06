@@ -19,13 +19,20 @@ import {
 } from './utils';
 import { normalizePantryItem, normalizeGroceryReceipt } from './pantry';
 import type {
-  Account, Debt, GroceryReceipt, Item, PantryItem, Prefs,
-  RecurringExpense, SavingsGoal, Transaction,
+  Account,
+  Debt,
+  GroceryReceipt,
+  Item,
+  PantryItem,
+  Prefs,
+  RecurringExpense,
+  SavingsGoal,
+  SortMode,
+  StatusFilter,
+  Transaction,
+  ViewMode,
 } from './types';
 
-// ==========================================
-// COLA DE ESCRITURA SERIALIZADA + REINTENTO ANTE SQLITE_BUSY
-// ==========================================
 let writeQueue: Promise<unknown> = Promise.resolve();
 
 function isBusyError(err: unknown): boolean {
@@ -48,35 +55,31 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 4): Promise<T> {
 
 function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
   const next = writeQueue.then(() => withRetry(task), () => withRetry(task));
-  writeQueue = next.catch(() => {});
+  writeQueue = next.catch(() => { });
   return next;
 }
 
-// ==========================================
-// PREFS (SQLite + fallback/migración desde LocalStorage)
-// ==========================================
 function parsePrefsRaw(raw: string | null): Prefs {
   if (!raw) return { ...DEFAULT_PREFS, itemFields: { ...DEFAULT_ITEM_FIELDS } };
 
   try {
-    const parsed = JSON.parse(raw) as Partial<Prefs>;
+    const parsed = JSON.parse(raw) as Partial<Prefs> & { categoryFilter?: unknown };
     return {
       ...DEFAULT_PREFS,
       ...parsed,
-      status: STATUS_FILTERS.has(parsed.status as Prefs['status'])
-        ? (parsed.status as Prefs['status'])
-        : DEFAULT_PREFS.status,
-      sort: SORT_MODES.has(parsed.sort as Prefs['sort'])
-        ? (parsed.sort as Prefs['sort'])
-        : DEFAULT_PREFS.sort,
-      viewMode: VIEW_MODES.has(parsed.viewMode as Prefs['viewMode'])
-        ? (parsed.viewMode as Prefs['viewMode'])
-        : DEFAULT_PREFS.viewMode,
-      ...{
-        categoryFilter: cleanFilterValue(
-          (parsed as Partial<Prefs> & { categoryFilter?: unknown }).categoryFilter,
-        ),
-      },
+      status:
+        typeof parsed.status === 'string' && STATUS_FILTERS.has(parsed.status as StatusFilter)
+          ? (parsed.status as StatusFilter)
+          : DEFAULT_PREFS.status,
+      sort:
+        typeof parsed.sort === 'string' && SORT_MODES.has(parsed.sort as SortMode)
+          ? (parsed.sort as SortMode)
+          : DEFAULT_PREFS.sort,
+      viewMode:
+        typeof parsed.viewMode === 'string' && VIEW_MODES.has(parsed.viewMode as ViewMode)
+          ? (parsed.viewMode as ViewMode)
+          : DEFAULT_PREFS.viewMode,
+      category: cleanFilterValue(parsed.category ?? parsed.categoryFilter),
       budget:
         typeof parsed.budget === 'number' && Number.isFinite(parsed.budget) && parsed.budget > 0
           ? parsed.budget
@@ -102,7 +105,7 @@ export async function loadPrefs(): Promise<Prefs> {
     let raw: string | null = rows[0]?.value ?? null;
 
     if (!raw && typeof window !== 'undefined') {
-      raw = localStorage.getItem(STORAGE_KEYS.prefs);
+      raw = localStorage.getItem(STORAGE_KEYS.PREFS);
       if (raw) {
         await enqueueWrite(() =>
           db.execute(
@@ -116,7 +119,7 @@ export async function loadPrefs(): Promise<Prefs> {
     return parsePrefsRaw(raw);
   } catch {
     const fallbackRaw =
-      typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.prefs) : null;
+      typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEYS.PREFS) : null;
     return parsePrefsRaw(fallbackRaw);
   }
 }
@@ -125,7 +128,7 @@ export async function savePrefs(prefs: Prefs): Promise<void> {
   const serialized = JSON.stringify(prefs);
 
   try {
-    localStorage.setItem(STORAGE_KEYS.prefs, serialized);
+    localStorage.setItem(STORAGE_KEYS.PREFS, serialized);
   } catch {
     // Ignorar si localStorage no está disponible
   }
@@ -154,9 +157,6 @@ export function mergeItemCategories(items: Item[], categories: string[]): boolea
   return changed;
 }
 
-// ==========================================
-// HELPER DE BORRADO SEGURO SIN TRANSACCIÓN MULTI-CONEXIÓN
-// ==========================================
 async function deleteRemovedRows(
   db: Awaited<ReturnType<typeof getDb>>,
   table: string,
@@ -171,9 +171,6 @@ async function deleteRemovedRows(
   await db.execute(`DELETE FROM ${table} WHERE ${column} NOT IN (${placeholders})`, keepValues);
 }
 
-// ==========================================
-// ITEMS (SQLite)
-// ==========================================
 export async function loadItems(): Promise<Item[]> {
   try {
     const db = await getDb();
@@ -277,9 +274,7 @@ async function writeItemsDirect(items: Item[]) {
   }
 }
 
-export function saveItems(
-  items: Item[],
-): Promise<{ success: boolean; error?: unknown }> {
+export function saveItems(items: Item[]): Promise<{ success: boolean; error?: unknown }> {
   return enqueueWrite(async () => {
     try {
       await writeItemsDirect(items);
@@ -290,9 +285,6 @@ export function saveItems(
   });
 }
 
-// ==========================================
-// CATEGORIES (SQLite)
-// ==========================================
 export async function loadCategories(): Promise<string[]> {
   try {
     const db = await getDb();
@@ -325,9 +317,6 @@ export function saveCategories(
   });
 }
 
-// ==========================================
-// ACCOUNTS (SQLite)
-// ==========================================
 export async function loadAccounts(): Promise<Account[]> {
   try {
     const db = await getDb();
@@ -367,9 +356,7 @@ async function writeAccountsDirect(accounts: Account[]) {
   }
 }
 
-export function saveAccounts(
-  accounts: Account[],
-): Promise<{ success: boolean; error?: unknown }> {
+export function saveAccounts(accounts: Account[]): Promise<{ success: boolean; error?: unknown }> {
   return enqueueWrite(async () => {
     try {
       await writeAccountsDirect(accounts);
@@ -380,9 +367,6 @@ export function saveAccounts(
   });
 }
 
-// ==========================================
-// TRANSACTIONS (SQLite)
-// ==========================================
 export async function loadTransactions(): Promise<Transaction[]> {
   try {
     const db = await getDb();
@@ -436,9 +420,6 @@ export function saveTransactions(
   });
 }
 
-// ==========================================
-// SAVINGS GOALS (SQLite)
-// ==========================================
 export async function loadSavingsGoals(): Promise<SavingsGoal[]> {
   try {
     const db = await getDb();
@@ -489,9 +470,6 @@ export function saveSavingsGoals(
   });
 }
 
-// ==========================================
-// DEUDAS Y COMPROMISOS (SQLite)
-// ==========================================
 export async function loadDebts(): Promise<Debt[]> {
   try {
     const db = await getDb();
@@ -534,9 +512,7 @@ async function writeDebtsDirect(debts: Debt[]) {
   }
 }
 
-export function saveDebts(
-  debts: Debt[],
-): Promise<{ success: boolean; error?: unknown }> {
+export function saveDebts(debts: Debt[]): Promise<{ success: boolean; error?: unknown }> {
   return enqueueWrite(async () => {
     try {
       await writeDebtsDirect(debts);
@@ -547,9 +523,6 @@ export function saveDebts(
   });
 }
 
-// ==========================================
-// GASTOS FIJOS Y SERVICIOS (SQLite)
-// ==========================================
 export async function loadRecurringExpenses(): Promise<RecurringExpense[]> {
   try {
     const db = await getDb();
@@ -610,18 +583,13 @@ export function saveRecurringExpenses(
   });
 }
 
-// ==========================================
-// DESPENSA Y LISTA DE SÚPER (SQLite)
-// ==========================================
 export async function loadPantryItems(): Promise<PantryItem[]> {
   try {
     const db = await getDb();
     const rows = await db.select<Record<string, unknown>[]>(
       'SELECT * FROM pantry_items ORDER BY updatedAt DESC',
     );
-    return rows
-      .map(normalizePantryItem)
-      .filter((p): p is PantryItem => p !== null);
+    return rows.map(normalizePantryItem).filter((p): p is PantryItem => p !== null);
   } catch {
     return [];
   }
@@ -674,9 +642,6 @@ async function writePantryItemsDirect(items: PantryItem[]) {
   }
 }
 
-// ==========================================
-// TICKETS DE SUPERMERCADO (SQLite)
-// ==========================================
 export async function loadGroceryReceipts(): Promise<GroceryReceipt[]> {
   try {
     const db = await getDb();
@@ -748,9 +713,6 @@ async function writeGroceryReceiptsDirect(receipts: GroceryReceipt[]) {
   }
 }
 
-// ==========================================
-// GUARDADO UNIFICADO EN UN ÚNICO TURNO DE COLA
-// ==========================================
 export function saveAllState(data: {
   items: Item[];
   categories: string[];

@@ -41,7 +41,9 @@ export function isSubscriptionExpense(expense: Pick<RecurringExpense, 'category'
   return expense.category.trim().toLowerCase() === 'suscripciones';
 }
 
-export function getFinalSubscriptionPrice(expense: Pick<RecurringExpense, 'amount' | 'taxPercent'>): number {
+export function getFinalSubscriptionPrice(
+  expense: Pick<RecurringExpense, 'amount' | 'taxPercent'>,
+): number {
   const tax = expense.taxPercent ?? 0;
   if (tax <= 0) return roundMoney(expense.amount);
   return roundMoney(expense.amount * (1 + tax / 100));

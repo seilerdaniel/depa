@@ -25,7 +25,7 @@ export function PurchasesPanel() {
   }, [budget]);
 
   const summary = useMemo(
-    () => summarizePurchases(items, currentMonthKey(), prefs.usdRate),
+    () => summarizePurchases(items, currentMonthKey(), prefs.usdRate ?? undefined),
     [items, prefs.usdRate],
   );
 

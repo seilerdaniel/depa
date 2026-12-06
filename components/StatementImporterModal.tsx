@@ -239,11 +239,12 @@ export function StatementImporterModal({
         type: row.type,
         amount: row.amount,
         date: row.date,
-        category: row.category || guessCategoryFromConcept(row.description),
+        category: row.category,
         notes: row.description,
         linkedItemId: null,
         recurringExpenseId: null,
-      })),
+        createdAt: Date.now(),
+      }))
     );
 
     if (imported === 0) {
@@ -313,13 +314,12 @@ export function StatementImporterModal({
               <li
                 key={item.id}
                 aria-current={step === item.id ? 'step' : undefined}
-                className={`rounded-full px-3 py-1 ${
-                  step === item.id
+                className={`rounded-full px-3 py-1 ${step === item.id
                     ? 'bg-accent text-accent-on'
                     : step > item.id
                       ? 'bg-low-soft text-low'
                       : 'bg-surface-3 text-muted'
-                }`}
+                  }`}
               >
                 {item.label}
               </li>
@@ -376,11 +376,10 @@ export function StatementImporterModal({
                 }}
                 onDragLeave={() => setDragActive(false)}
                 onDrop={onDrop}
-                className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-10 text-center transition-colors ${
-                  dragActive
+                className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-10 text-center transition-colors ${dragActive
                     ? 'border-accent bg-accent-soft/30'
                     : 'border-line-strong bg-surface-2/30'
-                }`}
+                  }`}
               >
                 <Icon name="upload" size={22} className="text-muted" />
                 <p className="text-sm font-bold text-ink">
@@ -480,11 +479,10 @@ export function StatementImporterModal({
                         type="button"
                         aria-pressed={active}
                         onClick={() => updateMapping({ amountMode: option.id })}
-                        className={`rounded-xl border p-3 text-left transition-colors ${
-                          active
+                        className={`rounded-xl border p-3 text-left transition-colors ${active
                             ? 'border-accent bg-accent-soft/40 ring-1 ring-accent'
                             : 'border-line bg-surface hover:border-line-strong'
-                        }`}
+                          }`}
                       >
                         <span className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'}`}>
                           {option.title}
@@ -664,11 +662,10 @@ export function StatementImporterModal({
                             }
                             aria-label={`Cambiar a ${row.type === 'ingreso' ? 'gasto' : 'ingreso'}`}
                             title="Clic para alternar el tipo"
-                            className={`inline-flex cursor-pointer rounded-full px-2 py-0.5 text-[0.6rem] font-bold transition-colors ${
-                              row.type === 'ingreso'
+                            className={`inline-flex cursor-pointer rounded-full px-2 py-0.5 text-[0.6rem] font-bold transition-colors ${row.type === 'ingreso'
                                 ? 'bg-low-soft text-low hover:bg-low/20'
                                 : 'bg-danger-soft text-danger hover:bg-danger/20'
-                            }`}
+                              }`}
                           >
                             {row.type === 'ingreso' ? 'Ingreso' : 'Gasto'}
                           </button>

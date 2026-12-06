@@ -86,7 +86,7 @@ export function ListItem({ item, wishlistMode, isDraggable = false }: Props) {
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-0.5 min-w-0">
           <span className={`text-[0.6rem] font-bold uppercase tracking-wider shrink-0 ${item.bought && !wishlistMode ? 'text-muted' : 'text-accent'}`}>
-            {PRIORITY.get(item.priority)?.label || 'Media'}
+            {PRIORITY[item.priority]?.label || 'Media'}
           </span>
           <span className="text-[0.65rem] text-muted truncate min-w-0" title={item.category}>{item.category}</span>
           {item.subcategory && (

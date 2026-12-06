@@ -30,10 +30,10 @@ export function ViewTabs() {
       <div role="tablist" aria-label="Secciones principales" className="inline-flex flex-wrap gap-1 p-1 border border-line rounded-2xl bg-surface shadow-soft">
         {TAB_ORDER.map((id) => {
           const selected = view === id;
-          const meta = META[id];
+          const meta = META[id as View];
           if (!meta) return null;
 
-          const count = counts[id] ?? 0;
+          const count = counts[id as View] ?? 0;
           const showCount = id !== 'dashboard' && (id !== 'history' || count > 0);
 
           return (
@@ -44,7 +44,7 @@ export function ViewTabs() {
               role="tab"
               aria-selected={selected}
               aria-label={meta.label}
-              onClick={() => setView(id)}
+              onClick={() => setView(id as View)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
                 selected ? 'bg-accent-soft text-accent-ink' : 'text-muted hover:text-ink'
               }`}

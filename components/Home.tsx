@@ -779,8 +779,8 @@ export function Home() {
       ? {
         label: 'Último movimiento',
         value: `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}${summary.latestTx.notes || summary.latestTx.category
-            ? ` · ${summary.latestTx.notes || summary.latestTx.category}`
-            : ''
+          ? ` · ${summary.latestTx.notes || summary.latestTx.category}`
+          : ''
           }`,
         tone: summary.latestTx.type === 'ingreso' ? 'low' : 'danger',
       }
@@ -900,7 +900,7 @@ export function Home() {
   };
 
   const visibleModules: HomeModuleView[] = HOME_MODULES
-    .filter((module) => prefs.homeCards[module.id].visible)
+    .filter((module) => prefs.homeCards?.[module.id]?.visible ?? module.defaultVisible)
     .map((module) => ({
       id: module.id,
       title: module.title,

@@ -26,14 +26,18 @@ const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
 });
 
 const Dashboard = dynamic(() => import('./Dashboard').then((mod) => mod.Dashboard), {
-  loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Dashboard...</p>,
+  loading: () => (
+    <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Dashboard...</p>
+  ),
   ssr: false,
 });
 
 const FinanceDashboard = dynamic(
   () => import('./FinanceDashboard').then((mod) => mod.FinanceDashboard),
   {
-    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Finanzas...</p>,
+    loading: () => (
+      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Finanzas...</p>
+    ),
     ssr: false,
   },
 );
@@ -41,7 +45,9 @@ const FinanceDashboard = dynamic(
 const NotesSection = dynamic(
   () => import('./NotesSection').then((mod) => mod.default),
   {
-    loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Notas...</p>,
+    loading: () => (
+      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Notas...</p>
+    ),
     ssr: false,
   },
 );
@@ -62,9 +68,7 @@ const GrocerySection = dynamic(
   () => import('./GrocerySection').then((mod) => mod.GrocerySection),
   {
     loading: () => (
-      <p className="p-4 text-center text-sm text-muted animate-pulse">
-        Cargando Mi Hogar...
-      </p>
+      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mi Hogar...</p>
     ),
     ssr: false,
   },
@@ -114,8 +118,13 @@ function ModuleHeader({
 function Shell() {
   const { ready } = useData();
   const {
-    view, setView, setEditingItem,
-    selectedItem, buyPromptItemId, isCategoryManagerOpen, itemFormOpen,
+    view,
+    setView,
+    setEditingItem,
+    selectedItem,
+    buyPromptItemId,
+    isCategoryManagerOpen,
+    itemFormOpen,
     isSettingsOpen,
   } = useUI();
 
@@ -172,16 +181,22 @@ function Shell() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    view, setView, isPurchaseView,
-    selectedItem, buyPromptItemId, isCategoryManagerOpen, isSettingsOpen,
+    view,
+    setView,
+    isPurchaseView,
+    selectedItem,
+    buyPromptItemId,
+    isCategoryManagerOpen,
+    isSettingsOpen,
   ]);
 
   const jumpToNewMovement = () => {
-    const form = document.getElementById('finance-movement-form');
-    form?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.dispatchEvent(new Event('depa:open-new-movement'));
     window.setTimeout(() => {
+      const form = document.getElementById('finance-movement-form');
+      form?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       document.getElementById('tx-amount')?.focus();
-    }, 150);
+    }, 60);
   };
 
   if (!ready) {
@@ -219,10 +234,11 @@ function Shell() {
             <PurchasesPanel />
 
             <div
-              className={`grid items-start gap-6 pt-6 ${view === 'list' && !itemFormOpen
+              className={`grid items-start gap-6 pt-6 ${
+                view === 'list' && !itemFormOpen
                   ? 'grid-cols-1'
                   : 'lg:grid-cols-[370px_minmax(0,1fr)]'
-                }`}
+              }`}
             >
               {view === 'list' && (
                 <>

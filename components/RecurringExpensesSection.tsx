@@ -39,6 +39,7 @@ const FREQUENCY_OPTIONS: { value: RecurringFrequency; label: string }[] = [
 ];
 
 const FREQUENCY_LABEL: Record<RecurringFrequency, string> = {
+  semanal: 'Semanal',
   mensual: 'Mensual',
   bimestral: 'Bimestral',
   anual: 'Anual',
@@ -142,7 +143,7 @@ export function RecurringExpensesSection() {
       const inArs = toArs(
         row.expense.amount,
         row.expense.currency ?? 'ARS',
-        usdRate,
+        usdRate ?? undefined,
         row.expense.taxPercent ?? 0,
       );
       fixed += inArs;
@@ -472,7 +473,7 @@ export function RecurringExpensesSection() {
                         toArs(
                           parsePrice(amount) || 0,
                           'USD',
-                          usdRate,
+                          usdRate ?? undefined,
                           Number(taxPercent.replace(',', '.')) || 0,
                         ),
                         'ARS',
@@ -629,7 +630,7 @@ export function RecurringExpensesSection() {
                         toArs(
                           expense.amount,
                           'USD',
-                          usdRate,
+                          usdRate ?? undefined,
                           expense.taxPercent ?? 0,
                         ),
                         'ARS',

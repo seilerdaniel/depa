@@ -90,12 +90,12 @@ export function SubscriptionsSection() {
     let pausedCount = 0;
 
     for (const sub of subscriptions) {
-      const monthly = getMonthlyProratedArs(sub, prefs.usdRate);
+      const monthly = getMonthlyProratedArs(sub, prefs.usdRate ?? undefined);
       if (sub.active) {
         monthlyActiveArs += monthly;
         yearlyActiveArs +=
           sub.frequency === 'anual'
-            ? toArs(getFinalSubscriptionPrice(sub), sub.currency ?? 'ARS', prefs.usdRate)
+            ? toArs(getFinalSubscriptionPrice(sub), sub.currency ?? 'ARS', prefs.usdRate ?? undefined)
             : monthly * 12;
         activeCount += 1;
       } else {
@@ -397,7 +397,7 @@ export function SubscriptionsSection() {
             {filteredSubscriptions.map((sub) => {
               const account = accounts.find((a) => a.id === sub.accountId);
               const finalNative = getFinalSubscriptionPrice(sub);
-              const monthlyArs = getMonthlyProratedArs(sub, prefs.usdRate);
+              const monthlyArs = getMonthlyProratedArs(sub, prefs.usdRate ?? undefined);
               const status = analyzeRecurringExpenseStatus(sub);
               const isPaid = sub.lastPaidMonth === monthKey;
               const brandColor = getPresetColorForName(sub.name) ?? account?.color ?? 'var(--accent)';
@@ -745,7 +745,7 @@ export function SubscriptionsSection() {
                   </strong>
                   {currency === 'USD' && (
                     <span className="ml-1">
-                      (≈ {moneyWithCurrency(toArs(previewFinalNative, 'USD', prefs.usdRate), 'ARS')})
+                      (≈ {moneyWithCurrency(toArs(previewFinalNative, 'USD', prefs.usdRate ?? undefined), 'ARS')})
                     </span>
                   )}
                 </p>

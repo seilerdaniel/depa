@@ -62,8 +62,8 @@ function buildInitialState(
       category: item.category || categories[0] || 'Otros',
       subcategory: item.subcategory || '',
       price: item.price > 0 ? String(item.price) : '',
-      quantity: item.quantity > 1 ? String(item.quantity) : '1',
-      shippingCost: item.shippingCost > 0 ? String(item.shippingCost) : '',
+      quantity: item.quantity && item.quantity > 1 ? String(item.quantity) : '1',
+      shippingCost: (item.shippingCost ?? 0) > 0 ? String(item.shippingCost) : '',
       priority: item.priority,
       purchaseMonth: item.purchaseMonth || '',
       wishlist: item.wishlist,
@@ -333,7 +333,9 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
         : null;
     }
 
-    let warranty: number | null = editingItem?.warranty ?? null;
+    const existingWarranty = Number(editingItem?.warranty);
+    let warranty: number | null =
+      Number.isFinite(existingWarranty) && existingWarranty > 0 ? existingWarranty : null;
     if (fields.warranty) {
       const parsedWarranty = parseInt(form.warranty, 10);
       warranty = Number.isFinite(parsedWarranty) && parsedWarranty > 0 ? parsedWarranty : null;

@@ -1,32 +1,92 @@
 'use client';
 
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useReducer,
-  useRef, useState, type ReactNode,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
 } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
 import {
-  loadItems, loadCategories, loadPrefs,
-  saveItems, savePrefs, saveCategories, mergeItemCategories,
-  loadAccounts, loadTransactions, loadSavingsGoals, loadRecurringExpenses, loadDebts,
+  loadItems,
+  loadCategories,
+  loadPrefs,
+  saveItems,
+  savePrefs,
+  saveCategories,
+  mergeItemCategories,
+  loadAccounts,
+  loadTransactions,
+  loadSavingsGoals,
+  loadRecurringExpenses,
+  loadDebts,
   saveAllState,
 } from '@/lib/storage';
+import {
+  loadWorkoutRoutines,
+  loadWorkoutSessions,
+  saveWorkoutRoutines,
+  saveWorkoutSessions,
+} from '@/lib/workoutStorage';
 import { DEFAULT_CATEGORIES, DEFAULT_PREFS, CATEGORY_MAX_LENGTH } from '@/lib/config';
 import {
-  createId, normalizeLabel, normalizeItem, normalizeAccount, normalizeTransaction,
-  normalizeSavingsGoal, pruneTransactions, roundMoney, sameText, normalizeMonth,
-  currentMonthKey, normalizePrefs, normalizeBillingDay, normalizeRecurringExpense,
-  convertCurrency, normalizeUsdRate, normalizeDebt,
+  createId,
+  normalizeLabel,
+  normalizeItem,
+  normalizeAccount,
+  normalizeTransaction,
+  normalizeSavingsGoal,
+  pruneTransactions,
+  roundMoney,
+  sameText,
+  normalizeMonth,
+  currentMonthKey,
+  normalizePrefs,
+  normalizeBillingDay,
+  normalizeRecurringExpense,
+  convertCurrency,
+  normalizeUsdRate,
+  normalizeDebt,
 } from '@/lib/utils';
 import type {
-  Account, Currency, Debt, Item, Prefs, RecurringExpense, SavingsGoal, Transaction, View,
+  Account,
+  Currency,
+  Debt,
+  EffortLevel,
+  GroceryReceipt,
+  HabitItem,
+  Installments,
+  Item,
+  PantryItem,
+  Prefs,
+  RecurringExpense,
+  SavingsGoal,
+  TaskItem,
+  TaskList,
+  Transaction,
+  View,
+  WorkoutFocus,
+  WorkoutRoutine,
+  WorkoutRoutineTemplateExercise,
+  WorkoutSession,
 } from '@/lib/types';
 import {
-  isTauri, isLocalImageRef, persistImageToDisk, readDiskImageAsDataUrl,
+  isTauri,
+  isLocalImageRef,
+  persistImageToDisk,
+  readDiskImageAsDataUrl,
   deleteDiskImage,
 } from '@/lib/nativeImages';
 import {
-  listAutoBackups, readAutoBackupContent, runAutoBackup, MIN_BACKUP_INTERVAL_MS,
+  listAutoBackups,
+  readAutoBackupContent,
+  runAutoBackup,
+  MIN_BACKUP_INTERVAL_MS,
 } from '@/lib/autoBackup';
 
 export type Theme = 'light' | 'dark' | 'system';
@@ -34,7 +94,42 @@ export type Theme = 'light' | 'dark' | 'system';
 const THEME_STORAGE_KEY = 'depa.theme';
 
 // ==========================================
-// ESTADO Y ACCIONES DEL REDUCER
+// HELPERS DE TIPOS Y NARROWING
+// ==========================================
+const isInstallmentsObject = (
+  inst: Item['installments'],
+): inst is Installments => typeof inst === 'object' && inst !== null;
+
+const adjustBalance = (accounts: Account[], id: string, delta: number): Account[] =>
+  accounts.map((acc) =>
+    acc.id === id ? { ...acc, balance: roundMoney(acc.balance + delta) } : acc,
+  );
+
+const applyToBalances = (accounts: Account[], t: Transaction): Account[] => {
+  if (t.type === 'ingreso') return adjustBalance(accounts, t.accountId, t.amount);
+  if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, -t.amount);
+
+  let next = adjustBalance(accounts, t.accountId, -t.amount);
+  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, t.amount);
+  return next;
+};
+
+const revertFromBalances = (accounts: Account[], t: Transaction): Account[] => {
+  if (t.type === 'ingreso') return adjustBalance(accounts, t.accountId, -t.amount);
+  if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, t.amount);
+
+  let next = adjustBalance(accounts, t.accountId, t.amount);
+  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, -t.amount);
+  return next;
+};
+
+const normalizeDeadline = (value: string | null | undefined): string | null =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+
+const todayIsoDate = (): string => new Date().toISOString().slice(0, 10);
+
+// ==========================================
+// ESTADO Y ACCIONES DEL REDUCER PRINCIPAL
 // ==========================================
 interface AppState {
   items: Item[];
@@ -45,6 +140,8 @@ interface AppState {
   savingsGoals: SavingsGoal[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
+  pantryItems: PantryItem[];
+  groceryReceipts: GroceryReceipt[];
   view: View;
   ready: boolean;
   editingItem: Item | null;
@@ -52,8 +149,15 @@ interface AppState {
   buyPromptItemId: string | null;
 }
 
+type InitPayload = Omit<
+  AppState,
+  'ready' | 'editingItem' | 'selectedItem' | 'buyPromptItemId'
+> & {
+  selectedItem?: Item | null;
+};
+
 type Action =
-  | { type: 'init'; payload: Omit<AppState, 'ready' | 'editingItem' | 'selectedItem' | 'buyPromptItemId'> & { selectedItem?: Item | null } }
+  | { type: 'init'; payload: InitPayload }
   | { type: 'add'; item: Item }
   | { type: 'update'; item: Item }
   | { type: 'remove'; id: string }
@@ -90,30 +194,6 @@ type Action =
   | { type: 'delete-debt'; id: string }
   | { type: 'pay-debt'; id: string; amount: number; transaction: Transaction | null };
 
-// ==========================================
-// SALDOS: aplicar / revertir movimientos
-// ==========================================
-const adjustBalance = (accounts: Account[], id: string, delta: number): Account[] =>
-  accounts.map((acc) => (acc.id === id ? { ...acc, balance: roundMoney(acc.balance + delta) } : acc));
-
-const applyToBalances = (accounts: Account[], t: Transaction): Account[] => {
-  if (t.type === 'ingreso') return adjustBalance(accounts, t.accountId, t.amount);
-  if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, -t.amount);
-
-  let next = adjustBalance(accounts, t.accountId, -t.amount);
-  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, t.amount);
-  return next;
-};
-
-const revertFromBalances = (accounts: Account[], t: Transaction): Account[] => {
-  if (t.type === 'ingreso') return adjustBalance(accounts, t.accountId, -t.amount);
-  if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, t.amount);
-
-  let next = adjustBalance(accounts, t.accountId, t.amount);
-  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, -t.amount);
-  return next;
-};
-
 const detachLinkedPurchases = (s: AppState, itemId: string) => {
   const linked = s.transactions.filter(
     (t) => t.linkedItemId === itemId && t.type === 'gasto',
@@ -132,14 +212,13 @@ const detachLinkedPurchases = (s: AppState, itemId: string) => {
 
 const withInstallmentStart = (item: Item): Item => {
   const inst = item.installments;
-  if (!inst || inst.count < 1 || inst.amount <= 0 || inst.startMonth) return item;
+  if (!isInstallmentsObject(inst) || inst.count < 1 || inst.amount <= 0 || inst.startMonth) {
+    return item;
+  }
 
   const startMonth = normalizeMonth(item.purchaseMonth) ?? currentMonthKey();
   return { ...item, installments: { ...inst, startMonth } };
 };
-
-const normalizeDeadline = (value: string | null | undefined): string | null =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 
 const reducer = (s: AppState, a: Action): AppState => {
   switch (a.type) {
@@ -169,7 +248,6 @@ const reducer = (s: AppState, a: Action): AppState => {
     case 'toggle-bought': {
       const found = s.items.find((i) => i.id === a.id);
       if (!found) return s;
-
       if (a.bought && found.bought) return s;
 
       const item = a.bought ? withInstallmentStart(found) : found;
@@ -184,16 +262,17 @@ const reducer = (s: AppState, a: Action): AppState => {
       const account = s.accounts.find((acc) => acc.id === a.accountId);
       if (!account) return s;
 
+      const inst = item.installments;
       const rawAmount =
-        item.installments && item.installments.count > 0 && item.installments.amount > 0
-          ? item.installments.amount
+        isInstallmentsObject(inst) && inst.count > 0 && inst.amount > 0
+          ? inst.amount
           : item.price;
 
       const amount = convertCurrency(
         rawAmount,
         item.currency ?? 'ARS',
         account.currency ?? 'ARS',
-        s.prefs.usdRate,
+        s.prefs.usdRate ?? undefined,
       );
       if (amount <= 0) return s;
 
@@ -207,6 +286,7 @@ const reducer = (s: AppState, a: Action): AppState => {
         category: item.category,
         notes: `Compra: ${item.name}`,
         linkedItemId: item.id,
+        createdAt: Date.now(),
       };
 
       return {
@@ -425,15 +505,19 @@ const reducer = (s: AppState, a: Action): AppState => {
       const debt = s.debts.find((d) => d.id === a.id);
       if (!debt || a.amount <= 0) return s;
 
+      const paidSoFar = debt.paidAmount ?? 0;
       const next: AppState = {
         ...s,
         debts: s.debts.map((d) =>
           d.id === a.id
-            ? { ...d, paidAmount: Math.min(d.totalAmount, roundMoney(d.paidAmount + a.amount)) }
+            ? {
+              ...d,
+              paidAmount: Math.min(d.totalAmount, roundMoney((d.paidAmount ?? 0) + a.amount)),
+            }
             : d,
         ),
       };
-      if (!a.transaction) return next;
+      if (!a.transaction || paidSoFar < 0) return next;
       return {
         ...next,
         accounts: applyToBalances(next.accounts, a.transaction),
@@ -448,13 +532,15 @@ const reducer = (s: AppState, a: Action): AppState => {
 
 const initialState: AppState = {
   items: [],
-  categories: DEFAULT_CATEGORIES.slice(),
+  categories: [...DEFAULT_CATEGORIES],
   prefs: DEFAULT_PREFS,
   accounts: [],
   transactions: [],
   savingsGoals: [],
   recurringExpenses: [],
   debts: [],
+  pantryItems: [],
+  groceryReceipts: [],
   view: 'home',
   ready: false,
   editingItem: null,
@@ -463,16 +549,11 @@ const initialState: AppState = {
 };
 
 // ==========================================
-// CONTRATOS DE CADA CONTEXTO
+// CONTRATOS DE CONTEXTOS
 // ==========================================
 export interface ToastState {
   id: number;
   message: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}
-
-export interface ToastOptions {
   actionLabel?: string;
   onAction?: () => void;
 }
@@ -539,8 +620,14 @@ export interface FinanceValue {
   updateAccount: (account: Account) => boolean;
   deleteAccount: (id: string) => void;
   addTransaction: (draft: Omit<Transaction, 'id'>, source?: TransactionSource) => boolean;
-  addTransactionsBatch: (drafts: Array<Omit<Transaction, 'id'>>, source?: TransactionSource) => number;
-  updateTransaction: (id: string, patch: { category: string; notes: string; date: number }) => boolean;
+  addTransactionsBatch: (
+    drafts: Array<Omit<Transaction, 'id'>>,
+    source?: TransactionSource,
+  ) => number;
+  updateTransaction: (
+    id: string,
+    patch: { category: string; notes: string; date: number },
+  ) => boolean;
   deleteTransaction: (id: string) => void;
   addSavingsGoal: (draft: Omit<SavingsGoal, 'id' | 'createdAt'>) => boolean;
   updateSavingsGoal: (goal: SavingsGoal) => boolean;
@@ -553,7 +640,12 @@ export interface FinanceValue {
   addDebt: (draft: Omit<Debt, 'id' | 'createdAt'>) => boolean;
   updateDebt: (debt: Debt) => boolean;
   deleteDebt: (id: string) => void;
-  payDebtInstallment: (debtId: string, amount: number, accountId?: string | null, customNote?: string) => boolean;
+  payDebtInstallment: (
+    debtId: string,
+    amount: number,
+    accountId?: string | null,
+    customNote?: string,
+  ) => boolean;
 }
 
 export interface UIValue {
@@ -581,15 +673,656 @@ export interface ToastValue {
   hideToast: () => void;
   announce: (msg: string) => void;
 }
+// ==========================================
+// TIPOS DE CONTEXTO PARA TAREAS, HÁBITOS Y DESPENSA
+// ==========================================
+export interface TasksContextValue {
+  taskLists: TaskList[];
+  tasks: TaskItem[];
+  addTaskList: (input: Partial<TaskList> & { name: string }) => TaskList;
+  updateTaskList: (id: string, patch: Partial<TaskList>) => void;
+  deleteTaskList: (id: string) => void;
+  addTask: (input: Partial<TaskItem> & { title: string }) => TaskItem;
+  updateTask: (id: string, patch: Partial<TaskItem>) => void;
+  deleteTask: (id: string) => void;
+  toggleTaskCompleted: (id: string) => void;
+  toggleTaskImportant: (id: string) => void;
+  toggleTaskSubtask: (taskId: string, subtaskId: string) => void;
+  addTaskSubtask: (taskId: string, title: string) => void;
+  deleteTaskSubtask: (taskId: string, subtaskId: string) => void;
+}
+
+export interface HabitsContextValue {
+  habits: HabitItem[];
+  addHabit: (input: Partial<HabitItem> & { name: string }) => HabitItem;
+  updateHabit: (id: string, patch: Partial<HabitItem>) => void;
+  deleteHabit: (id: string) => void;
+  toggleHabitDate: (id: string, dateStr: string) => void;
+  toggleHabitArchived: (id: string) => void;
+}
+
+export interface GroceryCheckoutInput {
+  store: string;
+  date?: number;
+  accountId?: string | null;
+  extraDiscount?: number;
+  notes?: string;
+  createExpenseTransaction?: boolean;
+  onCreateTransaction?: (tx: Omit<Transaction, 'id'>) => string | null | undefined;
+}
+
+export interface GroceryContextValue {
+  pantryItems: PantryItem[];
+  groceryReceipts: GroceryReceipt[];
+  addPantryItem: (input: Partial<PantryItem> & { name: string }) => PantryItem;
+  updatePantryItem: (id: string, patch: Partial<PantryItem>) => void;
+  deletePantryItem: (id: string) => void;
+  setPantryItemStatus: (id: string, status: PantryItem['status']) => void;
+  checkoutGroceryCart: (input: GroceryCheckoutInput) => GroceryReceipt | null;
+  deleteGroceryReceipt: (id: string) => void;
+}
+
+const EXTRA_KEYS = {
+  TASKS: 'depa.tasks.v1',
+  HABITS: 'depa.habits.v1',
+  GROCERY: 'depa.grocery.v1',
+} as const;
+
+const DEFAULT_TASK_LISTS: TaskList[] = [
+  { id: 'list-general', name: 'General', color: 'accent', createdAt: 1 },
+  { id: 'list-tramites', name: 'Trámites', color: 'high', createdAt: 2 },
+  { id: 'list-hogar', name: 'Departamento', color: 'low', createdAt: 3 },
+];
+
+function readJson<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Evita romper en modo privado o cuota llena
+  }
+}
+
+const TasksContext = createContext<TasksContextValue | null>(null);
+const HabitsContext = createContext<HabitsContextValue | null>(null);
+const GroceryContext = createContext<GroceryContextValue | null>(null);
+
+export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
+  // --- TAREAS ---
+  const [tasksState, setTasksState] = useState<{
+    taskLists: TaskList[];
+    tasks: TaskItem[];
+  }>(() => {
+    const saved = readJson<{ taskLists?: TaskList[]; tasks?: TaskItem[] }>(EXTRA_KEYS.TASKS, {});
+    return {
+      taskLists:
+        Array.isArray(saved.taskLists) && saved.taskLists.length > 0
+          ? saved.taskLists
+          : DEFAULT_TASK_LISTS,
+      tasks: Array.isArray(saved.tasks) ? saved.tasks : [],
+    };
+  });
+
+  useEffect(() => {
+    writeJson(EXTRA_KEYS.TASKS, tasksState);
+  }, [tasksState]);
+
+  const addTaskList = useCallback(
+    (input: Partial<TaskList> & { name: string }): TaskList => {
+      const now = Date.now();
+      const created: TaskList = {
+        id: createId(),
+        name: normalizeLabel(input.name, 40) || 'Lista',
+        color: input.color ?? 'accent',
+        createdAt: now,
+      };
+      setTasksState((prev) => ({ ...prev, taskLists: [...prev.taskLists, created] }));
+      return created;
+    },
+    [],
+  );
+
+  const updateTaskList = useCallback((id: string, patch: Partial<TaskList>) => {
+    setTasksState((prev) => ({
+      ...prev,
+      taskLists: prev.taskLists.map((l) =>
+        l.id === id
+          ? { ...l, ...patch, name: patch.name !== undefined ? normalizeLabel(patch.name, 40) || l.name : l.name }
+          : l,
+      ),
+    }));
+  }, []);
+
+  const deleteTaskList = useCallback((id: string) => {
+    setTasksState((prev) => {
+      const remainingLists = prev.taskLists.filter((l) => l.id !== id);
+      const fallbackId = remainingLists[0]?.id ?? 'list-general';
+      return {
+        taskLists: remainingLists.length > 0 ? remainingLists : DEFAULT_TASK_LISTS,
+        tasks: prev.tasks.map((t) => (t.listId === id ? { ...t, listId: fallbackId } : t)),
+      };
+    });
+  }, []);
+
+  const addTask = useCallback(
+    (input: Partial<TaskItem> & { title: string }): TaskItem => {
+      const now = Date.now();
+      const created: TaskItem = {
+        id: createId(),
+        listId: input.listId || tasksState.taskLists[0]?.id || 'list-general',
+        title: normalizeLabel(input.title, 120) || 'Nueva tarea',
+        notes: normalizeLabel(input.notes, 300),
+        dueDate: input.dueDate ?? null,
+        completed: Boolean(input.completed),
+        completedAt: input.completed ? now : null,
+        important: Boolean(input.important),
+        subtasks: Array.isArray(input.subtasks) ? input.subtasks : [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setTasksState((prev) => ({ ...prev, tasks: [created, ...prev.tasks] }));
+      return created;
+    },
+    [tasksState.taskLists],
+  );
+
+  const updateTask = useCallback((id: string, patch: Partial<TaskItem>) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== id) return t;
+        const nextCompleted = patch.completed !== undefined ? patch.completed : t.completed;
+        return {
+          ...t,
+          ...patch,
+          completed: nextCompleted,
+          completedAt: nextCompleted ? t.completedAt ?? Date.now() : null,
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+  }, []);
+
+  const deleteTask = useCallback((id: string) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.filter((t) => t.id !== id),
+    }));
+  }, []);
+
+  const toggleTaskCompleted = useCallback((id: string) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== id) return t;
+        const next = !t.completed;
+        return {
+          ...t,
+          completed: next,
+          completedAt: next ? Date.now() : null,
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+  }, []);
+
+  const toggleTaskImportant = useCallback((id: string) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === id ? { ...t, important: !t.important, updatedAt: Date.now() } : t,
+      ),
+    }));
+  }, []);
+
+  const toggleTaskSubtask = useCallback((taskId: string, subtaskId: string) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+            ...t,
+            subtasks: t.subtasks.map((s) => (s.id === subtaskId ? { ...s, done: !s.done } : s)),
+            updatedAt: Date.now(),
+          }
+          : t,
+      ),
+    }));
+  }, []);
+
+  const addTaskSubtask = useCallback((taskId: string, title: string) => {
+    const clean = normalizeLabel(title, 100);
+    if (!clean) return;
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+            ...t,
+            subtasks: [...t.subtasks, { id: createId(), title: clean, done: false }],
+            updatedAt: Date.now(),
+          }
+          : t,
+      ),
+    }));
+  }, []);
+
+  const deleteTaskSubtask = useCallback((taskId: string, subtaskId: string) => {
+    setTasksState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+            ...t,
+            subtasks: t.subtasks.filter((s) => s.id !== subtaskId),
+            updatedAt: Date.now(),
+          }
+          : t,
+      ),
+    }));
+  }, []);
+
+  const tasksValue = useMemo<TasksContextValue>(
+    () => ({
+      taskLists: tasksState.taskLists,
+      tasks: tasksState.tasks,
+      addTaskList,
+      updateTaskList,
+      deleteTaskList,
+      addTask,
+      updateTask,
+      deleteTask,
+      toggleTaskCompleted,
+      toggleTaskImportant,
+      toggleTaskSubtask,
+      addTaskSubtask,
+      deleteTaskSubtask,
+    }),
+    [
+      tasksState,
+      addTaskList,
+      updateTaskList,
+      deleteTaskList,
+      addTask,
+      updateTask,
+      deleteTask,
+      toggleTaskCompleted,
+      toggleTaskImportant,
+      toggleTaskSubtask,
+      addTaskSubtask,
+      deleteTaskSubtask,
+    ],
+  );
+
+  // --- HÁBITOS ---
+  const [habits, setHabits] = useState<HabitItem[]>(() => {
+    const saved = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
+    return Array.isArray(saved) ? saved : [];
+  });
+
+  useEffect(() => {
+    writeJson(EXTRA_KEYS.HABITS, habits);
+  }, [habits]);
+
+  const addHabit = useCallback(
+    (input: Partial<HabitItem> & { name: string }): HabitItem => {
+      const now = Date.now();
+      const created: HabitItem = {
+        id: createId(),
+        name: normalizeLabel(input.name, 80) || 'Nuevo hábito',
+        description: normalizeLabel(input.description, 200),
+        color: input.color ?? 'accent',
+        frequencyMode: input.frequencyMode ?? 'daily',
+        daysOfWeek: Array.isArray(input.daysOfWeek) ? input.daysOfWeek : [1, 2, 3, 4, 5],
+        weeklyTarget: Math.max(1, Math.min(7, Number(input.weeklyTarget) || 3)),
+        completedDates: Array.isArray(input.completedDates) ? input.completedDates : [],
+        archived: Boolean(input.archived),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setHabits((prev) => [created, ...prev]);
+      return created;
+    },
+    [],
+  );
+
+  const updateHabit = useCallback((id: string, patch: Partial<HabitItem>) => {
+    setHabits((prev) =>
+      prev.map((h) => (h.id === id ? { ...h, ...patch, updatedAt: Date.now() } : h)),
+    );
+  }, []);
+
+  const deleteHabit = useCallback((id: string) => {
+    setHabits((prev) => prev.filter((h) => h.id !== id));
+  }, []);
+
+  const toggleHabitDate = useCallback((id: string, dateStr: string) => {
+    setHabits((prev) =>
+      prev.map((h) => {
+        if (h.id !== id) return h;
+        const exists = h.completedDates.includes(dateStr);
+        const completedDates = exists
+          ? h.completedDates.filter((d) => d !== dateStr)
+          : [...h.completedDates, dateStr].sort();
+        return { ...h, completedDates, updatedAt: Date.now() };
+      }),
+    );
+  }, []);
+
+  const toggleHabitArchived = useCallback((id: string) => {
+    setHabits((prev) =>
+      prev.map((h) => (h.id === id ? { ...h, archived: !h.archived, updatedAt: Date.now() } : h)),
+    );
+  }, []);
+
+  const habitsValue = useMemo<HabitsContextValue>(
+    () => ({
+      habits,
+      addHabit,
+      updateHabit,
+      deleteHabit,
+      toggleHabitDate,
+      toggleHabitArchived,
+    }),
+    [habits, addHabit, updateHabit, deleteHabit, toggleHabitDate, toggleHabitArchived],
+  );
+
+  // --- DESPENSA / SÚPER ---
+  const [groceryState, setGroceryState] = useState<{
+    pantryItems: PantryItem[];
+    groceryReceipts: GroceryReceipt[];
+  }>(() => {
+    const saved = readJson<{
+      pantryItems?: PantryItem[];
+      groceryReceipts?: GroceryReceipt[];
+    }>(EXTRA_KEYS.GROCERY, {});
+    return {
+      pantryItems: Array.isArray(saved.pantryItems) ? saved.pantryItems : [],
+      groceryReceipts: Array.isArray(saved.groceryReceipts) ? saved.groceryReceipts : [],
+    };
+  });
+
+  useEffect(() => {
+    writeJson(EXTRA_KEYS.GROCERY, groceryState);
+  }, [groceryState]);
+
+  const addPantryItem = useCallback(
+    (input: Partial<PantryItem> & { name: string }): PantryItem => {
+      const now = Date.now();
+      const unitPrice = roundMoney(Number(input.unitPrice ?? input.regularPrice) || 0);
+      const regularPrice = roundMoney(Number(input.regularPrice ?? unitPrice) || unitPrice);
+      const created: PantryItem = {
+        id: createId(),
+        name: normalizeLabel(input.name, 80) || 'Producto',
+        aisle: input.aisle ?? 'almacen',
+        status: input.status ?? 'falta',
+        quantity: Math.max(0, Number(input.quantity) || 0),
+        minStock: Math.max(0, Number(input.minStock) || 1),
+        unit: input.unit ?? 'un',
+        netContent: input.netContent ?? null,
+        healthProfile: input.healthProfile ?? 'basico',
+        dealType: input.dealType ?? 'normal',
+        regularPrice,
+        unitPrice,
+        lastPaidPrice: input.lastPaidPrice ?? null,
+        bestPrice: input.bestPrice ?? (unitPrice > 0 ? unitPrice : null),
+        bestPriceStore: normalizeLabel(input.bestPriceStore, 60),
+        preferredStore: normalizeLabel(input.preferredStore, 60),
+        notes: normalizeLabel(input.notes, 200),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setGroceryState((prev) => ({ ...prev, pantryItems: [created, ...prev.pantryItems] }));
+      return created;
+    },
+    [],
+  );
+
+  const updatePantryItem = useCallback((id: string, patch: Partial<PantryItem>) => {
+    setGroceryState((prev) => ({
+      ...prev,
+      pantryItems: prev.pantryItems.map((item) =>
+        item.id === id ? { ...item, ...patch, updatedAt: Date.now() } : item,
+      ),
+    }));
+  }, []);
+
+  const deletePantryItem = useCallback((id: string) => {
+    setGroceryState((prev) => ({
+      ...prev,
+      pantryItems: prev.pantryItems.filter((item) => item.id !== id),
+    }));
+  }, []);
+
+  const setPantryItemStatus = useCallback((id: string, status: PantryItem['status']) => {
+    setGroceryState((prev) => ({
+      ...prev,
+      pantryItems: prev.pantryItems.map((item) =>
+        item.id === id ? { ...item, status, updatedAt: Date.now() } : item,
+      ),
+    }));
+  }, []);
+
+  const checkoutGroceryCart = useCallback(
+    (input: GroceryCheckoutInput): GroceryReceipt | null => {
+      const cartItems = groceryState.pantryItems.filter((i) => i.status === 'en_carrito');
+      if (cartItems.length === 0) return null;
+
+      const now = Date.now();
+      const store = normalizeLabel(input.store, 80) || 'Supermercado';
+      const extraDiscount = roundMoney(Math.max(0, Number(input.extraDiscount) || 0));
+
+      let subtotalRegular = 0;
+      let subtotalAfterItemDeals = 0;
+      let healthySpend = 0;
+      let basicSpend = 0;
+      let treatSpend = 0;
+
+      const receiptItems = cartItems.map((item) => {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const regUnit = roundMoney(Math.max(item.regularPrice || 0, item.unitPrice || 0));
+        const paidUnit = roundMoney(Math.max(0, item.unitPrice || item.regularPrice || 0));
+        const regTotal = roundMoney(regUnit * qty);
+        const paidTotal = roundMoney(paidUnit * qty);
+
+        subtotalRegular = roundMoney(subtotalRegular + regTotal);
+        subtotalAfterItemDeals = roundMoney(subtotalAfterItemDeals + paidTotal);
+
+        if (item.healthProfile === 'saludable') healthySpend = roundMoney(healthySpend + paidTotal);
+        else if (item.healthProfile === 'antojo') treatSpend = roundMoney(treatSpend + paidTotal);
+        else basicSpend = roundMoney(basicSpend + paidTotal);
+
+        return {
+          pantryItemId: item.id,
+          name: item.name,
+          aisle: item.aisle,
+          quantity: qty,
+          unit: item.unit,
+          healthProfile: item.healthProfile,
+          dealType: item.dealType,
+          regularPrice: regTotal,
+          paidPrice: paidTotal,
+        };
+      });
+
+      const totalPaid = roundMoney(Math.max(0, subtotalAfterItemDeals - extraDiscount));
+      const totalSaved = roundMoney(Math.max(0, subtotalRegular - totalPaid));
+
+      let transactionId: string | null = null;
+      if (input.createExpenseTransaction && input.accountId && totalPaid > 0 && input.onCreateTransaction) {
+        const createdTxId = input.onCreateTransaction({
+          accountId: input.accountId,
+          destinationAccountId: null,
+          type: 'gasto',
+          amount: totalPaid,
+          date: input.date ?? now,
+          category: 'Súper / Despensa',
+          notes: input.notes ? `${store} · ${input.notes}` : `Compra súper en ${store}`,
+          linkedItemId: null,
+          recurringExpenseId: null,
+          createdAt: now,
+        });
+        transactionId = createdTxId ?? null;
+      }
+
+      const receipt: GroceryReceipt = {
+        id: createId(),
+        store,
+        date: input.date ?? now,
+        accountId: input.accountId ?? null,
+        transactionId,
+        subtotalRegular,
+        subtotalAfterItemDeals,
+        extraDiscount,
+        totalPaid,
+        totalSaved,
+        healthySpend,
+        basicSpend,
+        treatSpend,
+        items: receiptItems,
+        notes: normalizeLabel(input.notes, 250),
+        createdAt: now,
+      };
+
+      const cartIds = new Set(cartItems.map((i) => i.id));
+      setGroceryState((prev) => ({
+        pantryItems: prev.pantryItems.map((item) => {
+          if (!cartIds.has(item.id)) return item;
+          const paidUnit = roundMoney(Math.max(0, item.unitPrice || item.regularPrice || 0));
+          const nextBest =
+            paidUnit > 0 && (item.bestPrice == null || paidUnit < item.bestPrice)
+              ? paidUnit
+              : item.bestPrice;
+          const nextBestStore =
+            paidUnit > 0 && (item.bestPrice == null || paidUnit < item.bestPrice)
+              ? store
+              : item.bestPriceStore;
+          return {
+            ...item,
+            status: 'en_stock',
+            quantity: roundMoney(item.quantity + Math.max(1, item.quantity || 1)),
+            lastPaidPrice: paidUnit > 0 ? paidUnit : item.lastPaidPrice,
+            bestPrice: nextBest,
+            bestPriceStore: nextBestStore,
+            updatedAt: now,
+          };
+        }),
+        groceryReceipts: [receipt, ...prev.groceryReceipts],
+      }));
+
+      return receipt;
+    },
+    [groceryState.pantryItems],
+  );
+
+  const deleteGroceryReceipt = useCallback((id: string) => {
+    setGroceryState((prev) => ({
+      ...prev,
+      groceryReceipts: prev.groceryReceipts.filter((r) => r.id !== id),
+    }));
+  }, []);
+
+  const groceryValue = useMemo<GroceryContextValue>(
+    () => ({
+      pantryItems: groceryState.pantryItems,
+      groceryReceipts: groceryState.groceryReceipts,
+      addPantryItem,
+      updatePantryItem,
+      deletePantryItem,
+      setPantryItemStatus,
+      checkoutGroceryCart,
+      deleteGroceryReceipt,
+    }),
+    [
+      groceryState,
+      addPantryItem,
+      updatePantryItem,
+      deletePantryItem,
+      setPantryItemStatus,
+      checkoutGroceryCart,
+      deleteGroceryReceipt,
+    ],
+  );
+
+  return (
+    <TasksContext.Provider value={tasksValue}>
+      <HabitsContext.Provider value={habitsValue}>
+        <GroceryContext.Provider value={groceryValue}>{children}</GroceryContext.Provider>
+      </HabitsContext.Provider>
+    </TasksContext.Provider>
+  );
+}
+
+export function useTasks(): TasksContextValue {
+  const ctx = useContext(TasksContext);
+  if (!ctx) throw new Error('useTasks debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
+
+export function useHabits(): HabitsContextValue {
+  const ctx = useContext(HabitsContext);
+  if (!ctx) throw new Error('useHabits debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
+
+export function useGrocery(): GroceryContextValue {
+  const ctx = useContext(GroceryContext);
+  if (!ctx) throw new Error('useGrocery debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
 
 // ==========================================
-// CONTEXTOS
+// ENTRENAMIENTO EN CASA: TIPOS Y CONTEXTO
 // ==========================================
+export interface NewRoutineInput {
+  name: string;
+  focus: WorkoutFocus;
+  estimatedMinutes: number;
+  equipment: string[];
+  exercises: Array<Omit<WorkoutRoutineTemplateExercise, 'id'>>;
+}
+
+export interface NewSessionInput {
+  routineId?: string | null;
+  title: string;
+  date?: string;
+  durationMinutes: number;
+  effort: EffortLevel;
+  notes?: string;
+  exercises: WorkoutSession['exercises'];
+}
+
+export interface WorkoutContextValue {
+  routines: WorkoutRoutine[];
+  sessions: WorkoutSession[];
+  isLoading: boolean;
+  addRoutine: (input: NewRoutineInput) => WorkoutRoutine | null;
+  updateRoutine: (id: string, patch: Partial<NewRoutineInput>) => boolean;
+  deleteRoutine: (id: string) => void;
+  toggleArchiveRoutine: (id: string) => void;
+  addSession: (input: NewSessionInput) => WorkoutSession | null;
+  updateSession: (id: string, patch: Partial<NewSessionInput>) => boolean;
+  deleteSession: (id: string) => void;
+  startSessionFromRoutine: (routineId: string) => WorkoutSession | null;
+}
+
 const DataContext = createContext<DataValue | null>(null);
 const PrefsContext = createContext<PrefsValue | null>(null);
 const FinanceContext = createContext<FinanceValue | null>(null);
 const UIContext = createContext<UIValue | null>(null);
 const ToastContext = createContext<ToastValue | null>(null);
+const WorkoutContext = createContext<WorkoutContextValue | null>(null);
 
 // ==========================================
 // HOOKS
@@ -624,6 +1357,12 @@ export const useToast = (): ToastValue => {
   return ctx;
 };
 
+export const useWorkout = (): WorkoutContextValue => {
+  const ctx = useContext(WorkoutContext);
+  if (!ctx) throw new Error('useWorkout must be used within AppProvider');
+  return ctx;
+};
+
 export function usePurchasePayment(item: Pick<Item, 'id' | 'bought'>): string | null {
   const { transactions, accounts } = useFinance();
 
@@ -646,18 +1385,23 @@ export function usePurchasePayment(item: Pick<Item, 'id' | 'bought'>): string | 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
-  // FIX: Estados movidos adentro del componente
   const [toast, setToast] = useState<ToastState | null>(null);
   const [theme, setThemeState] = useState<Theme>('system');
   const [isCategoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
   const [itemFormOpen, setItemFormOpen] = useState(true);
 
+  const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
+  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
+  const [isWorkoutLoading, setIsWorkoutLoading] = useState(true);
+
   const setTheme = useCallback<UIValue['setTheme']>((nextTheme) => {
     setThemeState(nextTheme);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, []);
 
   useEffect(() => {
@@ -666,14 +1410,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (stored === 'light' || stored === 'dark' || stored === 'system') {
         setThemeState(stored);
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, []);
 
-  // Timers y refs
   const toastTimer = useRef<number | null>(null);
   const announceTimer = useRef<number | null>(null);
   const imageCleanupTimers = useRef<Map<string, number>>(new Map());
   const hydrated = useRef(false);
+  const workoutHydrated = useRef(false);
   const autoBackupStarted = useRef(false);
   const autoBackupHydrated = useRef(false);
   const prefsTimer = useRef<number | null>(null);
@@ -710,16 +1456,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToast(null);
   }, []);
 
-  const showToast = useCallback<ToastValue['showToast']>((message, opts) => {
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    setToast({
-      id: Date.now(),
-      message,
-      actionLabel: opts?.actionLabel,
-      onAction: opts?.onAction,
-    });
-    toastTimer.current = window.setTimeout(hideToast, opts?.onAction ? 7000 : 3400);
-  }, [hideToast]);
+  const showToast = useCallback<ToastValue['showToast']>(
+    (message, opts) => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      setToast({
+        id: Date.now(),
+        message,
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+      });
+      toastTimer.current = window.setTimeout(hideToast, opts?.onAction ? 7000 : 3400);
+    },
+    [hideToast],
+  );
 
   // ==========================================
   // RESPALDO AUTOMÁTICO LOCAL
@@ -759,16 +1508,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [buildBackupPayload]);
 
   // ==========================================
-  // EFECTOS DE CARGA Y PERSISTENCIA (ASYNC EN SQLITE)
+  // CARGA Y PERSISTENCIA (SQLITE + WORKOUT)
   // ==========================================
   useEffect(() => {
     let mounted = true;
+
     async function initDB() {
-      const [items, categories, accounts, rawTransactions, savingsGoals, recurringExpenses, debts, prefs] =
-        await Promise.all([
-          loadItems(), loadCategories(), loadAccounts(), loadTransactions(),
-          loadSavingsGoals(), loadRecurringExpenses(), loadDebts(), loadPrefs(),
-        ]);
+      const [
+        items,
+        categories,
+        accounts,
+        rawTransactions,
+        savingsGoals,
+        recurringExpenses,
+        debts,
+        prefs,
+        loadedRoutines,
+        loadedSessions,
+      ] = await Promise.all([
+        loadItems(),
+        loadCategories(),
+        loadAccounts(),
+        loadTransactions(),
+        loadSavingsGoals(),
+        loadRecurringExpenses(),
+        loadDebts(),
+        loadPrefs(),
+        loadWorkoutRoutines(),
+        loadWorkoutSessions(),
+      ]);
 
       if (!mounted) return;
 
@@ -794,6 +1562,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      setRoutines(loadedRoutines);
+      setSessions(loadedSessions);
+      setIsWorkoutLoading(false);
+
       dispatch({
         type: 'init',
         payload: {
@@ -805,16 +1577,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
           savingsGoals,
           recurringExpenses,
           debts,
-          view: 'home', // FIX: Forzado a abrir siempre en Home
+          pantryItems: [],
+          groceryReceipts: [],
+          view: 'home',
         },
       });
     }
 
     initDB();
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  // Persistencia serializada en SQLite
   useEffect(() => {
     if (!state.ready) return;
     if (!hydrated.current) {
@@ -829,8 +1604,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         accounts: state.accounts,
         savingsGoals: state.savingsGoals,
         recurringExpenses: state.recurringExpenses,
-        debts: state.debts, // FIX: Agregado a las dependencias del guardado
+        debts: state.debts,
         transactions: state.transactions,
+        pantryItems: state.pantryItems,
+        groceryReceipts: state.groceryReceipts,
       });
 
       if (!res.success) {
@@ -839,10 +1616,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     })();
   }, [
-    state.items, state.categories, state.accounts, state.transactions,
-    state.savingsGoals, state.recurringExpenses, state.debts, // FIX: Dependencia de debts
-    state.ready, showToast,
+    state.items,
+    state.categories,
+    state.accounts,
+    state.transactions,
+    state.savingsGoals,
+    state.recurringExpenses,
+    state.debts,
+    state.pantryItems,
+    state.groceryReceipts,
+    state.ready,
+    showToast,
   ]);
+
+  useEffect(() => {
+    if (isWorkoutLoading) return;
+    if (!workoutHydrated.current) {
+      workoutHydrated.current = true;
+      return;
+    }
+    void Promise.all([
+      saveWorkoutRoutines(routines),
+      saveWorkoutSessions(sessions),
+    ]).catch(console.warn);
+  }, [routines, sessions, isWorkoutLoading]);
 
   // Respaldo automático de arranque: 3s
   useEffect(() => {
@@ -865,14 +1662,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoBackupHydrated.current = true;
       return;
     }
-    const timer = window.setTimeout(() => { void silentAutoBackup(); }, 15_000);
+    const timer = window.setTimeout(() => {
+      void silentAutoBackup();
+    }, 15_000);
     return () => window.clearTimeout(timer);
   }, [
-    state.items, state.categories, state.accounts, state.transactions,
-    state.savingsGoals, state.recurringExpenses, state.debts, state.ready, silentAutoBackup,
+    state.items,
+    state.categories,
+    state.accounts,
+    state.transactions,
+    state.savingsGoals,
+    state.recurringExpenses,
+    state.debts,
+    state.ready,
+    silentAutoBackup,
   ]);
 
-  // Debounce de Prefs en SQLite
+  // Debounce de Prefs
   useEffect(() => {
     if (!state.ready) return;
     prefsPending.current = state.prefs;
@@ -912,12 +1718,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ==========================================
-  // EFECTOS DE TEMA (MODO OSCURO)
+  // TEMA (MODO OSCURO)
   // ==========================================
   useEffect(() => {
     const root = document.documentElement;
     const apply = () => {
-      const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      const isDark =
+        theme === 'dark' ||
+        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       root.classList.toggle('dark', isDark);
       root.style.colorScheme = isDark ? 'dark' : 'light';
     };
@@ -936,7 +1744,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) return;
     if (!('serviceWorker' in navigator)) return;
     const register = () => {
-      navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('SW registration failed', err));
+      navigator.serviceWorker
+        .register('/sw.js')
+        .catch((err) => console.warn('SW registration failed', err));
     };
     window.addEventListener('load', register);
     return () => window.removeEventListener('load', register);
@@ -945,176 +1755,207 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   // ACCIONES DE DATOS
   // ==========================================
-  const addItem = useCallback<DataValue['addItem']>((draft) => {
-    const item: Item = { ...draft, id: createId(), createdAt: Date.now(), bought: false };
-    dispatch({ type: 'add', item });
+  const addItem = useCallback<DataValue['addItem']>(
+    (draft) => {
+      const item: Item = { ...draft, id: createId(), createdAt: Date.now(), bought: false };
+      dispatch({ type: 'add', item });
 
-    if (draft.wishlist) {
-      announce(`${item.name} agregado a la wishlist`);
-      showToast('Artículo agregado a la wishlist', {
-        actionLabel: 'Ver wishlist',
-        onAction: () => dispatch({ type: 'set-view', view: 'wishlist' }),
-      });
-    } else {
-      announce(`${item.name} agregado a la lista`);
-      showToast('Artículo agregado a la lista');
-    }
-    return true;
-  }, [announce, showToast]);
-
-  const updateItem = useCallback<DataValue['updateItem']>((item) => {
-    const previous = stateRef.current.items.find((i) => i.id === item.id);
-    dispatch({ type: 'update', item });
-
-    if (
-      isTauri() &&
-      previous?.imageData &&
-      isLocalImageRef(previous.imageData) &&
-      previous.imageData !== item.imageData
-    ) {
-      void deleteDiskImage(previous.imageData).catch(console.warn);
-    }
-
-    announce(`${item.name} actualizado`);
-    showToast('Artículo actualizado correctamente');
-  }, [announce, showToast]);
-
-  const removeItem = useCallback<DataValue['removeItem']>((id) => {
-    const index = stateRef.current.items.findIndex((i) => i.id === id);
-    if (index === -1) return;
-    const removed = stateRef.current.items[index];
-
-    dispatch({ type: 'remove', id });
-
-    if (isTauri() && removed.imageData && isLocalImageRef(removed.imageData)) {
-      const imageRef = removed.imageData;
-      const timerId = window.setTimeout(() => {
-        imageCleanupTimers.current.delete(id);
-        const stillExists = stateRef.current.items.some((i) => i.imageData === imageRef);
-        if (!stillExists) {
-          void deleteDiskImage(imageRef).catch(console.warn);
-        }
-      }, 7500);
-      imageCleanupTimers.current.set(id, timerId);
-    }
-
-    showToast(`"${removed.name}" eliminado`, {
-      actionLabel: 'Deshacer',
-      onAction: () => {
-        const pendingCleanup = imageCleanupTimers.current.get(id);
-        if (pendingCleanup !== undefined) {
-          window.clearTimeout(pendingCleanup);
-          imageCleanupTimers.current.delete(id);
-        }
-        dispatch({
-          type: 'restore',
-          item: removed,
-          index: Math.min(index, stateRef.current.items.length),
+      if (draft.wishlist) {
+        announce(`${item.name} agregado a la wishlist`);
+        showToast('Artículo agregado a la wishlist', {
+          actionLabel: 'Ver wishlist',
+          onAction: () => dispatch({ type: 'set-view', view: 'wishlist' }),
         });
-        announce(`${removed.name} restaurado en la lista`);
-      },
-    });
-  }, [showToast, announce]);
+      } else {
+        announce(`${item.name} agregado a la lista`);
+        showToast('Artículo agregado a la lista');
+      }
+      return true;
+    },
+    [announce, showToast],
+  );
 
-  const toggleBought = useCallback<DataValue['toggleBought']>((id, bought, accountId) => {
-    const current = stateRef.current;
-    const item = current.items.find((i) => i.id === id);
-    if (!item) return;
+  const updateItem = useCallback<DataValue['updateItem']>(
+    (item) => {
+      const previous = stateRef.current.items.find((i) => i.id === item.id);
+      dispatch({ type: 'update', item });
 
-    if (bought && accountId === undefined && current.accounts.length > 0) {
-      dispatch({ type: 'set-buy-prompt', id });
-      return;
-    }
+      if (
+        isTauri() &&
+        previous?.imageData &&
+        isLocalImageRef(previous.imageData) &&
+        previous.imageData !== item.imageData
+      ) {
+        void deleteDiskImage(previous.imageData).catch(console.warn);
+      }
 
-    const reverted = bought
-      ? []
-      : current.transactions.filter((t) => t.linkedItemId === id && t.type === 'gasto');
+      announce(`${item.name} actualizado`);
+      showToast('Artículo actualizado correctamente');
+    },
+    [announce, showToast],
+  );
 
-    dispatch({ type: 'toggle-bought', id, bought, accountId: accountId ?? null });
-    announce(`${item.name} marcado como ${bought ? 'comprado' : 'pendiente'}`);
+  const removeItem = useCallback<DataValue['removeItem']>(
+    (id) => {
+      const index = stateRef.current.items.findIndex((i) => i.id === id);
+      if (index === -1) return;
+      const removed = stateRef.current.items[index];
 
-    if (bought && accountId) {
-      showToast('Compra registrada en finanzas');
-      return;
-    }
+      dispatch({ type: 'remove', id });
 
-    if (!bought && reverted.length > 0) {
-      showToast(`"${item.name}" vuelve a pendiente`, {
+      if (isTauri() && removed.imageData && isLocalImageRef(removed.imageData)) {
+        const imageRef = removed.imageData;
+        const timerId = window.setTimeout(() => {
+          imageCleanupTimers.current.delete(id);
+          const stillExists = stateRef.current.items.some((i) => i.imageData === imageRef);
+          if (!stillExists) {
+            void deleteDiskImage(imageRef).catch(console.warn);
+          }
+        }, 7500);
+        imageCleanupTimers.current.set(id, timerId);
+      }
+
+      showToast(`"${removed.name}" eliminado`, {
         actionLabel: 'Deshacer',
         onAction: () => {
-          dispatch({ type: 'restore-purchases', itemId: id, transactions: reverted });
-          announce(`Compra de ${item.name} restaurada`);
+          const pendingCleanup = imageCleanupTimers.current.get(id);
+          if (pendingCleanup !== undefined) {
+            window.clearTimeout(pendingCleanup);
+            imageCleanupTimers.current.delete(id);
+          }
+          dispatch({
+            type: 'restore',
+            item: removed,
+            index: Math.min(index, stateRef.current.items.length),
+          });
+          announce(`${removed.name} restaurado en la lista`);
         },
       });
-    }
-  }, [announce, showToast]);
+    },
+    [showToast, announce],
+  );
 
-  const setWishlist = useCallback<DataValue['setWishlist']>((id, wishlist) => {
-    const current = stateRef.current;
-    const item = current.items.find((i) => i.id === id);
-    if (!item || item.wishlist === wishlist) return false;
+  const toggleBought = useCallback<DataValue['toggleBought']>(
+    (id, bought, accountId) => {
+      const current = stateRef.current;
+      const item = current.items.find((i) => i.id === id);
+      if (!item) return;
 
-    const prev = { wishlist: item.wishlist, bought: item.bought };
-    const revertedPurchases =
-      wishlist && item.bought
-        ? current.transactions.filter((t) => t.linkedItemId === id && t.type === 'gasto')
-        : [];
+      if (bought && accountId === undefined && current.accounts.length > 0) {
+        dispatch({ type: 'set-buy-prompt', id });
+        return;
+      }
 
-    dispatch({ type: 'set-wishlist', id, wishlist });
+      const reverted = bought
+        ? []
+        : current.transactions.filter((t) => t.linkedItemId === id && t.type === 'gasto');
 
-    const msg = wishlist
-      ? `"${item.name}" guardado en la wishlist`
-      : `"${item.name}" movido a la lista de compras`;
-    announce(msg);
-    showToast(msg, {
-      actionLabel: 'Deshacer',
-      onAction: () => {
-        dispatch({ type: 'set-wishlist', id, wishlist: prev.wishlist });
-        if (prev.bought) {
-          if (revertedPurchases.length > 0) {
-            dispatch({ type: 'restore-purchases', itemId: id, transactions: revertedPurchases });
-          } else {
-            dispatch({ type: 'toggle-bought', id, bought: true, accountId: null });
+      dispatch({ type: 'toggle-bought', id, bought, accountId: accountId ?? null });
+      announce(`${item.name} marcado como ${bought ? 'comprado' : 'pendiente'}`);
+
+      if (bought && accountId) {
+        showToast('Compra registrada en finanzas');
+        return;
+      }
+
+      if (!bought && reverted.length > 0) {
+        showToast(`"${item.name}" vuelve a pendiente`, {
+          actionLabel: 'Deshacer',
+          onAction: () => {
+            dispatch({ type: 'restore-purchases', itemId: id, transactions: reverted });
+            announce(`Compra de ${item.name} restaurada`);
+          },
+        });
+      }
+    },
+    [announce, showToast],
+  );
+
+  const setWishlist = useCallback<DataValue['setWishlist']>(
+    (id, wishlist) => {
+      const current = stateRef.current;
+      const item = current.items.find((i) => i.id === id);
+      if (!item || item.wishlist === wishlist) return false;
+
+      const prev = { wishlist: item.wishlist, bought: item.bought };
+      const revertedPurchases =
+        wishlist && item.bought
+          ? current.transactions.filter((t) => t.linkedItemId === id && t.type === 'gasto')
+          : [];
+
+      dispatch({ type: 'set-wishlist', id, wishlist });
+
+      const msg = wishlist
+        ? `"${item.name}" guardado en la wishlist`
+        : `"${item.name}" movido a la lista de compras`;
+      announce(msg);
+      showToast(msg, {
+        actionLabel: 'Deshacer',
+        onAction: () => {
+          dispatch({ type: 'set-wishlist', id, wishlist: prev.wishlist });
+          if (prev.bought) {
+            if (revertedPurchases.length > 0) {
+              dispatch({ type: 'restore-purchases', itemId: id, transactions: revertedPurchases });
+            } else {
+              dispatch({ type: 'toggle-bought', id, bought: true, accountId: null });
+            }
           }
-        }
-      },
-    });
-    return true;
-  }, [announce, showToast]);
+        },
+      });
+      return true;
+    },
+    [announce, showToast],
+  );
 
   const setPrefs = useCallback<PrefsValue['setPrefs']>((patch) => {
     dispatch({
       type: 'set-prefs',
-      patch: patch.usdRate === undefined ? patch : { ...patch, usdRate: normalizeUsdRate(patch.usdRate) },
+      patch:
+        patch.usdRate === undefined
+          ? patch
+          : { ...patch, usdRate: normalizeUsdRate(patch.usdRate) },
     });
   }, []);
 
-  const addCategory = useCallback<DataValue['addCategory']>((name) => {
-    const trimmed = normalizeLabel(name, CATEGORY_MAX_LENGTH);
-    if (!trimmed) return false;
-    if (stateRef.current.categories.some((c) => sameText(c, trimmed))) return false;
+  const addCategory = useCallback<DataValue['addCategory']>(
+    (name) => {
+      const trimmed = normalizeLabel(name, CATEGORY_MAX_LENGTH);
+      if (!trimmed) return false;
+      if (stateRef.current.categories.some((c) => sameText(c, trimmed))) return false;
 
-    dispatch({ type: 'add-category', name: trimmed });
-    showToast(`Categoría "${trimmed}" creada`);
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'add-category', name: trimmed });
+      showToast(`Categoría "${trimmed}" creada`);
+      return true;
+    },
+    [showToast],
+  );
 
-  const updateCategory = useCallback<DataValue['updateCategory']>((oldName, newName) => {
-    const trimmed = normalizeLabel(newName, CATEGORY_MAX_LENGTH);
-    if (!trimmed || trimmed === oldName) return false;
-    if (stateRef.current.categories.some((c) => c.toLocaleLowerCase('es') === trimmed.toLocaleLowerCase('es'))) {
-      return false;
-    }
+  const updateCategory = useCallback<DataValue['updateCategory']>(
+    (oldName, newName) => {
+      const trimmed = normalizeLabel(newName, CATEGORY_MAX_LENGTH);
+      if (!trimmed || trimmed === oldName) return false;
+      if (
+        stateRef.current.categories.some(
+          (c) => c.toLocaleLowerCase('es') === trimmed.toLocaleLowerCase('es'),
+        )
+      ) {
+        return false;
+      }
 
-    dispatch({ type: 'update-category', oldName, newName: trimmed });
-    showToast('Categoría actualizada');
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'update-category', oldName, newName: trimmed });
+      showToast('Categoría actualizada');
+      return true;
+    },
+    [showToast],
+  );
 
-  const deleteCategory = useCallback<DataValue['deleteCategory']>((name) => {
-    dispatch({ type: 'delete-category', name });
-    showToast(`Categoría "${name}" eliminada. Sus artículos se movieron a "Otros".`);
-  }, [showToast]);
+  const deleteCategory = useCallback<DataValue['deleteCategory']>(
+    (name) => {
+      dispatch({ type: 'delete-category', name });
+      showToast(`Categoría "${name}" eliminada. Sus artículos se movieron a "Otros".`);
+    },
+    [showToast],
+  );
 
   const setView = useCallback<UIValue['setView']>((view) => {
     dispatch({ type: 'set-view', view });
@@ -1145,273 +1986,307 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   // ACCIONES DE FINANZAS
   // ==========================================
-  const addAccount = useCallback<FinanceValue['addAccount']>((draft) => {
-    const name = normalizeLabel(draft.name, 60);
-    if (!name) return false;
-    if (stateRef.current.accounts.some((a) => sameText(a.name, name))) return false;
+  const addAccount = useCallback<FinanceValue['addAccount']>(
+    (draft) => {
+      const name = normalizeLabel(draft.name, 60);
+      if (!name) return false;
+      if (stateRef.current.accounts.some((a) => sameText(a.name, name))) return false;
 
-    const account: Account = {
-      id: createId(),
-      name,
-      type: draft.type,
-      balance: Number.isFinite(draft.balance) ? roundMoney(draft.balance) : 0,
-      currency: draft.currency ?? 'ARS',
-      color: normalizeLabel(draft.color, 20) || 'accent',
-      closingDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.closingDay) : null,
-      dueDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.dueDay) : null,
-      createdAt: Date.now(),
-    };
-
-    dispatch({ type: 'add-account', account });
-    announce(`Cuenta ${name} creada`);
-    showToast('Cuenta creada');
-    return true;
-  }, [announce, showToast]);
-
-  const updateAccount = useCallback<FinanceValue['updateAccount']>((account) => {
-    const accounts = stateRef.current.accounts;
-    const current = accounts.find((a) => a.id === account.id);
-    if (!current) return false;
-
-    const name = normalizeLabel(account.name, 60);
-    if (!name) return false;
-    if (accounts.some((a) => a.id !== account.id && sameText(a.name, name))) return false;
-
-    const balance = Number(account.balance);
-
-    const hasMovements = stateRef.current.transactions.some(
-      (t) => t.accountId === account.id || t.destinationAccountId === account.id,
-    );
-    const currency: Currency = hasMovements
-      ? current.currency ?? 'ARS'
-      : account.currency ?? current.currency ?? 'ARS';
-
-    dispatch({
-      type: 'update-account',
-      account: {
-        ...current,
+      const account: Account = {
+        id: createId(),
         name,
-        type: account.type,
-        currency,
-        color: normalizeLabel(account.color, 20) || current.color,
-        balance: Number.isFinite(balance) ? roundMoney(balance) : current.balance,
-        closingDay: account.type === 'tarjeta' ? normalizeBillingDay(account.closingDay) : null,
-        dueDay: account.type === 'tarjeta' ? normalizeBillingDay(account.dueDay) : null,
-      },
-    });
+        type: draft.type,
+        balance: Number.isFinite(draft.balance) ? roundMoney(draft.balance) : 0,
+        currency: draft.currency ?? 'ARS',
+        color: normalizeLabel(draft.color, 20) || 'accent',
+        closingDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.closingDay) : null,
+        dueDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.dueDay) : null,
+        createdAt: Date.now(),
+      };
 
-    showToast('Cuenta actualizada');
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'add-account', account });
+      announce(`Cuenta ${name} creada`);
+      showToast('Cuenta creada');
+      return true;
+    },
+    [announce, showToast],
+  );
 
-  const deleteAccount = useCallback<FinanceValue['deleteAccount']>((id) => {
-    const current = stateRef.current;
-    const account = current.accounts.find((a) => a.id === id);
-    if (!account) return;
+  const updateAccount = useCallback<FinanceValue['updateAccount']>(
+    (account) => {
+      const accounts = stateRef.current.accounts;
+      const current = accounts.find((a) => a.id === account.id);
+      if (!current) return false;
 
-    const affected = current.transactions.filter(
-      (t) => t.accountId === id || t.destinationAccountId === id,
-    ).length;
+      const name = normalizeLabel(account.name, 60);
+      if (!name) return false;
+      if (accounts.some((a) => a.id !== account.id && sameText(a.name, name))) return false;
 
-    dispatch({ type: 'delete-account', id });
-    announce(`Cuenta ${account.name} eliminada`);
-    showToast(
-      affected > 0
-        ? `Cuenta "${account.name}" eliminada junto con ${affected} movimiento${affected === 1 ? '' : 's'}.`
-        : `Cuenta "${account.name}" eliminada.`,
-    );
-  }, [announce, showToast]);
+      const balance = Number(account.balance);
+      const hasMovements = stateRef.current.transactions.some(
+        (t) => t.accountId === account.id || t.destinationAccountId === account.id,
+      );
+      const currency: Currency = hasMovements
+        ? current.currency ?? 'ARS'
+        : account.currency ?? current.currency ?? 'ARS';
 
-  const addTransaction = useCallback<FinanceValue['addTransaction']>((draft, source) => {
-    const accounts = stateRef.current.accounts;
-    const account = accounts.find((a) => a.id === draft.accountId);
-    if (!account) return false;
+      dispatch({
+        type: 'update-account',
+        account: {
+          ...current,
+          name,
+          type: account.type,
+          currency,
+          color: normalizeLabel(account.color, 20) || current.color,
+          balance: Number.isFinite(balance) ? roundMoney(balance) : current.balance,
+          closingDay:
+            account.type === 'tarjeta' ? normalizeBillingDay(account.closingDay) : null,
+          dueDay: account.type === 'tarjeta' ? normalizeBillingDay(account.dueDay) : null,
+        },
+      });
 
-    const accountCurrency = account.currency ?? 'ARS';
+      showToast('Cuenta actualizada');
+      return true;
+    },
+    [showToast],
+  );
 
-    const amount = convertCurrency(
-      Number(draft.amount),
-      source?.currency ?? accountCurrency,
-      accountCurrency,
-      stateRef.current.prefs.usdRate,
-      source?.taxPercent ?? 0,
-    );
-    if (!Number.isFinite(amount) || amount <= 0) return false;
+  const deleteAccount = useCallback<FinanceValue['deleteAccount']>(
+    (id) => {
+      const current = stateRef.current;
+      const account = current.accounts.find((a) => a.id === id);
+      if (!account) return;
 
-    let destinationAccountId: string | null = null;
-    if (draft.type === 'transferencia') {
-      if (!draft.destinationAccountId) return false;
-      if (draft.destinationAccountId === draft.accountId) return false;
+      const affected = current.transactions.filter(
+        (t) => t.accountId === id || t.destinationAccountId === id,
+      ).length;
 
-      const destination = accounts.find((a) => a.id === draft.destinationAccountId);
-      if (!destination) return false;
-      if ((destination.currency ?? 'ARS') !== accountCurrency) return false;
+      dispatch({ type: 'delete-account', id });
+      announce(`Cuenta ${account.name} eliminada`);
+      showToast(
+        affected > 0
+          ? `Cuenta "${account.name}" eliminada junto con ${affected} movimiento${affected === 1 ? '' : 's'}.`
+          : `Cuenta "${account.name}" eliminada.`,
+      );
+    },
+    [announce, showToast],
+  );
 
-      destinationAccountId = draft.destinationAccountId;
-    }
-
-    const transaction: Transaction = {
-      id: createId(),
-      accountId: draft.accountId,
-      destinationAccountId,
-      type: draft.type,
-      amount,
-      date: Number.isFinite(draft.date) ? draft.date : Date.now(),
-      category: normalizeLabel(draft.category, 40),
-      notes: normalizeLabel(draft.notes, 250),
-      linkedItemId: draft.linkedItemId ?? null,
-    };
-
-    dispatch({ type: 'add-transaction', transaction });
-    announce('Movimiento registrado');
-    showToast('Movimiento registrado');
-    return true;
-  }, [announce, showToast]);
-
-  const addTransactionsBatch = useCallback<FinanceValue['addTransactionsBatch']>((drafts, source) => {
-    const accounts = stateRef.current.accounts;
-    const byId = new Map(accounts.map((account) => [account.id, account] as const));
-    const valid: Transaction[] = [];
-
-    for (const draft of drafts) {
-      const account = byId.get(draft.accountId);
-      if (!account) continue;
+  const addTransaction = useCallback<FinanceValue['addTransaction']>(
+    (draft, source) => {
+      const accounts = stateRef.current.accounts;
+      const account = accounts.find((a) => a.id === draft.accountId);
+      if (!account) return false;
 
       const accountCurrency = account.currency ?? 'ARS';
       const amount = convertCurrency(
         Number(draft.amount),
         source?.currency ?? accountCurrency,
         accountCurrency,
-        stateRef.current.prefs.usdRate,
+        stateRef.current.prefs.usdRate ?? undefined,
         source?.taxPercent ?? 0,
       );
-      if (!Number.isFinite(amount) || amount <= 0) continue;
+      if (!Number.isFinite(amount) || amount <= 0) return false;
 
       let destinationAccountId: string | null = null;
-
       if (draft.type === 'transferencia') {
-        if (!draft.destinationAccountId) continue;
-        if (draft.destinationAccountId === draft.accountId) continue;
-        const destination = byId.get(draft.destinationAccountId);
-        if (!destination) continue;
-        if ((destination.currency ?? 'ARS') !== accountCurrency) continue;
+        if (!draft.destinationAccountId) return false;
+        if (draft.destinationAccountId === draft.accountId) return false;
+
+        const destination = accounts.find((a) => a.id === draft.destinationAccountId);
+        if (!destination) return false;
+        if ((destination.currency ?? 'ARS') !== accountCurrency) return false;
+
         destinationAccountId = draft.destinationAccountId;
-      } else if (draft.type !== 'ingreso' && draft.type !== 'gasto') {
-        continue;
       }
 
-      valid.push({
+      const transaction: Transaction = {
         id: createId(),
         accountId: draft.accountId,
         destinationAccountId,
         type: draft.type,
         amount,
-        date: Number.isFinite(draft.date) ? draft.date : Date.now(),
-        category: normalizeLabel(draft.category, 40) || 'Otros',
+        date: typeof draft.date === 'number' && Number.isFinite(draft.date) ? draft.date : Date.now(),
+        category: normalizeLabel(draft.category, 40),
         notes: normalizeLabel(draft.notes, 250),
         linkedItemId: draft.linkedItemId ?? null,
-        recurringExpenseId: draft.recurringExpenseId ?? null,
+        createdAt: Date.now(),
+      };
+
+      dispatch({ type: 'add-transaction', transaction });
+      announce('Movimiento registrado');
+      showToast('Movimiento registrado');
+      return true;
+    },
+    [announce, showToast],
+  );
+
+  const addTransactionsBatch = useCallback<FinanceValue['addTransactionsBatch']>(
+    (drafts, source) => {
+      const accounts = stateRef.current.accounts;
+      const byId = new Map(accounts.map((account) => [account.id, account] as const));
+      const valid: Transaction[] = [];
+
+      for (const draft of drafts) {
+        const account = byId.get(draft.accountId);
+        if (!account) continue;
+
+        const accountCurrency = account.currency ?? 'ARS';
+        const amount = convertCurrency(
+          Number(draft.amount),
+          source?.currency ?? accountCurrency,
+          accountCurrency,
+          stateRef.current.prefs.usdRate ?? undefined,
+          source?.taxPercent ?? 0,
+        );
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+
+        let destinationAccountId: string | null = null;
+
+        if (draft.type === 'transferencia') {
+          if (!draft.destinationAccountId) continue;
+          if (draft.destinationAccountId === draft.accountId) continue;
+          const destination = byId.get(draft.destinationAccountId);
+          if (!destination) continue;
+          if ((destination.currency ?? 'ARS') !== accountCurrency) continue;
+          destinationAccountId = draft.destinationAccountId;
+        } else if (draft.type !== 'ingreso' && draft.type !== 'gasto') {
+          continue;
+        }
+
+        valid.push({
+          id: createId(),
+          accountId: draft.accountId,
+          destinationAccountId,
+          type: draft.type,
+          amount,
+          date:
+            typeof draft.date === 'number' && Number.isFinite(draft.date)
+              ? draft.date
+              : Date.now(),
+          category: normalizeLabel(draft.category, 40) || 'Otros',
+          notes: normalizeLabel(draft.notes, 250),
+          linkedItemId: draft.linkedItemId ?? null,
+          recurringExpenseId: draft.recurringExpenseId ?? null,
+          createdAt: Date.now(),
+        });
+      }
+
+      if (valid.length === 0) return 0;
+
+      dispatch({ type: 'add-transactions-batch', transactions: valid });
+      announce(`Se importaron ${valid.length} movimientos`);
+      showToast(`Se importaron ${valid.length} movimientos`);
+      return valid.length;
+    },
+    [announce, showToast],
+  );
+
+  const updateTransaction = useCallback<FinanceValue['updateTransaction']>(
+    (id, patch) => {
+      const current = stateRef.current.transactions.find((t) => t.id === id);
+      if (!current) return false;
+
+      dispatch({
+        type: 'update-transaction',
+        transaction: {
+          ...current,
+          category: normalizeLabel(patch.category, 40),
+          notes: normalizeLabel(patch.notes, 250),
+          date: Number.isFinite(patch.date) ? patch.date : current.date,
+        },
       });
-    }
 
-    if (valid.length === 0) return 0;
+      announce('Movimiento actualizado');
+      showToast('Movimiento actualizado');
+      return true;
+    },
+    [announce, showToast],
+  );
 
-    dispatch({ type: 'add-transactions-batch', transactions: valid });
-    announce(`Se importaron ${valid.length} movimientos`);
-    showToast(`Se importaron ${valid.length} movimientos`);
-    return valid.length;
-  }, [announce, showToast]);
+  const deleteTransaction = useCallback<FinanceValue['deleteTransaction']>(
+    (id) => {
+      if (!stateRef.current.transactions.some((t) => t.id === id)) return;
 
-  const updateTransaction = useCallback<FinanceValue['updateTransaction']>((id, patch) => {
-    const current = stateRef.current.transactions.find((t) => t.id === id);
-    if (!current) return false;
-
-    dispatch({
-      type: 'update-transaction',
-      transaction: {
-        ...current,
-        category: normalizeLabel(patch.category, 40),
-        notes: normalizeLabel(patch.notes, 250),
-        date: Number.isFinite(patch.date) ? patch.date : current.date,
-      },
-    });
-
-    announce('Movimiento actualizado');
-    showToast('Movimiento actualizado');
-    return true;
-  }, [announce, showToast]);
-
-  const deleteTransaction = useCallback<FinanceValue['deleteTransaction']>((id) => {
-    if (!stateRef.current.transactions.some((t) => t.id === id)) return;
-
-    dispatch({ type: 'delete-transaction', id });
-    announce('Movimiento eliminado');
-    showToast('Movimiento eliminado');
-  }, [announce, showToast]);
+      dispatch({ type: 'delete-transaction', id });
+      announce('Movimiento eliminado');
+      showToast('Movimiento eliminado');
+    },
+    [announce, showToast],
+  );
 
   // ==========================================
   // METAS DE AHORRO
   // ==========================================
-  const addSavingsGoal = useCallback<FinanceValue['addSavingsGoal']>((draft) => {
-    const name = normalizeLabel(draft.name, 60);
-    if (!name) return false;
-    if (stateRef.current.savingsGoals.some((g) => sameText(g.name, name))) return false;
+  const addSavingsGoal = useCallback<FinanceValue['addSavingsGoal']>(
+    (draft) => {
+      const name = normalizeLabel(draft.name, 60);
+      if (!name) return false;
+      if (stateRef.current.savingsGoals.some((g) => sameText(g.name, name))) return false;
 
-    const target = roundMoney(Number(draft.targetAmount));
-    const current = roundMoney(Number(draft.currentAmount));
+      const target = roundMoney(Number(draft.targetAmount));
+      const current = roundMoney(Number(draft.currentAmount));
 
-    const goal: SavingsGoal = {
-      id: createId(),
-      name,
-      targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
-      currentAmount: Number.isFinite(current) && current > 0 ? current : 0,
-      color: normalizeLabel(draft.color, 20) || 'accent',
-      deadline: normalizeDeadline(draft.deadline),
-      createdAt: Date.now(),
-    };
-
-    dispatch({ type: 'add-savings-goal', goal });
-    announce(`Meta ${name} creada`);
-    showToast('Meta de ahorro creada');
-    return true;
-  }, [announce, showToast]);
-
-  const updateSavingsGoal = useCallback<FinanceValue['updateSavingsGoal']>((goal) => {
-    const goals = stateRef.current.savingsGoals;
-    const current = goals.find((g) => g.id === goal.id);
-    if (!current) return false;
-
-    const name = normalizeLabel(goal.name, 60);
-    if (!name) return false;
-    if (goals.some((g) => g.id !== goal.id && sameText(g.name, name))) return false;
-
-    const target = roundMoney(Number(goal.targetAmount));
-    const amount = roundMoney(Number(goal.currentAmount));
-
-    dispatch({
-      type: 'update-savings-goal',
-      goal: {
-        ...current,
+      const goal: SavingsGoal = {
+        id: createId(),
         name,
         targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
-        currentAmount: Number.isFinite(amount) && amount > 0 ? amount : 0,
-        color: normalizeLabel(goal.color, 20) || current.color,
-        deadline: normalizeDeadline(goal.deadline),
-      },
-    });
+        currentAmount: Number.isFinite(current) && current > 0 ? current : 0,
+        color: normalizeLabel(draft.color, 20) || 'accent',
+        deadline: normalizeDeadline(draft.deadline),
+        createdAt: Date.now(),
+      };
 
-    showToast('Meta actualizada');
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'add-savings-goal', goal });
+      announce(`Meta ${name} creada`);
+      showToast('Meta de ahorro creada');
+      return true;
+    },
+    [announce, showToast],
+  );
 
-  const deleteSavingsGoal = useCallback<FinanceValue['deleteSavingsGoal']>((id) => {
-    const goal = stateRef.current.savingsGoals.find((g) => g.id === id);
-    if (!goal) return;
+  const updateSavingsGoal = useCallback<FinanceValue['updateSavingsGoal']>(
+    (goal) => {
+      const goals = stateRef.current.savingsGoals;
+      const current = goals.find((g) => g.id === goal.id);
+      if (!current) return false;
 
-    dispatch({ type: 'delete-savings-goal', id });
-    announce(`Meta ${goal.name} eliminada`);
-    showToast(`Meta "${goal.name}" eliminada. Sus movimientos se conservan.`);
-  }, [announce, showToast]);
+      const name = normalizeLabel(goal.name, 60);
+      if (!name) return false;
+      if (goals.some((g) => g.id !== goal.id && sameText(g.name, name))) return false;
+
+      const target = roundMoney(Number(goal.targetAmount));
+      const amount = roundMoney(Number(goal.currentAmount));
+
+      dispatch({
+        type: 'update-savings-goal',
+        goal: {
+          ...current,
+          name,
+          targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
+          currentAmount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+          color: normalizeLabel(goal.color, 20) || current.color,
+          deadline: normalizeDeadline(goal.deadline),
+        },
+      });
+
+      showToast('Meta actualizada');
+      return true;
+    },
+    [showToast],
+  );
+
+  const deleteSavingsGoal = useCallback<FinanceValue['deleteSavingsGoal']>(
+    (id) => {
+      const goal = stateRef.current.savingsGoals.find((g) => g.id === id);
+      if (!goal) return;
+
+      dispatch({ type: 'delete-savings-goal', id });
+      announce(`Meta ${goal.name} eliminada`);
+      showToast(`Meta "${goal.name}" eliminada. Sus movimientos se conservan.`);
+    },
+    [announce, showToast],
+  );
 
   const contributeToGoal = useCallback<FinanceValue['contributeToGoal']>(
     (goalId, amount, accountId) => {
@@ -1437,7 +2312,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           effective,
           'ARS',
           account.currency ?? 'ARS',
-          current.prefs.usdRate,
+          current.prefs.usdRate ?? undefined,
         );
         if (accountAmount <= 0) return false;
 
@@ -1451,6 +2326,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           category: 'Ahorro',
           notes: `${isWithdrawal ? 'Retiro de meta' : 'Aporte a meta'}: ${goal.name}`,
           linkedItemId: null,
+          createdAt: Date.now(),
         };
       }
 
@@ -1475,54 +2351,63 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   // GASTOS FIJOS Y SERVICIOS DEL HOGAR
   // ==========================================
-  const addRecurringExpense = useCallback<FinanceValue['addRecurringExpense']>((draft) => {
-    const name = normalizeLabel(draft.name, 60);
-    if (!name) return false;
-    if (stateRef.current.recurringExpenses.some((e) => sameText(e.name, name))) return false;
+  const addRecurringExpense = useCallback<FinanceValue['addRecurringExpense']>(
+    (draft) => {
+      const name = normalizeLabel(draft.name, 60);
+      if (!name) return false;
+      if (stateRef.current.recurringExpenses.some((e) => sameText(e.name, name))) return false;
 
-    const expense = normalizeRecurringExpense({
-      ...draft,
-      id: createId(),
-      createdAt: Date.now(),
-    });
-    if (!expense) return false;
+      const expense = normalizeRecurringExpense({
+        ...draft,
+        id: createId(),
+        createdAt: Date.now(),
+      });
+      if (!expense) return false;
 
-    dispatch({ type: 'add-recurring', expense });
-    announce(`Servicio ${expense.name} creado`);
-    showToast('Gasto fijo creado');
-    return true;
-  }, [announce, showToast]);
+      dispatch({ type: 'add-recurring', expense });
+      announce(`Servicio ${expense.name} creado`);
+      showToast('Gasto fijo creado');
+      return true;
+    },
+    [announce, showToast],
+  );
 
-  const updateRecurringExpense = useCallback<FinanceValue['updateRecurringExpense']>((expense) => {
-    const list = stateRef.current.recurringExpenses;
-    const current = list.find((e) => e.id === expense.id);
-    if (!current) return false;
+  const updateRecurringExpense = useCallback<FinanceValue['updateRecurringExpense']>(
+    (expense) => {
+      const list = stateRef.current.recurringExpenses;
+      const current = list.find((e) => e.id === expense.id);
+      if (!current) return false;
 
-    const name = normalizeLabel(expense.name, 60);
-    if (!name) return false;
-    if (list.some((e) => e.id !== expense.id && sameText(e.name, name))) return false;
+      const name = normalizeLabel(expense.name, 60);
+      if (!name) return false;
+      if (list.some((e) => e.id !== expense.id && sameText(e.name, name))) return false;
 
-    const next = normalizeRecurringExpense({
-      ...current,
-      ...expense,
-      id: current.id,
-      createdAt: current.createdAt,
-    });
-    if (!next) return false;
+      const next = normalizeRecurringExpense({
+        ...current,
+        ...expense,
+        id: current.id,
+        createdAt: current.createdAt,
+      });
+      if (!next) return false;
 
-    dispatch({ type: 'update-recurring', expense: next });
-    showToast('Gasto fijo actualizado');
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'update-recurring', expense: next });
+      showToast('Gasto fijo actualizado');
+      return true;
+    },
+    [showToast],
+  );
 
-  const deleteRecurringExpense = useCallback<FinanceValue['deleteRecurringExpense']>((id) => {
-    const expense = stateRef.current.recurringExpenses.find((e) => e.id === id);
-    if (!expense) return;
+  const deleteRecurringExpense = useCallback<FinanceValue['deleteRecurringExpense']>(
+    (id) => {
+      const expense = stateRef.current.recurringExpenses.find((e) => e.id === id);
+      if (!expense) return;
 
-    dispatch({ type: 'delete-recurring', id });
-    announce(`Servicio ${expense.name} eliminado`);
-    showToast(`Servicio "${expense.name}" eliminado. Sus movimientos se conservan.`);
-  }, [announce, showToast]);
+      dispatch({ type: 'delete-recurring', id });
+      announce(`Servicio ${expense.name} eliminado`);
+      showToast(`Servicio "${expense.name}" eliminado. Sus movimientos se conservan.`);
+    },
+    [announce, showToast],
+  );
 
   const payRecurringExpense = useCallback<FinanceValue['payRecurringExpense']>(
     (id, accountId, customAmount) => {
@@ -1531,9 +2416,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!expense) return false;
 
       const raw = Number(customAmount);
-      const requested = roundMoney(
-        Number.isFinite(raw) && raw > 0 ? raw : expense.amount,
-      );
+      const requested = roundMoney(Number.isFinite(raw) && raw > 0 ? raw : expense.amount);
       if (!Number.isFinite(requested) || requested <= 0) return false;
 
       const targetAccount = accountId === undefined ? expense.accountId : accountId;
@@ -1547,7 +2430,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           requested,
           expense.currency ?? 'ARS',
           account.currency ?? 'ARS',
-          current.prefs.usdRate,
+          current.prefs.usdRate ?? undefined,
           expense.taxPercent ?? 0,
         );
         if (!Number.isFinite(amount) || amount <= 0) return false;
@@ -1559,10 +2442,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           type: 'gasto',
           amount,
           date: Date.now(),
-          category: expense.category,
+          category: expense.category ?? 'Servicios',
           notes: `Servicio: ${expense.name}`,
           linkedItemId: null,
           recurringExpenseId: expense.id,
+          createdAt: Date.now(),
         };
       }
 
@@ -1578,41 +2462,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ==========================================
   // DEUDAS Y COMPROMISOS
   // ==========================================
-  const addDebt = useCallback<FinanceValue['addDebt']>((draft) => {
-    const debt = normalizeDebt({ ...draft, id: createId(), createdAt: Date.now() });
-    if (!debt) return false;
+  const addDebt = useCallback<FinanceValue['addDebt']>(
+    (draft) => {
+      const debt = normalizeDebt({ ...draft, id: createId(), createdAt: Date.now() });
+      if (!debt) return false;
 
-    dispatch({ type: 'add-debt', debt });
-    announce(`Deuda ${debt.title} creada`);
-    showToast('Deuda creada');
-    return true;
-  }, [announce, showToast]);
+      const label = debt.title ?? debt.name;
+      dispatch({ type: 'add-debt', debt });
+      announce(`Deuda ${label} creada`);
+      showToast('Deuda creada');
+      return true;
+    },
+    [announce, showToast],
+  );
 
-  const updateDebt = useCallback<FinanceValue['updateDebt']>((debt) => {
-    const current = stateRef.current.debts.find((d) => d.id === debt.id);
-    if (!current) return false;
+  const updateDebt = useCallback<FinanceValue['updateDebt']>(
+    (debt) => {
+      const current = stateRef.current.debts.find((d) => d.id === debt.id);
+      if (!current) return false;
 
-    const next = normalizeDebt({
-      ...current,
-      ...debt,
-      id: current.id,
-      createdAt: current.createdAt,
-    });
-    if (!next) return false;
+      const next = normalizeDebt({
+        ...current,
+        ...debt,
+        id: current.id,
+        createdAt: current.createdAt,
+      });
+      if (!next) return false;
 
-    dispatch({ type: 'update-debt', debt: next });
-    showToast('Deuda actualizada');
-    return true;
-  }, [showToast]);
+      dispatch({ type: 'update-debt', debt: next });
+      showToast('Deuda actualizada');
+      return true;
+    },
+    [showToast],
+  );
 
-  const deleteDebt = useCallback<FinanceValue['deleteDebt']>((id) => {
-    const debt = stateRef.current.debts.find((d) => d.id === id);
-    if (!debt) return;
+  const deleteDebt = useCallback<FinanceValue['deleteDebt']>(
+    (id) => {
+      const debt = stateRef.current.debts.find((d) => d.id === id);
+      if (!debt) return;
 
-    dispatch({ type: 'delete-debt', id });
-    announce(`Deuda ${debt.title} eliminada`);
-    showToast(`Deuda "${debt.title}" eliminada. Sus movimientos se conservan.`);
-  }, [announce, showToast]);
+      const label = debt.title ?? debt.name;
+      dispatch({ type: 'delete-debt', id });
+      announce(`Deuda ${label} eliminada`);
+      showToast(`Deuda "${label}" eliminada. Sus movimientos se conservan.`);
+    },
+    [announce, showToast],
+  );
 
   const payDebtInstallment = useCallback<FinanceValue['payDebtInstallment']>(
     (debtId, amount, accountId, customNote) => {
@@ -1620,7 +2515,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const debt = current.debts.find((d) => d.id === debtId);
       if (!debt) return false;
 
-      const remaining = roundMoney(debt.totalAmount - debt.paidAmount);
+      const paidSoFar = debt.paidAmount ?? 0;
+      const remaining = roundMoney(debt.totalAmount - paidSoFar);
       if (remaining <= 0) return false;
 
       const requested = roundMoney(Number(amount));
@@ -1629,6 +2525,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const applied = roundMoney(Math.min(requested, remaining));
       if (applied <= 0) return false;
 
+      const label = debt.title ?? debt.name;
       let transaction: Transaction | null = null;
       if (accountId) {
         const account = current.accounts.find((a) => a.id === accountId);
@@ -1638,12 +2535,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           applied,
           debt.currency ?? 'ARS',
           account.currency ?? 'ARS',
-          current.prefs.usdRate,
+          current.prefs.usdRate ?? undefined,
         );
         if (!Number.isFinite(converted) || converted <= 0) return false;
 
         const creditor = debt.creditor ? ` (${debt.creditor})` : '';
-        const note = normalizeLabel(customNote, 120) || `Pago deuda: ${debt.title}${creditor}`;
+        const note = normalizeLabel(customNote, 120) || `Pago deuda: ${label}${creditor}`;
 
         transaction = {
           id: createId(),
@@ -1655,13 +2552,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
           category: 'Deudas',
           notes: note,
           linkedItemId: null,
+          createdAt: Date.now(),
         };
       }
 
       dispatch({ type: 'pay-debt', id: debtId, amount: applied, transaction });
 
-      const settled = roundMoney(debt.paidAmount + applied) >= debt.totalAmount;
-      announce(settled ? `Deuda ${debt.title} saldada` : `Abono de ${debt.title} registrado`);
+      const settled = roundMoney(paidSoFar + applied) >= debt.totalAmount;
+      announce(settled ? `Deuda ${label} saldada` : `Abono de ${label} registrado`);
       showToast(settled ? 'Deuda saldada por completo' : 'Abono registrado');
       return true;
     },
@@ -1669,7 +2567,212 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   // ==========================================
-  // FUNCIONES DE BACKUP (EXPORTAR / IMPORTAR)
+  // ACCIONES DE ENTRENAMIENTO EN CASA
+  // ==========================================
+  const addRoutine = useCallback<WorkoutContextValue['addRoutine']>(
+    (input) => {
+      const cleanName = input.name.trim();
+      if (!cleanName) return null;
+
+      const now = Date.now();
+      const routine: WorkoutRoutine = {
+        id: `routine-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        name: cleanName,
+        focus: input.focus,
+        estimatedMinutes: Math.max(5, Math.min(240, Math.round(input.estimatedMinutes || 30))),
+        equipment: Array.from(
+          new Set(input.equipment.map((e) => e.trim()).filter(Boolean)),
+        ),
+        exercises: input.exercises.map((ex, idx) => ({
+          id: `tpl-ex-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          name: ex.name.trim() || `Ejercicio ${idx + 1}`,
+          muscleGroup: ex.muscleGroup.trim() || 'General',
+          targetSets: Math.max(1, Math.min(12, Math.round(ex.targetSets || 3))),
+          targetRepsOrTime: ex.targetRepsOrTime.trim() || '10-12 reps',
+          notes: ex.notes.trim(),
+        })),
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      setRoutines((prev) => [routine, ...prev]);
+      showToast('Rutina creada');
+      return routine;
+    },
+    [showToast],
+  );
+
+  const updateRoutine = useCallback<WorkoutContextValue['updateRoutine']>(
+    (id, patch) => {
+      let updated = false;
+      const now = Date.now();
+      setRoutines((prev) =>
+        prev.map((r) => {
+          if (r.id !== id) return r;
+          updated = true;
+          return {
+            ...r,
+            name: patch.name !== undefined ? patch.name.trim() || r.name : r.name,
+            focus: patch.focus ?? r.focus,
+            estimatedMinutes:
+              patch.estimatedMinutes !== undefined
+                ? Math.max(5, Math.min(240, Math.round(patch.estimatedMinutes)))
+                : r.estimatedMinutes,
+            equipment:
+              patch.equipment !== undefined
+                ? Array.from(new Set(patch.equipment.map((e) => e.trim()).filter(Boolean)))
+                : r.equipment,
+            exercises:
+              patch.exercises !== undefined
+                ? patch.exercises.map((ex, idx) => ({
+                  id:
+                    (ex as WorkoutRoutineTemplateExercise).id ||
+                    `tpl-ex-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                  name: ex.name.trim() || `Ejercicio ${idx + 1}`,
+                  muscleGroup: ex.muscleGroup.trim() || 'General',
+                  targetSets: Math.max(1, Math.min(12, Math.round(ex.targetSets || 3))),
+                  targetRepsOrTime: ex.targetRepsOrTime.trim() || '10-12 reps',
+                  notes: ex.notes.trim(),
+                }))
+                : r.exercises,
+            updatedAt: now,
+          };
+        }),
+      );
+      if (updated) showToast('Rutina actualizada');
+      return updated;
+    },
+    [showToast],
+  );
+
+  const deleteRoutine = useCallback<WorkoutContextValue['deleteRoutine']>(
+    (id) => {
+      setRoutines((prev) => prev.filter((r) => r.id !== id));
+      showToast('Rutina eliminada');
+    },
+    [showToast],
+  );
+
+  const toggleArchiveRoutine = useCallback<WorkoutContextValue['toggleArchiveRoutine']>(
+    (id) => {
+      setRoutines((prev) =>
+        prev.map((r) =>
+          r.id === id ? { ...r, archived: !r.archived, updatedAt: Date.now() } : r,
+        ),
+      );
+    },
+    [],
+  );
+
+  const addSession = useCallback<WorkoutContextValue['addSession']>(
+    (input) => {
+      const cleanTitle = input.title.trim();
+      if (!cleanTitle) return null;
+
+      const now = Date.now();
+      const session: WorkoutSession = {
+        id: `session-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        routineId: input.routineId ?? null,
+        title: cleanTitle,
+        date: input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : todayIsoDate(),
+        durationMinutes: Math.max(1, Math.min(300, Math.round(input.durationMinutes || 25))),
+        effort: input.effort,
+        notes: (input.notes ?? '').trim(),
+        exercises: input.exercises.map((ex, exIdx) => ({
+          id: ex.id || `log-ex-${now}-${exIdx}-${Math.random().toString(36).slice(2, 6)}`,
+          name: ex.name.trim() || `Ejercicio ${exIdx + 1}`,
+          muscleGroup: ex.muscleGroup.trim() || 'General',
+          notes: ex.notes.trim(),
+          sets: ex.sets.map((st, stIdx) => ({
+            id: st.id || `set-${now}-${exIdx}-${stIdx}`,
+            reps: st.reps !== undefined ? Math.max(0, Math.round(st.reps)) : undefined,
+            seconds: st.seconds !== undefined ? Math.max(0, Math.round(st.seconds)) : undefined,
+            weightKg:
+              st.weightKg !== undefined ? Math.max(0, Number(st.weightKg)) : undefined,
+            completed: Boolean(st.completed),
+          })),
+        })),
+        createdAt: now,
+      };
+
+      setSessions((prev) => [session, ...prev]);
+      showToast('Sesión registrada');
+      return session;
+    },
+    [showToast],
+  );
+
+  const updateSession = useCallback<WorkoutContextValue['updateSession']>(
+    (id, patch) => {
+      let updated = false;
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== id) return s;
+          updated = true;
+          return {
+            ...s,
+            routineId: patch.routineId !== undefined ? patch.routineId : s.routineId,
+            title: patch.title !== undefined ? patch.title.trim() || s.title : s.title,
+            date:
+              patch.date && /^\d{4}-\d{2}-\d{2}$/.test(patch.date) ? patch.date : s.date,
+            durationMinutes:
+              patch.durationMinutes !== undefined
+                ? Math.max(1, Math.min(300, Math.round(patch.durationMinutes)))
+                : s.durationMinutes,
+            effort: patch.effort ?? s.effort,
+            notes: patch.notes !== undefined ? patch.notes.trim() : s.notes,
+            exercises: patch.exercises ?? s.exercises,
+          };
+        }),
+      );
+      if (updated) showToast('Sesión actualizada');
+      return updated;
+    },
+    [showToast],
+  );
+
+  const deleteSession = useCallback<WorkoutContextValue['deleteSession']>(
+    (id) => {
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      showToast('Sesión eliminada');
+    },
+    [showToast],
+  );
+
+  const startSessionFromRoutine = useCallback<WorkoutContextValue['startSessionFromRoutine']>(
+    (routineId) => {
+      const routine = routines.find((r) => r.id === routineId);
+      if (!routine) return null;
+
+      const now = Date.now();
+      return addSession({
+        routineId: routine.id,
+        title: routine.name,
+        date: todayIsoDate(),
+        durationMinutes: routine.estimatedMinutes,
+        effort: 'moderado',
+        notes: `Basada en la rutina "${routine.name}"`,
+        exercises: routine.exercises.map((ex, idx) => ({
+          id: `log-ex-${now}-${idx}`,
+          name: ex.name,
+          muscleGroup: ex.muscleGroup,
+          notes: ex.notes,
+          sets: Array.from({ length: ex.targetSets }, (_, sIdx) => ({
+            id: `set-${now}-${idx}-${sIdx}`,
+            reps: /^\d+$/.test(ex.targetRepsOrTime.trim())
+              ? Number(ex.targetRepsOrTime.trim())
+              : undefined,
+            completed: false,
+          })),
+        })),
+      });
+    },
+    [routines, addSession],
+  );
+
+  // ==========================================
+  // BACKUP (EXPORTAR / IMPORTAR)
   // ==========================================
   const exportData = useCallback<DataValue['exportData']>(() => {
     void (async () => {
@@ -1685,116 +2788,137 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })();
   }, [buildBackupPayload, showToast]);
 
-  const importPayload = useCallback(async (raw: unknown): Promise<boolean> => {
-    try {
-      const parsed = (raw ?? {}) as BackupImportData;
+  const importPayload = useCallback(
+    async (raw: unknown): Promise<boolean> => {
+      try {
+        const parsed = (raw ?? {}) as BackupImportData;
 
-      if (!Array.isArray(parsed.items)) {
-        throw new Error('Formato de archivo inválido');
-      }
+        if (!Array.isArray(parsed.items)) {
+          throw new Error('Formato de archivo inválido');
+        }
 
-      const validItems: Item[] = parsed.items
-        .map((entry: unknown) => normalizeItem(entry))
-        .filter((i: Item | null): i is Item => i !== null);
+        const validItems: Item[] = parsed.items
+          .map((entry: unknown) => normalizeItem(entry))
+          .filter((i: Item | null): i is Item => i !== null);
 
-      if (validItems.length === 0 && parsed.items.length > 0) {
-        throw new Error('El archivo no contiene artículos válidos.');
-      }
+        if (validItems.length === 0 && parsed.items.length > 0) {
+          throw new Error('El archivo no contiene artículos válidos.');
+        }
 
-      const previousItems = stateRef.current.items;
+        const previousItems = stateRef.current.items;
 
-      const importedItems = await Promise.all(
-        validItems.map(async (item) => {
-          if (!item.imageData?.startsWith('data:image/')) return item;
-          const stored = await persistImageToDisk(item.imageData, item.id);
-          return stored === item.imageData ? item : { ...item, imageData: stored };
-        }),
-      );
-
-      const rawAccounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
-      const validAccounts = rawAccounts
-        .map((entry: unknown) => normalizeAccount(entry))
-        .filter((a: Account | null): a is Account => a !== null);
-
-      const rawTransactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-      const validTransactions = pruneTransactions(
-        rawTransactions
-          .map((entry: unknown) => normalizeTransaction(entry))
-          .filter((t: Transaction | null): t is Transaction => t !== null),
-        validAccounts,
-      );
-
-      const rawGoals = Array.isArray(parsed.savingsGoals) ? parsed.savingsGoals : [];
-      const validGoals = rawGoals
-        .map((entry: unknown) => normalizeSavingsGoal(entry))
-        .filter((g: SavingsGoal | null): g is SavingsGoal => g !== null);
-
-      const rawRecurring = Array.isArray(parsed.recurringExpenses) ? parsed.recurringExpenses : [];
-      const validRecurring = rawRecurring
-        .map((entry: unknown) => normalizeRecurringExpense(entry))
-        .filter((e: RecurringExpense | null): e is RecurringExpense => e !== null);
-
-      const rawDebts = Array.isArray(parsed.debts) ? parsed.debts : [];
-      const validDebts = rawDebts
-        .map((entry: unknown) => normalizeDebt(entry))
-        .filter((d: Debt | null): d is Debt => d !== null);
-
-      const nextPrefs = normalizePrefs(parsed.prefs);
-
-      dispatch({
-        type: 'init',
-        payload: {
-          items: importedItems,
-          categories: parsed.categories || DEFAULT_CATEGORIES,
-          prefs: nextPrefs,
-          accounts: validAccounts,
-          transactions: validTransactions,
-          savingsGoals: validGoals,
-          recurringExpenses: validRecurring,
-          debts: validDebts,
-          view: 'list',
-        },
-      });
-
-      void savePrefs(nextPrefs);
-
-      if (isTauri()) {
-        const nextRefs = new Set(
-          importedItems.map((i) => i.imageData).filter((ref): ref is string => Boolean(ref)),
+        const importedItems = await Promise.all(
+          validItems.map(async (item) => {
+            if (!item.imageData?.startsWith('data:image/')) return item;
+            const stored = await persistImageToDisk(item.imageData, item.id);
+            return stored === item.imageData ? item : { ...item, imageData: stored };
+          }),
         );
-        for (const oldItem of previousItems) {
-          if (oldItem.imageData && isLocalImageRef(oldItem.imageData) && !nextRefs.has(oldItem.imageData)) {
-            void deleteDiskImage(oldItem.imageData).catch(console.warn);
+
+        const rawAccounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+        const validAccounts = rawAccounts
+          .map((entry: unknown) => normalizeAccount(entry))
+          .filter((a: Account | null): a is Account => a !== null);
+
+        const rawTransactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
+        const validTransactions = pruneTransactions(
+          rawTransactions
+            .map((entry: unknown) => normalizeTransaction(entry))
+            .filter((t: Transaction | null): t is Transaction => t !== null),
+          validAccounts,
+        );
+
+        const rawGoals = Array.isArray(parsed.savingsGoals) ? parsed.savingsGoals : [];
+        const validGoals = rawGoals
+          .map((entry: unknown) => normalizeSavingsGoal(entry))
+          .filter((g: SavingsGoal | null): g is SavingsGoal => g !== null);
+
+        const rawRecurring = Array.isArray(parsed.recurringExpenses)
+          ? parsed.recurringExpenses
+          : [];
+        const validRecurring = rawRecurring
+          .map((entry: unknown) => normalizeRecurringExpense(entry))
+          .filter((e: RecurringExpense | null): e is RecurringExpense => e !== null);
+
+        const rawDebts = Array.isArray(parsed.debts) ? parsed.debts : [];
+        const validDebts = rawDebts
+          .map((entry: unknown) => normalizeDebt(entry))
+          .filter((d: Debt | null): d is Debt => d !== null);
+
+        const nextPrefs = normalizePrefs(parsed.prefs);
+
+        dispatch({
+          type: 'init',
+          payload: {
+            items: importedItems,
+            categories: parsed.categories ?? [...DEFAULT_CATEGORIES],
+            prefs: nextPrefs,
+            accounts: validAccounts,
+            transactions: validTransactions,
+            savingsGoals: validGoals,
+            recurringExpenses: validRecurring,
+            debts: validDebts,
+            pantryItems: stateRef.current.pantryItems,
+            groceryReceipts: stateRef.current.groceryReceipts,
+            view: 'list',
+          },
+        });
+
+        void savePrefs(nextPrefs);
+
+        if (isTauri()) {
+          const nextRefs = new Set(
+            importedItems.map((i) => i.imageData).filter((ref): ref is string => Boolean(ref)),
+          );
+          for (const oldItem of previousItems) {
+            if (
+              oldItem.imageData &&
+              isLocalImageRef(oldItem.imageData) &&
+              !nextRefs.has(oldItem.imageData)
+            ) {
+              void deleteDiskImage(oldItem.imageData).catch(console.warn);
+            }
           }
         }
+
+        showToast(
+          `Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`,
+        );
+        dispatch({ type: 'set-view', view: 'list' });
+        return true;
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Error al leer el archivo. Asegúrate de que sea un backup válido.';
+        showToast(message);
+        return false;
       }
+    },
+    [showToast],
+  );
 
-      showToast(`Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`);
-      dispatch({ type: 'set-view', view: 'list' });
-      return true;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al leer el archivo. Asegúrate de que sea un backup válido.';
-      showToast(message);
-      return false;
-    }
-  }, [showToast]);
+  const importData = useCallback<DataValue['importData']>(
+    (file) => {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        void (async () => {
+          try {
+            const content = e.target?.result as string;
+            await importPayload(JSON.parse(content));
+          } catch {
+            showToast('Error al leer el archivo. Asegúrate de que sea un backup válido.');
+          }
+        })();
+      };
+      reader.readAsText(file);
+    },
+    [importPayload, showToast],
+  );
 
-  const importData = useCallback<DataValue['importData']>((file) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      void (async () => {
-        try {
-          const content = e.target?.result as string;
-          await importPayload(JSON.parse(content));
-        } catch {
-          showToast('Error al leer el archivo. Asegúrate de que sea un backup válido.');
-        }
-      })();
-    };
-    reader.readAsText(file);
-  }, [importPayload, showToast]);
-
-  const triggerManualLocalBackup = useCallback<DataValue['triggerManualLocalBackup']>(async () => {
+  const triggerManualLocalBackup = useCallback<
+    DataValue['triggerManualLocalBackup']
+  >(async () => {
     try {
       const payload = await buildBackupPayload();
       const result = await runAutoBackup(JSON.stringify(payload), { force: true });
@@ -1809,92 +2933,194 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return false;
   }, [buildBackupPayload, showToast]);
 
-  const restoreLocalBackup = useCallback<DataValue['restoreLocalBackup']>(async (fileName) => {
-    const content = await readAutoBackupContent(fileName);
-    if (!content) {
-      showToast('No se pudo leer la copia seleccionada.');
-      return false;
-    }
-    try {
-      return await importPayload(JSON.parse(content));
-    } catch {
-      showToast('La copia seleccionada está dañada.');
-      return false;
-    }
-  }, [importPayload, showToast]);
+  const restoreLocalBackup = useCallback<DataValue['restoreLocalBackup']>(
+    async (fileName) => {
+      const content = await readAutoBackupContent(fileName);
+      if (!content) {
+        showToast('No se pudo leer la copia seleccionada.');
+        return false;
+      }
+      try {
+        return await importPayload(JSON.parse(content));
+      } catch {
+        showToast('La copia seleccionada está dañada.');
+        return false;
+      }
+    },
+    [importPayload, showToast],
+  );
 
   // ==========================================
-  // VALORES DE CADA CONTEXTO
+  // VALORES DE CONTEXTOS
   // ==========================================
-  const toastValue = useMemo<ToastValue>(() => ({
-    toast, showToast, hideToast, announce,
-  }), [toast, showToast, hideToast, announce]);
+  const toastValue = useMemo<ToastValue>(
+    () => ({ toast, showToast, hideToast, announce }),
+    [toast, showToast, hideToast, announce],
+  );
 
-  const prefsValue = useMemo<PrefsValue>(() => ({
-    prefs: state.prefs, setPrefs,
-  }), [state.prefs, setPrefs]);
+  const prefsValue = useMemo<PrefsValue>(
+    () => ({ prefs: state.prefs, setPrefs }),
+    [state.prefs, setPrefs],
+  );
 
-  const financeValue = useMemo<FinanceValue>(() => ({
-    accounts: state.accounts,
-    transactions: state.transactions,
-    savingsGoals: state.savingsGoals,
-    recurringExpenses: state.recurringExpenses,
-    debts: state.debts,
-    addAccount, updateAccount, deleteAccount, addTransaction, updateTransaction, deleteTransaction,
-    addTransactionsBatch,
-    addSavingsGoal, updateSavingsGoal, deleteSavingsGoal, contributeToGoal,
-    addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, payRecurringExpense,
-    addDebt, updateDebt, deleteDebt, payDebtInstallment,
-  }), [
-    state.accounts, state.transactions, state.savingsGoals, state.recurringExpenses, state.debts,
-    addAccount, updateAccount, deleteAccount, addTransaction, updateTransaction, deleteTransaction,
-    addTransactionsBatch,
-    addSavingsGoal, updateSavingsGoal, deleteSavingsGoal, contributeToGoal,
-    addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, payRecurringExpense,
-    addDebt, updateDebt, deleteDebt, payDebtInstallment,
-  ]);
+  const financeValue = useMemo<FinanceValue>(
+    () => ({
+      accounts: state.accounts,
+      transactions: state.transactions,
+      savingsGoals: state.savingsGoals,
+      recurringExpenses: state.recurringExpenses,
+      debts: state.debts,
+      addAccount,
+      updateAccount,
+      deleteAccount,
+      addTransaction,
+      updateTransaction,
+      deleteTransaction,
+      addTransactionsBatch,
+      addSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
+      contributeToGoal,
+      addRecurringExpense,
+      updateRecurringExpense,
+      deleteRecurringExpense,
+      payRecurringExpense,
+      addDebt,
+      updateDebt,
+      deleteDebt,
+      payDebtInstallment,
+    }),
+    [
+      state.accounts,
+      state.transactions,
+      state.savingsGoals,
+      state.recurringExpenses,
+      state.debts,
+      addAccount,
+      updateAccount,
+      deleteAccount,
+      addTransaction,
+      updateTransaction,
+      deleteTransaction,
+      addTransactionsBatch,
+      addSavingsGoal,
+      updateSavingsGoal,
+      deleteSavingsGoal,
+      contributeToGoal,
+      addRecurringExpense,
+      updateRecurringExpense,
+      deleteRecurringExpense,
+      payRecurringExpense,
+      addDebt,
+      updateDebt,
+      deleteDebt,
+      payDebtInstallment,
+    ],
+  );
 
-  const dataValue = useMemo<DataValue>(() => ({
-    items: state.items,
-    categories: state.categories,
-    ready: state.ready,
-    addItem, updateItem, removeItem, toggleBought, setWishlist,
-    reorderItems,
-    addCategory, updateCategory, deleteCategory,
-    exportData, importData, triggerManualLocalBackup, restoreLocalBackup,
-  }), [
-    state.items, state.categories, state.ready,
-    addItem, updateItem, removeItem, toggleBought, setWishlist,
-    reorderItems,
-    addCategory, updateCategory, deleteCategory,
-    exportData, importData, triggerManualLocalBackup, restoreLocalBackup,
-  ]);
+  const dataValue = useMemo<DataValue>(
+    () => ({
+      items: state.items,
+      categories: state.categories,
+      ready: state.ready,
+      addItem,
+      updateItem,
+      removeItem,
+      toggleBought,
+      setWishlist,
+      reorderItems,
+      addCategory,
+      updateCategory,
+      deleteCategory,
+      exportData,
+      importData,
+      triggerManualLocalBackup,
+      restoreLocalBackup,
+    }),
+    [
+      state.items,
+      state.categories,
+      state.ready,
+      addItem,
+      updateItem,
+      removeItem,
+      toggleBought,
+      setWishlist,
+      reorderItems,
+      addCategory,
+      updateCategory,
+      deleteCategory,
+      exportData,
+      importData,
+      triggerManualLocalBackup,
+      restoreLocalBackup,
+    ],
+  );
 
-  const uiValue = useMemo<UIValue>(() => ({
-    view: state.view,
-    setView,
-    editingItem: state.editingItem,
-    setEditingItem,
-    selectedItem: state.selectedItem,
-    setSelectedItem,
-    buyPromptItemId: state.buyPromptItemId,
-    setBuyPromptItemId,
-    isCategoryManagerOpen,
-    setCategoryManagerOpen,
-    isSettingsOpen,
-    setSettingsOpen,
-    itemFormOpen,
-    setItemFormOpen,
-    theme,
-    setTheme,
-  }), [
-    state.view, state.editingItem, state.selectedItem, state.buyPromptItemId,
-    setView, setEditingItem, setSelectedItem, setBuyPromptItemId,
-    isCategoryManagerOpen,
-    isSettingsOpen,
-    itemFormOpen,
-    theme, setTheme,
-  ]);
+  const uiValue = useMemo<UIValue>(
+    () => ({
+      view: state.view,
+      setView,
+      editingItem: state.editingItem,
+      setEditingItem,
+      selectedItem: state.selectedItem,
+      setSelectedItem,
+      buyPromptItemId: state.buyPromptItemId,
+      setBuyPromptItemId,
+      isCategoryManagerOpen,
+      setCategoryManagerOpen,
+      isSettingsOpen,
+      setSettingsOpen,
+      itemFormOpen,
+      setItemFormOpen,
+      theme,
+      setTheme,
+    }),
+    [
+      state.view,
+      state.editingItem,
+      state.selectedItem,
+      state.buyPromptItemId,
+      setView,
+      setEditingItem,
+      setSelectedItem,
+      setBuyPromptItemId,
+      isCategoryManagerOpen,
+      isSettingsOpen,
+      itemFormOpen,
+      theme,
+      setTheme,
+    ],
+  );
+
+  const workoutValue = useMemo<WorkoutContextValue>(
+    () => ({
+      routines,
+      sessions,
+      isLoading: isWorkoutLoading,
+      addRoutine,
+      updateRoutine,
+      deleteRoutine,
+      toggleArchiveRoutine,
+      addSession,
+      updateSession,
+      deleteSession,
+      startSessionFromRoutine,
+    }),
+    [
+      routines,
+      sessions,
+      isWorkoutLoading,
+      addRoutine,
+      updateRoutine,
+      deleteRoutine,
+      toggleArchiveRoutine,
+      addSession,
+      updateSession,
+      deleteSession,
+      startSessionFromRoutine,
+    ],
+  );
 
   return (
     <ToastContext.Provider value={toastValue}>
@@ -1902,8 +3128,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         <FinanceContext.Provider value={financeValue}>
           <DataContext.Provider value={dataValue}>
             <UIContext.Provider value={uiValue}>
-              {children}
-              <p id="sr-status" className="sr-only" role="status" aria-live="polite" />
+              <WorkoutContext.Provider value={workoutValue}>
+                {children}
+                <p id="sr-status" className="sr-only" role="status" aria-live="polite" />
+              </WorkoutContext.Provider>
             </UIContext.Provider>
           </DataContext.Provider>
         </FinanceContext.Provider>

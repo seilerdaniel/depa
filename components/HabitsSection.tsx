@@ -376,7 +376,7 @@ export function HabitsSection() {
     if (!cleanName) return;
 
     if (editingHabit) {
-      const ok = updateHabit({
+      updateHabit(editingHabit.id, {
         ...editingHabit,
         name: cleanName,
         description: form.description.trim(),
@@ -388,15 +388,13 @@ export function HabitsSection() {
             ? form.daysOfWeek.length
             : form.weeklyTarget,
       });
-      if (ok) {
-        setFormOpen(false);
-        setEditingHabit(null);
-        setForm(EMPTY_FORM);
-      }
+      setFormOpen(false);
+      setEditingHabit(null);
+      setForm(EMPTY_FORM);
       return;
     }
 
-    const ok = addHabit({
+    addHabit({
       name: cleanName,
       description: form.description.trim(),
       color: form.color,
@@ -408,10 +406,8 @@ export function HabitsSection() {
           : form.weeklyTarget,
     });
 
-    if (ok) {
-      setFormOpen(false);
-      setForm(EMPTY_FORM);
-    }
+    setFormOpen(false);
+    setForm(EMPTY_FORM);
   };
 
   const getDefaultRangeForHabit = (habit: HabitItem): CalendarRangeMode => {

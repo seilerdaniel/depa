@@ -150,6 +150,7 @@ export function TasksSection() {
       today: [],
       upcoming: [],
       nodate: [],
+      none: [],
     };
     const done: TaskItem[] = [];
 
@@ -185,7 +186,11 @@ export function TasksSection() {
       notes,
       dueDate: dueDate || null,
       important,
-      subtasks: pendingSubs,
+      subtasks: pendingSubs.map((subtask) => ({
+        id: crypto.randomUUID(),
+        title: subtask,
+        done: false,
+      })),
     });
 
     if (ok) {
@@ -210,18 +215,15 @@ export function TasksSection() {
   const saveEditTask = (task: TaskItem) => {
     const clean = editTitle.trim();
     if (!clean) return;
-    if (
-      updateTask({
-        ...task,
-        title: clean,
-        notes: editNotes.trim(),
-        dueDate: editDueDate || null,
-        listId: editListId,
-      })
-    ) {
-      setEditingTaskId(null);
-      showToast('Tarea actualizada');
-    }
+
+    updateTask(task.id, {
+      title: clean,
+      notes: editNotes.trim(),
+      dueDate: editDueDate || null,
+      listId: editListId,
+    });
+    setEditingTaskId(null);
+    showToast('Tarea actualizada');
   };
 
   const handleLinkExpenseSubmit = (e: React.FormEvent) => {
@@ -243,6 +245,7 @@ export function TasksSection() {
       type: 'gasto',
       amount: amt,
       date: Date.now(),
+      createdAt: Date.now(),
       category: expenseCategory.trim() || 'Trámites',
       notes: `Tarea: ${expenseTask.title}`,
       linkedItemId: null,
@@ -510,6 +513,7 @@ export function TasksSection() {
     { key: 'today', title: 'Hoy', items: groupedPending.groups.today },
     { key: 'upcoming', title: 'Próximas', items: groupedPending.groups.upcoming },
     { key: 'nodate', title: 'Sin fecha', items: groupedPending.groups.nodate },
+    { key: 'none', title: 'Completadas', items: groupedPending.done },
   ];
 
   return (
@@ -787,7 +791,7 @@ export function TasksSection() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    if (addTaskList(newListName)) {
+                    if (addTaskList({ name: newListName })) {
                       setNewListName('');
                     }
                   }
@@ -798,7 +802,7 @@ export function TasksSection() {
               <button
                 type="button"
                 onClick={() => {
-                  if (addTaskList(newListName)) {
+                  if (addTaskList({ name: newListName })) {
                     setNewListName('');
                   }
                 }}
@@ -824,7 +828,7 @@ export function TasksSection() {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            updateTaskList(l.id, editingListName);
+                            updateTaskList(l.id, { name: editingListName });
                             setEditingListId(null);
                           }
                         }}
@@ -833,7 +837,7 @@ export function TasksSection() {
                       <button
                         type="button"
                         onClick={() => {
-                          updateTaskList(l.id, editingListName);
+                          updateTaskList(l.id, { name: editingListName });
                           setEditingListId(null);
                         }}
                         className="cursor-pointer font-bold text-accent-ink"

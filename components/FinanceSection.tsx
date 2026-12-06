@@ -74,9 +74,13 @@ type BalanceFilter = 'all' | 'positive' | 'negative';
 // ==========================================
 export function FinanceSection() {
   const {
-    accounts, transactions,
-    addAccount, updateAccount, deleteAccount,
-    addTransaction, deleteTransaction,
+    accounts,
+    transactions,
+    addAccount,
+    updateAccount,
+    deleteAccount,
+    addTransaction,
+    deleteTransaction,
   } = useFinance();
   const { prefs, setPrefs } = usePrefs();
   const { showToast } = useToast();
@@ -124,7 +128,7 @@ export function FinanceSection() {
   const totalConsolidatedArs = useMemo(
     () =>
       accounts.reduce(
-        (acc, curr) => acc + toArs(curr.balance, curr.currency ?? 'ARS', prefs.usdRate),
+        (acc, curr) => acc + toArs(curr.balance, curr.currency ?? 'ARS', prefs.usdRate ?? undefined),
         0,
       ),
     [accounts, prefs.usdRate],
@@ -133,7 +137,7 @@ export function FinanceSection() {
   const filteredConsolidatedArs = useMemo(
     () =>
       filteredAndSortedAccounts.reduce(
-        (acc, curr) => acc + toArs(curr.balance, curr.currency ?? 'ARS', prefs.usdRate),
+        (acc, curr) => acc + toArs(curr.balance, curr.currency ?? 'ARS', prefs.usdRate ?? undefined),
         0,
       ),
     [filteredAndSortedAccounts, prefs.usdRate],
@@ -242,6 +246,15 @@ export function FinanceSection() {
     }
   }, [accounts, txAccountId]);
 
+  // Abrir formulario al disparar "+ Nuevo movimiento" desde el header de Mis Finanzas
+  useEffect(() => {
+    const onOpenNewTx = () => {
+      setIsTxFormOpen(true);
+    };
+    window.addEventListener('depa:open-new-movement', onOpenNewTx);
+    return () => window.removeEventListener('depa:open-new-movement', onOpenNewTx);
+  }, []);
+
   const handleTxSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setTxError('');
@@ -266,6 +279,7 @@ export function FinanceSection() {
       destinationAccountId: txType === 'transferencia' ? txDestinationId : null,
       type: txType,
       amount,
+      createdAt: Date.now(),
       date: new Date(`${txDate}T12:00:00`).getTime(),
       category: txCategory.trim(),
       notes: txNotes.trim(),
@@ -324,7 +338,6 @@ export function FinanceSection() {
         {/* BARRA DE FILTROS DE CUENTAS */}
         {accounts.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2/40 px-4 py-3 sm:px-6">
-            {/* Buscador */}
             <div className="relative min-w-[180px] flex-1 sm:max-w-[230px]">
               <Icon
                 name="search"
@@ -341,7 +354,6 @@ export function FinanceSection() {
               />
             </div>
 
-            {/* Filtro por Moneda */}
             <div className="flex items-center rounded-xl border border-line bg-surface p-0.5 text-xs">
               {(['all', 'ARS', 'USD'] as const).map((curr) => {
                 const active = currencyFilter === curr;
@@ -350,8 +362,9 @@ export function FinanceSection() {
                     key={curr}
                     type="button"
                     onClick={() => setCurrencyFilter(curr)}
-                    className={`cursor-pointer rounded-lg px-2.5 py-1 font-semibold transition-colors ${active ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
-                      }`}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                      active ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
+                    }`}
                   >
                     {curr === 'all' ? 'Todas' : curr}
                   </button>
@@ -359,7 +372,6 @@ export function FinanceSection() {
               })}
             </div>
 
-            {/* Filtro por Tipo */}
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as 'all' | AccountType)}
@@ -373,7 +385,6 @@ export function FinanceSection() {
               ))}
             </select>
 
-            {/* Filtro por Estado de Saldo */}
             <select
               value={balanceFilter}
               onChange={(e) => setBalanceFilter(e.target.value as BalanceFilter)}
@@ -398,7 +409,6 @@ export function FinanceSection() {
         )}
 
         <div className="p-4 sm:p-6">
-          {/* LISTA DE CUENTAS */}
           {filteredAndSortedAccounts.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line p-8 text-center">
               <p className="text-sm text-muted">
@@ -491,14 +501,15 @@ export function FinanceSection() {
                       Saldo actual
                     </p>
                     <p
-                      className={`text-xl font-bold tabular-nums tracking-tight ${account.balance < 0 ? 'text-danger' : 'text-ink'
-                        }`}
+                      className={`text-xl font-bold tabular-nums tracking-tight ${
+                        account.balance < 0 ? 'text-danger' : 'text-ink'
+                      }`}
                     >
                       {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
                     </p>
                     {account.currency === 'USD' && (
                       <p className="mt-0.5 text-[0.65rem] text-muted">
-                        ≈ {moneyWithCurrency(toArs(account.balance, 'USD', prefs.usdRate), 'ARS')}
+                        ≈ {moneyWithCurrency(toArs(account.balance, 'USD', prefs.usdRate ?? undefined), 'ARS')}
                       </p>
                     )}
                   </div>
@@ -626,10 +637,11 @@ export function FinanceSection() {
                         aria-label={`Color ${option.label}`}
                         title={option.label}
                         style={{ backgroundColor: option.swatch }}
-                        className={`relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${selected
+                        className={`relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${
+                          selected
                             ? 'scale-110 border-ink ring-2 ring-ink/20 shadow-md'
                             : 'border-transparent hover:scale-105 hover:border-line-strong'
-                          }`}
+                        }`}
                       >
                         {selected && (
                           <Icon name="check" size={14} className="text-white drop-shadow-md" />
@@ -638,13 +650,13 @@ export function FinanceSection() {
                     );
                   })}
 
-                  {/* Selector de color libre */}
                   <label
                     title="Elegir color personalizado"
-                    className={`relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-line-strong bg-surface transition-transform hover:scale-105 ${!COLOR_OPTIONS.some((o) => o.id === accountColor)
+                    className={`relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-line-strong bg-surface transition-transform hover:scale-105 ${
+                      !COLOR_OPTIONS.some((o) => o.id === accountColor)
                         ? 'scale-110 border-solid border-ink ring-2 ring-ink/20'
                         : ''
-                      }`}
+                    }`}
                     style={
                       !COLOR_OPTIONS.some((o) => o.id === accountColor)
                         ? { backgroundColor: accountColor }
@@ -765,6 +777,7 @@ export function FinanceSection() {
           {/* FORMULARIO INLINE DE MOVIMIENTO */}
           {isTxFormOpen && (
             <form
+              id="finance-movement-form"
               onSubmit={handleTxSubmit}
               className="mb-6 grid gap-4 rounded-2xl border border-line bg-surface-2/60 p-4 animate-in fade-in duration-200"
             >
@@ -777,8 +790,9 @@ export function FinanceSection() {
                       setTxType(t);
                       setTxError('');
                     }}
-                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${txType === t ? 'bg-surface-2 text-ink shadow-sm' : 'text-muted hover:text-ink'
-                      }`}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
+                      txType === t ? 'bg-surface-2 text-ink shadow-sm' : 'text-muted hover:text-ink'
+                    }`}
                   >
                     {TX_LABEL[t]}
                   </button>
@@ -932,12 +946,13 @@ export function FinanceSection() {
                     >
                       <div className="flex items-center gap-3">
                         <div
-                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${t.type === 'ingreso'
+                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
+                            t.type === 'ingreso'
                               ? 'bg-low-soft text-low'
                               : t.type === 'gasto'
                                 ? 'bg-danger-soft text-danger'
                                 : 'bg-surface-3 text-muted'
-                            }`}
+                          }`}
                         >
                           <Icon
                             name={
@@ -962,12 +977,13 @@ export function FinanceSection() {
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
                         <span
-                          className={`text-sm font-bold tabular-nums ${t.type === 'ingreso'
+                          className={`text-sm font-bold tabular-nums ${
+                            t.type === 'ingreso'
                               ? 'text-low'
                               : t.type === 'gasto'
                                 ? 'text-danger'
                                 : 'text-ink'
-                            }`}
+                          }`}
                         >
                           {t.type === 'ingreso' ? '+' : t.type === 'gasto' ? '-' : ''}
                           {money(t.amount)}

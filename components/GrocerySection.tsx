@@ -228,9 +228,9 @@ export function GrocerySection() {
 
   // Filtrado de ítems
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q: string = search.trim().toLowerCase();
     return pantryItems
-      .filter((item) => {
+      .filter((item: PantryItem) => {
         if (statusFilter === 'pendientes') {
           if (item.status !== 'falta' && item.status !== 'en_carrito') return false;
         } else if (statusFilter !== 'todos' && item.status !== statusFilter) {
@@ -242,13 +242,15 @@ export function GrocerySection() {
         }
         return true;
       })
-      .sort((a, b) => {
+      .sort((a: PantryItem, b: PantryItem) => {
         const order: Record<PantryStockStatus, number> = {
           en_carrito: 0,
           falta: 1,
           en_stock: 2,
         };
-        if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
+        if (order[a.status as PantryStockStatus] !== order[b.status as PantryStockStatus]) {
+          return order[a.status as PantryStockStatus] - order[b.status as PantryStockStatus];
+        }
         return a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name);
       });
   }, [pantryItems, statusFilter, aisleFilter, search]);
@@ -329,8 +331,7 @@ export function GrocerySection() {
 
     if (nextQty <= 0 && item.status === 'en_stock') {
       const reorderQty = item.minStock > 0 ? item.minStock : 1;
-      updatePantryItem({
-        ...item,
+      updatePantryItem(item.id, {
         quantity: reorderQty,
         status: 'falta',
         updatedAt: Date.now(),
@@ -339,8 +340,7 @@ export function GrocerySection() {
       return;
     }
 
-    updatePantryItem({
-      ...item,
+    updatePantryItem(item.id, {
       quantity: nextQty > 0 ? nextQty : 1,
       updatedAt: Date.now(),
     });
@@ -350,8 +350,7 @@ export function GrocerySection() {
     const step = item.unit === 'kg' || item.unit === 'l' ? 0.5 : 1;
     const currentMin = item.minStock ?? 1;
     const nextMin = roundMoney(Math.max(0, currentMin + delta * step));
-    updatePantryItem({
-      ...item,
+    updatePantryItem(item.id, {
       minStock: nextMin,
       updatedAt: Date.now(),
     });
@@ -369,8 +368,7 @@ export function GrocerySection() {
     if (!Number.isNaN(parsed) && parsed >= 0) {
       const cleanUnit = roundMoney(parsed);
       const nextReg = Math.max(roundMoney(item.regularPrice), cleanUnit);
-      updatePantryItem({
-        ...item,
+      updatePantryItem(item.id, {
         unitPrice: cleanUnit,
         regularPrice: nextReg,
         dealType: nextReg > cleanUnit && item.dealType === 'normal' ? 'oferta' : item.dealType,
@@ -399,8 +397,7 @@ export function GrocerySection() {
     const nextUnit = Math.max(0, parsePrice(editUnitPrice) || 0);
     const nextReg = Math.max(nextUnit, parsePrice(editRegPrice) || nextUnit);
 
-    updatePantryItem({
-      ...item,
+    updatePantryItem(item.id, {
       quantity: nextQty,
       minStock: nextMin,
       unitPrice: nextUnit,
