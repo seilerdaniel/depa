@@ -1,8 +1,5 @@
 import type { CardAccentColor, CardSurfaceStyle } from '@/lib/types';
 
-// ==========================================
-// TEMA DE LAS CARDS DEL INICIO
-// ==========================================
 export interface AccentTheme {
   tile: string;
   glow: string;
@@ -65,13 +62,15 @@ export const ACCENT_THEMES: Record<CardAccentColor, AccentTheme> = {
 
 export const SURFACE_THEMES: Record<CardSurfaceStyle, string> = {
   default: 'border border-line bg-surface shadow-soft',
-  elevated: 'border border-line bg-surface shadow-lg',
-  outlined: 'border-2 bg-surface shadow-soft',
+  bordered: 'border-2 bg-surface shadow-soft',
   tinted: 'border border-line shadow-soft',
-}
+  outlined: 'border border-line-strong bg-surface',
+  elevated: 'border border-line bg-surface shadow-md',
+  minimal: 'border border-line/60 bg-transparent',
+};
 
 export function accentSurfaceClass(surface: CardSurfaceStyle, accent: AccentTheme): string {
-  if (surface === 'outlined') return accent.border;
+  if (surface === 'bordered') return accent.border;
   if (surface === 'tinted') return accent.soft;
   return '';
 }
@@ -85,9 +84,8 @@ export const ACCENT_HOVER_BORDER: Record<CardAccentColor, string> = {
   neutral: 'hover:border-line-strong',
 };
 
-/** Clases del contenedor de los módulos según la densidad elegida. */
 export const LAYOUT_GRID: Record<'cards-lg' | 'cards-sm' | 'list', string> = {
-  'cards-lg': 'grid grid-cols-1 gap-6 md:grid-cols-2',
+  'cards-lg': 'grid grid-cols-1 gap-7 md:grid-cols-2 md:gap-8',
   'cards-sm': 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3',
-  list: 'flex flex-col gap-3',
+  list: 'flex flex-col gap-3.5',
 };

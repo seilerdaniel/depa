@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useData, useFinance, useUI } from '@/state/AppProvider';
 import { money } from '@/lib/utils';
-import type { AccountType } from '@/lib/types';
+import type { Account, AccountType, Item } from '@/lib/types';
 import { Icon } from './Icon';
 
 const ACCOUNT_LABEL: Record<AccountType, string> = {
@@ -20,65 +20,44 @@ const ACCOUNT_ICON: Record<AccountType, string> = {
   tarjeta: 'finance',
 };
 
-/**
- * Se abre al marcar un artículo como comprado cuando existen cuentas.
- * Confirmar con una cuenta crea el gasto en el mismo dispatch del reducer.
- */
-export function BuyItemModal() {
-  const { items, toggleBought } = useData();
-  const { accounts } = useFinance();
-  const { buyPromptItemId, setBuyPromptItemId } = useUI();
+interface BuyItemDialogProps {
+  item: Item;
+  accounts: Account[];
+  onClose: () => void;
+  onConfirm: (accountId: string | null) => void;
+}
 
+function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProps) {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
-
   const dialogRef = useRef<HTMLDivElement>(null);
-
-  const item = buyPromptItemId
-    ? items.find((candidate) => candidate.id === buyPromptItemId)
-    : undefined;
-
-  useEffect(() => {
-    if (buyPromptItemId) setSelectedAccountId(null);
-  }, [buyPromptItemId]);
 
   // Al abrir, el foco entra al modal: primero la cuenta, o el diálogo si no hay.
   useEffect(() => {
-    if (!buyPromptItemId) return;
-
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     const firstOption = dialog.querySelector<HTMLElement>('[role="radio"]');
     (firstOption ?? dialog).focus();
-  }, [buyPromptItemId]);
+  }, []);
 
   useEffect(() => {
-    if (!buyPromptItemId) return;
-
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setBuyPromptItemId(null);
+      if (event.key === 'Escape') onClose();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [buyPromptItemId, setBuyPromptItemId]);
-
-  if (!buyPromptItemId || !item) return null;
+  }, [onClose]);
 
   const installmentAmount =
     item.installments && item.installments.count > 0 && item.installments.amount > 0
       ? item.installments.amount
       : null;
 
-  const confirm = () => {
-    toggleBought(item.id, true, selectedAccountId);
-    setBuyPromptItemId(null);
-  };
-
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={() => setBuyPromptItemId(null)}
+      onClick={onClose}
     >
       <div
         ref={dialogRef}
@@ -100,7 +79,7 @@ export function BuyItemModal() {
           </div>
           <button
             type="button"
-            onClick={() => setBuyPromptItemId(null)}
+            onClick={onClose}
             aria-label="Cerrar"
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-ink"
           >
@@ -196,14 +175,14 @@ export function BuyItemModal() {
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line p-5">
           <button
             type="button"
-            onClick={() => setBuyPromptItemId(null)}
+            onClick={onClose}
             className="min-h-[44px] rounded-xl px-4 text-sm font-semibold text-muted transition-colors hover:bg-surface-2 hover:text-ink"
           >
             Cancelar
           </button>
           <button
             type="button"
-            onClick={confirm}
+            onClick={() => onConfirm(selectedAccountId)}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-accent px-4 text-sm font-bold text-accent-on transition-colors hover:bg-accent-ink"
           >
             <Icon name="check" size={16} />
@@ -212,5 +191,34 @@ export function BuyItemModal() {
         </footer>
       </div>
     </div>
+  );
+}
+
+/**
+ * Se abre al marcar un artículo como comprado cuando existen cuentas.
+ * Confirmar con una cuenta crea el gasto en el mismo dispatch del reducer.
+ */
+export function BuyItemModal() {
+  const { items, toggleBought } = useData();
+  const { accounts } = useFinance();
+  const { buyPromptItemId, setBuyPromptItemId } = useUI();
+
+  const item = buyPromptItemId
+    ? items.find((candidate) => candidate.id === buyPromptItemId)
+    : undefined;
+
+  if (!buyPromptItemId || !item) return null;
+
+  return (
+    <BuyItemDialog
+      key={buyPromptItemId}
+      item={item}
+      accounts={accounts}
+      onClose={() => setBuyPromptItemId(null)}
+      onConfirm={(accountId) => {
+        toggleBought(item.id, true, accountId);
+        setBuyPromptItemId(null);
+      }}
+    />
   );
 }

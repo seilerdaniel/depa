@@ -232,24 +232,24 @@ const normDim = (v: unknown): number | null => {
 export function normalizeDimensions(raw: unknown): Dimensions | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = {
-    height: normDim((raw as any).height),
-    width: normDim((raw as any).width),
-    depth: normDim((raw as any).depth),
+    height: normDim((raw as Record<string, unknown>).height),
+    width: normDim((raw as Record<string, unknown>).width),
+    depth: normDim((raw as Record<string, unknown>).depth),
   };
   return d.height || d.width || d.depth ? d : null;
 }
 
 export function normalizeInstallments(raw: unknown): Installments | null {
   if (!raw || typeof raw !== 'object') return null;
-  const count = Number((raw as any).count);
-  const amount = Number((raw as any).amount);
+  const count = Number((raw as Record<string, unknown>).count);
+  const amount = Number((raw as Record<string, unknown>).amount);
   if (!Number.isFinite(count) || count < 1 || count > 72) return null;
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
   return {
     count: Math.round(count),
     amount: Math.round(amount * 100) / 100,
-    startMonth: normalizeMonth((raw as any).startMonth),
+    startMonth: normalizeMonth((raw as Record<string, unknown>).startMonth),
   };
 }
 
@@ -679,19 +679,19 @@ export function normalizeHomeCards(raw: unknown): Record<HomeModuleId, HomeCardC
   const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const cards = {} as Record<HomeModuleId, HomeCardConfig>;
 
-  for (const module of HOME_MODULES) {
-    const rawCard = source[module.id];
+  for (const homeModule of HOME_MODULES) {
+    const rawCard = source[homeModule.id];
     const card =
       rawCard && typeof rawCard === 'object' ? (rawCard as Record<string, unknown>) : {};
 
-    cards[module.id] = {
-      visible: typeof card.visible === 'boolean' ? card.visible : module.defaultVisible,
+    cards[homeModule.id] = {
+      visible: typeof card.visible === 'boolean' ? card.visible : homeModule.defaultVisible,
       icon:
         typeof card.icon === 'string' && HOME_ICONS.has(card.icon)
           ? card.icon
-          : module.defaultIcon,
-      color: pickEnum<CardAccentColor>(card.color, CARD_COLORS, module.defaultColor),
-      surface: pickEnum<CardSurfaceStyle>(card.surface, CARD_SURFACES, module.defaultSurface),
+          : homeModule.defaultIcon,
+      color: pickEnum<CardAccentColor>(card.color, CARD_COLORS, homeModule.defaultColor),
+      surface: pickEnum<CardSurfaceStyle>(card.surface, CARD_SURFACES, homeModule.defaultSurface),
     };
   }
 

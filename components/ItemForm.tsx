@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
 import { useData, usePrefs, useUI, useToast } from '@/state/AppProvider';
 import {
   DEFAULT_ITEM_FIELDS,
@@ -119,7 +119,7 @@ function buildInitialState(
   };
 }
 
-export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
+function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
   const { items, categories, addItem, updateItem } = useData();
   const { prefs } = usePrefs();
   const { editingItem, setEditingItem } = useUI();
@@ -148,13 +148,6 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
             .filter((s): s is string => Boolean(s));
     return Array.from(new Set(source)).sort((a, b) => a.localeCompare(b, 'es'));
   }, [items, form.category]);
-
-  useEffect(() => {
-    setForm(buildInitialState(editingItem, categories, wishlistMode));
-    setActiveTab('basic');
-    setPhotoError(null);
-    setUrlError(null);
-  }, [editingItem, categories, wishlistMode]);
 
   const hasDetailsTab =
     fields.purchaseUrl || fields.store || fields.specs || fields.warranty || fields.orderNumber;
@@ -199,11 +192,7 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
     [form, hasDetailsTab, hasExtraTab],
   );
 
-  useEffect(() => {
-    if (!visibleTabs.some((t) => t.id === activeTab)) {
-      setActiveTab('basic');
-    }
-  }, [visibleTabs, activeTab]);
+  const effectiveTab: FormTab = visibleTabs.some((t) => t.id === activeTab) ? activeTab : 'basic';
 
   const previewSrc = useResolvedImageSrc(form.imageData, form.imageUrl);
 
@@ -416,7 +405,7 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
 
         <div className="flex items-center gap-1.5" role="tablist" aria-label="Secciones del artículo">
           {visibleTabs.map((t) => {
-            const active = activeTab === t.id;
+            const active = effectiveTab === t.id;
             return (
               <button
                 key={t.id}
@@ -456,7 +445,7 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
       </div>
 
       {/* PESTAÑA BÁSICO */}
-      {activeTab === 'basic' && (
+      {effectiveTab === 'basic' && (
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-ink mb-1">
@@ -661,7 +650,7 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
       )}
 
       {/* PESTAÑA DETALLES */}
-      {activeTab === 'details' && hasDetailsTab && (
+      {effectiveTab === 'details' && hasDetailsTab && (
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           {fields.store && (
             <>
@@ -824,7 +813,7 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
       )}
 
       {/* PESTAÑA NOTAS Y FOTO */}
-      {activeTab === 'extra' && hasExtraTab && (
+      {effectiveTab === 'extra' && hasExtraTab && (
         <div className="mt-4 space-y-4">
           {fields.notes && (
             <div>
@@ -927,4 +916,11 @@ export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
       </div>
     </form>
   );
+}
+
+export function ItemForm({ wishlistMode = false }: { wishlistMode?: boolean }) {
+  const { editingItem } = useUI();
+  const formKey = `${editingItem?.id ?? 'new'}-${wishlistMode ? 'wish' : 'buy'}`;
+
+  return <ItemFormInner key={formKey} wishlistMode={wishlistMode} />;
 }

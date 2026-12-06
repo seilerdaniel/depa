@@ -1,83 +1,166 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { usePurchasePayment, useUI, useData } from '@/state/AppProvider';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useData, useFinance, useUI } from '@/state/AppProvider';
+import { PRIORITY_MAP } from '@/lib/config';
 import {
-  money, formatDimensions, formatInstallments, formatMonth,
-  getInstallmentStatus, formatInstallmentProgress, currentMonthKey,
+  createId,
+  formatMonth,
+  money,
+  normalizeProductUrl,
+  parsePriceInput,
+  roundMoney,
 } from '@/lib/utils';
 import { useResolvedImageSrc } from '@/lib/nativeImages';
-import { PRIORITY } from '@/lib/config';
-import type { Priority } from '@/lib/types';
+import type { Item, ItemOption } from '@/lib/types';
 import { Icon } from './Icon';
-import { OptionComparator } from './OptionComparator';
 
-const PRIO_BADGE: Record<Priority, string> = {
-  urgente: 'bg-urgent-soft text-urgent',
-  alta: 'bg-high-soft text-high',
-  media: 'bg-medium-soft text-medium',
-  baja: 'bg-low-soft text-low',
-};
+const dateFormatter = new Intl.DateTimeFormat('es-AR', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
 
-export function ItemModal() {
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const { selectedItem, setSelectedItem, setEditingItem } = useUI();
-  const payment = usePurchasePayment(selectedItem ?? { id: '', bought: false });
-  const { toggleBought } = useData();
-  
-  // El resolver es un hook: debe ejecutarse antes del retorno temprano.
-  const src = useResolvedImageSrc(selectedItem?.imageData ?? '', selectedItem?.imageUrl ?? '');
+interface ItemModalContentProps {
+  item: Item;
+  onClose: () => void;
+}
+
+function ItemModalContent({ item, onClose }: ItemModalContentProps) {
+  const { updateItem, toggleBought, removeItem } = useData();
+  const { accounts } = useFinance();
+  const { setEditingItem, setBuyPromptItemId } = useUI();
 
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    setIsExpanded(false);
-    setFailedSrc(null);
-  }, [selectedItem?.id]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [newOptionLabel, setNewOptionLabel] = useState('');
+  const [newOptionPrice, setNewOptionPrice] = useState('');
+  const [newOptionUrl, setNewOptionUrl] = useState('');
+  const [newOptionInstallments, setNewOptionInstallments] = useState('');
+
+  const options = useMemo(() => item.options ?? [], [item.options]);
+  const selectedOptionId = item.selectedOptionId ?? null;
+
+  const selectedOption = useMemo(
+    () => options.find((o) => o.id === selectedOptionId) ?? null,
+    [options, selectedOptionId],
+  );
+
+  const effectivePrice = selectedOption ? selectedOption.price : item.price;
+  const effectiveShipping = roundMoney(item.shippingCost ?? 0);
+  const quantity = item.quantity && item.quantity > 1 ? item.quantity : 1;
+  const lineTotal = roundMoney(effectivePrice * quantity + effectiveShipping);
+
+  const resolvedImageSrc = useResolvedImageSrc(item.imageData, item.imageUrl);
+  const resolvedUrl = normalizeProductUrl(selectedOption?.purchaseUrl || item.purchaseUrl);
 
   useEffect(() => {
-    if (!selectedItem) return;
-
     dialogRef.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setSelectedItem(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [selectedItem, setSelectedItem]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
-  if (!selectedItem) return null;
-
-  const item = selectedItem;
-  const showImage = src.length > 0 && failedSrc !== src;
-  const dims = formatDimensions(item.dimensions);
-  const installments = formatInstallments(item.installments);
-  const installmentStatus = getInstallmentStatus(item.installments, currentMonthKey());
-  const progress = formatInstallmentProgress(installmentStatus);
-  const hasTechnicalDetails = Boolean(item.brand || item.model || item.color);
-  const hasWarranty = item.warranty != null && Number(item.warranty) > 0;
+  const handleToggleBought = () => {
+    const nextBought = !item.bought;
+    if (nextBought && accounts.length > 0) {
+      setBuyPromptItemId(item.id);
+      onClose();
+      return;
+    }
+    toggleBought(item.id, nextBought, null);
+  };
 
   const handleEdit = () => {
-    setSelectedItem(null);
     setEditingItem(item);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    onClose();
   };
+
+  const handleDelete = () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    removeItem(item.id);
+    onClose();
+  };
+
+  const handleSelectOption = (optionId: string | null) => {
+    updateItem({
+      ...item,
+      selectedOptionId: optionId,
+    });
+  };
+
+  const handleAddOption = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newOptionLabel.trim();
+    if (!label) return;
+
+    const price = parsePriceInput(newOptionPrice);
+    const purchaseUrl = normalizeProductUrl(newOptionUrl.trim());
+    const parsedInstallments = parseInt(newOptionInstallments, 10);
+    const installments =
+      Number.isFinite(parsedInstallments) && parsedInstallments >= 2
+        ? {
+            count: parsedInstallments,
+            amount: price > 0 ? roundMoney(price / parsedInstallments) : 0,
+          }
+        : null;
+
+    const created: ItemOption = {
+      id: createId(),
+      label,
+      brand: '',
+      model: '',
+      storeName: '',
+      storeLocation: '',
+      price,
+      installments,
+      purchaseUrl,
+      rating: 0,
+      badge: '',
+      pros: '',
+      cons: '',
+      createdAt: Date.now(),
+    };
+
+    const nextOptions = [...options, created];
+    updateItem({
+      ...item,
+      options: nextOptions,
+      selectedOptionId: selectedOptionId ?? created.id,
+    });
+
+    setNewOptionLabel('');
+    setNewOptionPrice('');
+    setNewOptionUrl('');
+    setNewOptionInstallments('');
+  };
+
+  const handleRemoveOption = (optionId: string) => {
+    const nextOptions = options.filter((o) => o.id !== optionId);
+    const nextSelected = selectedOptionId === optionId ? null : selectedOptionId;
+    updateItem({
+      ...item,
+      options: nextOptions,
+      selectedOptionId: nextSelected,
+    });
+  };
+
+  const priorityMeta = PRIORITY_MAP.get(item.priority);
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={() => setSelectedItem(null)}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
     >
       <div
         ref={dialogRef}
@@ -85,217 +168,440 @@ export function ItemModal() {
         aria-modal="true"
         aria-labelledby="item-modal-title"
         tabIndex={-1}
-        className="bg-surface w-full max-w-2xl max-h-[90vh] rounded-3xl border border-line shadow-2xl overflow-hidden flex flex-col outline-none animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl outline-none"
       >
-        {/* CABECERA */}
-        <div className="flex items-center justify-between gap-2 p-4 border-b border-line bg-surface-2/30">
-          <h3 id="item-modal-title" className="font-bold text-lg text-ink truncate pr-2">
-            {item.name}
-          </h3>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleEdit}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-line bg-surface text-xs font-bold text-ink hover:bg-surface-2 transition-colors cursor-pointer"
-            >
-              <Icon name="edit" size={14} />
-              Editar
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedItem(null)}
-              aria-label="Cerrar detalle"
-              className="p-2 rounded-full hover:bg-surface-3 text-muted hover:text-ink transition-colors cursor-pointer"
-            >
-              <Icon name="cancel" size={20} />
-            </button>
-          </div>
-        </div>
-
-        {/* CONTENIDO */}
-        <div className="overflow-y-auto">
-          <div
-            className={`relative w-full bg-surface-2 border-b border-line flex items-center justify-center transition-all duration-300 ${showImage ? (isExpanded ? 'h-[60vh]' : 'aspect-video sm:aspect-[21/9]') : 'h-36 sm:h-44'
-              }`}
-          >
-            {showImage ? (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={src}
-                  alt={item.name}
-                  className={`w-full h-full transition-all duration-300 ${isExpanded ? 'object-contain' : 'object-cover'}`}
-                  onError={() => setFailedSrc(src)}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => setIsExpanded(!isExpanded)}
-                  className="absolute bottom-3 right-3 p-2 bg-black/60 hover:bg-black/80 text-white rounded-full backdrop-blur-sm transition-colors shadow-lg cursor-pointer"
-                  aria-label={isExpanded ? 'Ajustar imagen a pantalla' : 'Expandir imagen'}
-                  title={isExpanded ? 'Ajustar a pantalla' : 'Expandir imagen'}
-                >
-                  <Icon name={isExpanded ? 'minimize' : 'maximize'} size={16} />
-                </button>
-              </>
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-2 px-6 text-center">
-                <Icon name="store" size={30} className="text-muted opacity-40" />
-                <span
-                  className="max-w-full truncate text-xs font-semibold uppercase tracking-wide text-muted"
-                  title={item.subcategory || item.category}
-                >
-                  {item.subcategory || item.category}
-                </span>
-                <span className="text-[0.7rem] text-muted">Sin imagen cargada</span>
-              </div>
-            )}
-          </div>
-
-          <div className="p-5 sm:p-6 grid gap-6">
+        <header className="flex items-start justify-between gap-4 border-b border-line p-5 sm:px-6">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${PRIO_BADGE[item.priority]}`}>
-                Prioridad {PRIORITY[item.priority].label}
-              </span>
-              <span className="max-w-full truncate rounded-full bg-surface-2 px-3 py-1 text-xs font-bold uppercase tracking-wide text-muted border border-line" title={item.category}>
+              <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[0.7rem] font-semibold text-muted">
                 {item.category}
               </span>
               {item.subcategory && (
-                <span className="max-w-full truncate rounded-full bg-surface-2 px-3 py-1 text-xs font-bold uppercase tracking-wide text-muted border border-line" title={item.subcategory}>
+                <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[0.7rem] font-medium text-muted">
                   {item.subcategory}
                 </span>
               )}
-              {item.purchaseMonth && (
-                <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide bg-accent-soft text-accent-ink">
-                  Planificado: {formatMonth(item.purchaseMonth)}
-                </span>
-              )}
-              {payment && (
+              {priorityMeta && (
                 <span
-                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${payment === 'Sin cuenta vinculada' || payment === 'Pagado con cuenta eliminada'
-                    ? 'bg-surface-2 text-muted border border-line'
-                    : 'bg-accent-soft text-accent-ink'
-                    }`}
-                  title={payment}
+                  className={`rounded-full px-2.5 py-0.5 text-[0.7rem] font-bold ${
+                    item.priority === 'alta'
+                      ? 'bg-danger-soft text-danger'
+                      : item.priority === 'media'
+                        ? 'bg-medium-soft text-medium'
+                        : 'bg-low-soft text-low'
+                  }`}
                 >
-                  <Icon name="wallet" size={12} className="shrink-0" />
-                  <span className="truncate">{payment}</span>
+                  {priorityMeta.label}
+                </span>
+              )}
+              {item.bought && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[0.7rem] font-bold text-accent-ink">
+                  <Icon name="check" size={11} /> Comprado
+                </span>
+              )}
+              {item.wishlist && (
+                <span className="rounded-full bg-surface-3 px-2.5 py-0.5 text-[0.7rem] font-semibold text-muted">
+                  Wishlist
                 </span>
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Precio Total</p>
-                <p className="font-bold text-lg text-ink tabular-nums">{money(item.price)}</p>
-              </div>
-              {installments && (
-                <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                  <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Financiación</p>
-                  <p className="font-bold text-sm text-medium">{installments}</p>
-                  {progress && (
-                    <p
-                      className={`mt-1 text-[0.7rem] font-bold ${installmentStatus?.finished ? 'text-muted' : 'text-high'
-                        }`}
-                    >
-                      {progress}
-                    </p>
-                  )}
-                </div>
-              )}
-              {hasWarranty && (
-                <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                  <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Garantía</p>
-                  <p className="font-bold text-sm text-ink">
-                    {item.warranty} {item.warranty === 1 ? 'mes' : 'meses'}
-                  </p>
-                </div>
-              )}
-              {dims && (
-                <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                  <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Medidas</p>
-                  <p className="font-semibold text-sm text-ink">{dims}</p>
-                </div>
+            <h2 id="item-modal-title" className="mt-2 text-lg font-bold text-ink">
+              {item.name}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar detalle"
+            className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full border border-line bg-surface-2 text-muted transition-colors hover:text-ink"
+          >
+            <Icon name="cancel" size={16} />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:px-6">
+          {resolvedImageSrc && (
+            <div className="aspect-[16/9] w-full overflow-hidden rounded-2xl border border-line bg-surface-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={resolvedImageSrc}
+                alt={item.name}
+                className="h-full w-full object-cover"
+              />
+            </div>
+          )}
+
+          {/* PRECIO Y RESUMEN */}
+          <div className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 sm:grid-cols-4">
+            <div>
+              <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                Precio unitario
+              </p>
+              <p className="mt-1 text-base font-bold tabular-nums text-ink">
+                {money(effectivePrice)}
+              </p>
+              {selectedOption && (
+                <p className="mt-0.5 truncate text-[0.68rem] text-accent-ink">
+                  Opción: {selectedOption.label}
+                </p>
               )}
             </div>
 
-            {hasTechnicalDetails && (
-              <div>
-                <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-2">Detalles Técnicos</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {item.brand && (
-                    <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                      <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Marca</p>
-                      <p className="font-semibold text-sm text-ink truncate" title={item.brand}>{item.brand}</p>
-                    </div>
-                  )}
-                  {item.model && (
-                    <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                      <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Modelo</p>
-                      <p className="font-semibold text-sm text-ink truncate" title={item.model}>{item.model}</p>
-                    </div>
-                  )}
-                  {item.color && (
-                    <div className="bg-surface-2 p-3 rounded-xl border border-line">
-                      <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-1">Color</p>
-                      <p className="font-semibold text-sm text-ink truncate" title={item.color}>{item.color}</p>
-                    </div>
-                  )}
+            <div>
+              <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                Cantidad
+              </p>
+              <p className="mt-1 text-base font-bold tabular-nums text-ink">{quantity}</p>
+            </div>
+
+            <div>
+              <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                Envío
+              </p>
+              <p className="mt-1 text-base font-bold tabular-nums text-ink">
+                {effectiveShipping > 0 ? money(effectiveShipping) : 'Gratis / s/d'}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                Total estimado
+              </p>
+              <p className="mt-1 text-base font-extrabold tabular-nums text-accent-ink">
+                {money(lineTotal)}
+              </p>
+            </div>
+          </div>
+
+          {/* CUOTAS Y MES */}
+          {(item.installments || item.purchaseMonth || item.createdAt || resolvedUrl) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2/25 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4 text-muted">
+                {item.installments && (
+                  <span>
+                    <strong className="text-ink">{item.installments.count} cuotas</strong> de{' '}
+                    <strong className="tabular-nums text-ink">
+                      {money(item.installments.amount)}
+                    </strong>
+                  </span>
+                )}
+                {item.purchaseMonth && (
+                  <span>
+                    Mes estimado:{' '}
+                    <strong className="text-ink">{formatMonth(item.purchaseMonth)}</strong>
+                  </span>
+                )}
+                {item.createdAt && (
+                  <span>
+                    Agregado:{' '}
+                    <strong className="text-ink">
+                      {dateFormatter.format(new Date(item.createdAt))}
+                    </strong>
+                  </span>
+                )}
+              </div>
+
+              {resolvedUrl && (
+                <a
+                  href={resolvedUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 font-semibold text-accent hover:bg-surface-2"
+                >
+                  <Icon name="globe" size={13} /> Ver publicación
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* ESPECIFICACIONES Y TIENDA */}
+          {(item.storeName ||
+            item.storeLocation ||
+            item.brand ||
+            item.model ||
+            item.color ||
+            item.dimensions ||
+            item.warranty ||
+            item.orderNumber) && (
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-surface p-4 text-xs sm:grid-cols-3">
+              {item.storeName && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Tienda
+                  </span>
+                  <span className="font-semibold text-ink">{item.storeName}</span>
                 </div>
-              </div>
-            )}
+              )}
+              {item.storeLocation && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Ubicación
+                  </span>
+                  <span className="font-semibold text-ink">{item.storeLocation}</span>
+                </div>
+              )}
+              {item.brand && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Marca
+                  </span>
+                  <span className="font-semibold text-ink">{item.brand}</span>
+                </div>
+              )}
+              {item.model && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Modelo
+                  </span>
+                  <span className="font-semibold text-ink">{item.model}</span>
+                </div>
+              )}
+              {item.color && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Color
+                  </span>
+                  <span className="font-semibold text-ink">{item.color}</span>
+                </div>
+              )}
+              {item.dimensions && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Medidas (cm)
+                  </span>
+                  <span className="font-semibold tabular-nums text-ink">
+                    {[
+                      item.dimensions.width ?? '—',
+                      item.dimensions.height ?? '—',
+                      item.dimensions.depth ?? '—',
+                    ].join(' × ')}
+                  </span>
+                </div>
+              )}
+              {item.warranty && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Garantía
+                  </span>
+                  <span className="font-semibold text-ink">{item.warranty} meses</span>
+                </div>
+              )}
+              {item.orderNumber && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    N° de pedido
+                  </span>
+                  <span className="font-semibold text-ink">{item.orderNumber}</span>
+                </div>
+              )}
+            </div>
+          )}
 
-            {item.notes && (
-              <div>
-                <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-2">Notas</p>
-                <p className="text-sm text-ink-soft bg-surface-2 p-3 rounded-xl border border-line whitespace-pre-wrap">
-                  {item.notes}
-                </p>
-              </div>
-            )}
+          {item.notes && (
+            <div className="rounded-2xl border border-line bg-surface-2/30 p-4">
+              <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                Notas
+              </p>
+              <p className="mt-1.5 whitespace-pre-line text-sm text-ink">{item.notes}</p>
+            </div>
+          )}
 
-            {(item.storeName || item.storeLocation || item.purchaseUrl || item.orderNumber) && (
-              <div>
-                <p className="text-[0.65rem] font-bold text-muted uppercase tracking-wider mb-2">Tienda / Enlace</p>
-                <div className="flex flex-col gap-2">
-                  {(item.storeName || item.storeLocation) && (
-                    <p className="text-sm text-ink flex items-center gap-2">
-                      <Icon name="store" size={16} className="text-muted" />
-                      {[item.storeName, item.storeLocation].filter(Boolean).join(' · ')}
-                    </p>
-                  )}
-                  {item.orderNumber && (
-                    <p className="text-sm text-ink flex items-center gap-2">
-                      <Icon name="archive" size={16} className="text-muted" />
-                      <span>Orden: <span className="font-semibold">{item.orderNumber}</span></span>
-                    </p>
-                  )}
-                  {item.purchaseUrl && (
-                    <a
-                      href={item.purchaseUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-sm text-accent hover:underline flex items-center gap-2 w-fit"
+          {/* OPCIONES / ALTERNATIVAS DE COMPRA */}
+          <div className="space-y-3 rounded-2xl border border-line bg-surface-2/25 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-muted">
+                Opciones / cotizaciones ({options.length})
+              </h3>
+              {selectedOptionId && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectOption(null)}
+                  className="cursor-pointer text-[0.7rem] font-semibold text-muted hover:text-ink"
+                >
+                  Usar precio base del artículo
+                </button>
+              )}
+            </div>
+
+            {options.length > 0 && (
+              <div className="space-y-2">
+                {options.map((opt) => {
+                  const isSelected = opt.id === selectedOptionId;
+                  const optUrl = normalizeProductUrl(opt.purchaseUrl);
+                  return (
+                    <div
+                      key={opt.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-xs transition-colors ${
+                        isSelected
+                          ? 'border-accent bg-accent-soft/40'
+                          : 'border-line bg-surface'
+                      }`}
                     >
-                      <Icon name="globe" size={16} /> Ir al sitio web
-                    </a>
-                  )}
-                </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectOption(isSelected ? null : opt.id)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                      >
+                        <span
+                          className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
+                            isSelected
+                              ? 'border-accent bg-accent text-accent-on'
+                              : 'border-line-strong'
+                          }`}
+                        >
+                          {isSelected && <Icon name="check" size={10} />}
+                        </span>
+                        <span className="truncate font-bold text-ink">{opt.label}</span>
+                        {opt.installments && (
+                          <span className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[0.65rem] font-semibold text-muted">
+                            {opt.installments.count} cuotas
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold tabular-nums text-ink">
+                          {money(opt.price)}
+                        </span>
+                        {optUrl && (
+                          <a
+                            href={optUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-lg border border-line bg-surface-2 p-1.5 text-muted hover:text-ink"
+                            title="Abrir enlace"
+                          >
+                            <Icon name="globe" size={12} />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOption(opt.id)}
+                          aria-label={`Eliminar opción ${opt.label}`}
+                          className="cursor-pointer rounded-lg p-1.5 text-muted hover:bg-danger-soft hover:text-danger"
+                        >
+                          <Icon name="delete" size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
-            {/* COMPARADOR DE OPCIONES, TIENDAS Y MODELOS */}
-            <OptionComparator
-              item={item}
-              onMarkBought={(updatedItem) => {
-                toggleBought(updatedItem.id, true);
-                setSelectedItem(null);
-              }}
-            />
+            <form
+              onSubmit={handleAddOption}
+              className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-6"
+            >
+              <input
+                type="text"
+                value={newOptionLabel}
+                onChange={(e) => setNewOptionLabel(e.target.value)}
+                placeholder="Tienda / variante"
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink sm:col-span-2"
+              />
+              <input
+                type="text"
+                inputMode="decimal"
+                value={newOptionPrice}
+                onChange={(e) => setNewOptionPrice(e.target.value)}
+                placeholder="Precio"
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-xs tabular-nums text-ink"
+              />
+              <input
+                type="number"
+                min={2}
+                max={60}
+                value={newOptionInstallments}
+                onChange={(e) => setNewOptionInstallments(e.target.value)}
+                placeholder="Cuotas"
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-xs tabular-nums text-ink"
+              />
+              <button
+                type="submit"
+                className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-surface-3 px-3 py-2 text-xs font-bold text-ink hover:bg-accent hover:text-accent-on transition-colors sm:col-span-2"
+              >
+                <Icon name="plus" size={13} /> Agregar
+              </button>
+              <input
+                type="url"
+                value={newOptionUrl}
+                onChange={(e) => setNewOptionUrl(e.target.value)}
+                placeholder="URL opcional (https://...)"
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink sm:col-span-6"
+              />
+            </form>
           </div>
         </div>
+
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/40 p-4 sm:px-6">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDelete}
+              onBlur={() => setConfirmDelete(false)}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors ${
+                confirmDelete
+                  ? 'bg-danger text-white'
+                  : 'border border-line bg-surface text-danger hover:bg-danger-soft'
+              }`}
+            >
+              <Icon name="delete" size={14} />
+              <span>{confirmDelete ? 'Confirmar eliminar' : 'Eliminar'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleEdit}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-xs font-bold text-ink transition-colors hover:bg-surface-2"
+            >
+              <Icon name="edit" size={14} />
+              <span>Editar</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleBought}
+            className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-bold transition-colors ${
+              item.bought
+                ? 'border border-line bg-surface text-muted hover:text-ink'
+                : 'bg-accent text-accent-on hover:brightness-105'
+            }`}
+          >
+            <Icon name="check" size={14} />
+            <span>{item.bought ? 'Marcar como pendiente' : 'Marcar como comprado'}</span>
+          </button>
+        </footer>
       </div>
     </div>
   );
+}
+
+export function ItemModal() {
+  const { items } = useData();
+  const ui = useUI() as ReturnType<typeof useUI> & {
+    detailItemId?: string | null;
+    setDetailItemId?: (id: string | null) => void;
+    openItemId?: string | null;
+    setOpenItemId?: (id: string | null) => void;
+  };
+
+  const activeId = ui.detailItemId ?? ui.openItemId ?? null;
+  const closeModal = () => {
+    ui.setDetailItemId?.(null);
+    ui.setOpenItemId?.(null);
+  };
+
+  const item = useMemo(
+    () => (activeId ? items.find((i) => i.id === activeId) ?? null : null),
+    [items, activeId],
+  );
+
+  if (!activeId || !item) return null;
+
+  return <ItemModalContent key={item.id} item={item} onClose={closeModal} />;
 }

@@ -218,9 +218,11 @@ function Shell() {
         style={{ outline: 'none' }}
       >
         {view === 'home' && (
-          <div className="animate-in fade-in duration-300">
-            <Home />
-          </div>
+          <ErrorBoundary key="home">
+            <div className="animate-in fade-in duration-300">
+              <Home />
+            </div>
+          </ErrorBoundary>
         )}
 
         {isPurchaseView && (
@@ -234,11 +236,10 @@ function Shell() {
             <PurchasesPanel />
 
             <div
-              className={`grid items-start gap-6 pt-6 ${
-                view === 'list' && !itemFormOpen
-                  ? 'grid-cols-1'
-                  : 'lg:grid-cols-[370px_minmax(0,1fr)]'
-              }`}
+              className={`grid items-start gap-6 pt-6 ${view === 'list' && !itemFormOpen
+                ? 'grid-cols-1'
+                : 'lg:grid-cols-[370px_minmax(0,1fr)]'
+                }`}
             >
               {view === 'list' && (
                 <>
@@ -278,7 +279,11 @@ function Shell() {
           </ErrorBoundary>
         )}
 
-        {view === 'settings' && <SettingsView />}
+        {view === 'settings' && (
+          <ErrorBoundary key="settings">
+            <SettingsView />
+          </ErrorBoundary>
+        )}
 
         {view === 'finance' && (
           <ErrorBoundary key={view}>
@@ -358,10 +363,18 @@ function Shell() {
       </main>
 
       <Toast />
-      <ItemModal />
-      <CategoryManager />
-      <SettingsModal />
-      <BuyItemModal />
+      <ErrorBoundary key="item-modal">
+        <ItemModal />
+      </ErrorBoundary>
+      <ErrorBoundary key="category-manager-modal">
+        <CategoryManager />
+      </ErrorBoundary>
+      <ErrorBoundary key="settings-modal">
+        <SettingsModal />
+      </ErrorBoundary>
+      <ErrorBoundary key="buy-item-modal">
+        <BuyItemModal />
+      </ErrorBoundary>
     </div>
   );
 }

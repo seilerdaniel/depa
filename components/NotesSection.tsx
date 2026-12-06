@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NOTE_COLOR, NOTE_COLORS } from '@/lib/config';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
 import type { Note, NoteChecklistItem, NoteColorId } from '@/lib/types';
@@ -13,7 +13,7 @@ function getCardSurfaceClass(colorId: NoteColorId): string {
   return NOTE_COLOR.get(colorId)?.surface ?? 'bg-surface-2/80 border-line';
 }
 
-export default function NotesSection() {
+export function NotesSection() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -63,7 +63,7 @@ export default function NotesSection() {
     return () => window.clearTimeout(timer);
   }, [notes, loaded]);
 
-  const resetComposer = () => {
+  const resetComposer = useCallback(() => {
     setDraftTitle('');
     setDraftContent('');
     setDraftIsChecklist(false);
@@ -73,9 +73,9 @@ export default function NotesSection() {
     setDraftTags([]);
     setDraftTagInput('');
     setComposerOpen(false);
-  };
+  }, []);
 
-  const commitComposer = () => {
+  const commitComposer = useCallback(() => {
     const cleanChecklist = draftChecklist
       .map((c) => ({ ...c, text: c.text.trim() }))
       .filter((c) => c.text.length > 0);
@@ -105,7 +105,16 @@ export default function NotesSection() {
       }
     }
     resetComposer();
-  };
+  }, [
+    draftChecklist,
+    draftTitle,
+    draftIsChecklist,
+    draftContent,
+    draftColor,
+    draftPinned,
+    draftTags,
+    resetComposer,
+  ]);
 
   // Cerrar y guardar compositor al hacer clic afuera
   useEffect(() => {
@@ -117,7 +126,44 @@ export default function NotesSection() {
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  });
+  }, [composerOpen, commitComposer]);
+
+  const saveEditedNote = useCallback(() => {
+    if (!editingNote) return;
+    const cleanChecklist = editingNote.checklist
+      .map((c) => ({ ...c, text: c.text.trim() }))
+      .filter((c) => c.text.length > 0);
+
+    const normalized = normalizeNote({
+      ...editingNote,
+      checklist: editingNote.isChecklist ? cleanChecklist : [],
+      updatedAt: Date.now(),
+    });
+
+    if (normalized) {
+      setNotes((prev) => prev.map((n) => (n.id === normalized.id ? normalized : n)));
+    } else {
+      setNotes((prev) => prev.filter((n) => n.id !== editingNote.id));
+    }
+    setEditingNote(null);
+    setEditTagInput('');
+  }, [editingNote]);
+
+  // Tecla Escape para modal o compositor
+  useEffect(() => {
+    if (!editingNote && !composerOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (editingNote) {
+        saveEditedNote();
+      } else if (composerOpen) {
+        commitComposer();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingNote, composerOpen, saveEditedNote, commitComposer]);
 
   // Etiquetas disponibles
   const allTags = useMemo(() => {
@@ -147,12 +193,12 @@ export default function NotesSection() {
 
   const pinnedNotes = useMemo(
     () => (viewArchive ? [] : filteredNotes.filter((n) => n.pinned)),
-    [filteredNotes, viewArchive]
+    [filteredNotes, viewArchive],
   );
 
   const regularNotes = useMemo(
     () => (viewArchive ? filteredNotes : filteredNotes.filter((n) => !n.pinned)),
-    [filteredNotes, viewArchive]
+    [filteredNotes, viewArchive],
   );
 
   // Acciones sobre notas existentes
@@ -160,8 +206,8 @@ export default function NotesSection() {
     e?.stopPropagation();
     setNotes((prev) =>
       prev.map((n) =>
-        n.id === id ? { ...n, pinned: !n.pinned, archived: false, updatedAt: Date.now() } : n
-      )
+        n.id === id ? { ...n, pinned: !n.pinned, archived: false, updatedAt: Date.now() } : n,
+      ),
     );
   };
 
@@ -169,8 +215,8 @@ export default function NotesSection() {
     e?.stopPropagation();
     setNotes((prev) =>
       prev.map((n) =>
-        n.id === id ? { ...n, archived: !n.archived, pinned: false, updatedAt: Date.now() } : n
-      )
+        n.id === id ? { ...n, archived: !n.archived, pinned: false, updatedAt: Date.now() } : n,
+      ),
     );
     if (editingNote?.id === id) setEditingNote(null);
   };
@@ -178,7 +224,7 @@ export default function NotesSection() {
   const changeColor = (id: string, color: NoteColorId, e?: React.MouseEvent) => {
     e?.stopPropagation();
     setNotes((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, color, updatedAt: Date.now() } : n))
+      prev.map((n) => (n.id === id ? { ...n, color, updatedAt: Date.now() } : n)),
     );
     if (editingNote?.id === id) {
       setEditingNote((prev) => (prev ? { ...prev, color } : null));
@@ -198,10 +244,10 @@ export default function NotesSection() {
       prev.map((n) => {
         if (n.id !== noteId) return n;
         const checklist = n.checklist.map((item) =>
-          item.id === itemId ? { ...item, done: !item.done } : item
+          item.id === itemId ? { ...item, done: !item.done } : item,
         );
         return { ...n, checklist, updatedAt: Date.now() };
-      })
+      }),
     );
   };
 
@@ -211,27 +257,6 @@ export default function NotesSection() {
       setDraftTags([...draftTags, clean]);
     }
     setDraftTagInput('');
-  };
-
-  const saveEditedNote = () => {
-    if (!editingNote) return;
-    const cleanChecklist = editingNote.checklist
-      .map((c) => ({ ...c, text: c.text.trim() }))
-      .filter((c) => c.text.length > 0);
-
-    const normalized = normalizeNote({
-      ...editingNote,
-      checklist: editingNote.isChecklist ? cleanChecklist : [],
-      updatedAt: Date.now(),
-    });
-
-    if (normalized) {
-      setNotes((prev) => prev.map((n) => (n.id === normalized.id ? normalized : n)));
-    } else {
-      setNotes((prev) => prev.filter((n) => n.id !== editingNote.id));
-    }
-    setEditingNote(null);
-    setEditTagInput('');
   };
 
   const convertEditorMode = () => {
@@ -268,7 +293,7 @@ export default function NotesSection() {
           setConfirmDeleteId(null);
         }}
         className={`group break-inside-avoid rounded-2xl border p-4 transition-all hover:shadow-md cursor-pointer ${getCardSurfaceClass(
-          note.color
+          note.color,
         )}`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -283,10 +308,11 @@ export default function NotesSection() {
             type="button"
             onClick={(e) => togglePin(note.id, e)}
             title={note.pinned ? 'Desfijar nota' : 'Fijar arriba'}
-            className={`shrink-0 rounded-lg px-2 py-1 text-xs font-medium transition ${note.pinned
+            className={`shrink-0 rounded-lg px-2 py-1 text-xs font-medium transition ${
+              note.pinned
                 ? 'bg-accent text-accent-on'
                 : 'opacity-0 group-hover:opacity-100 bg-surface-2 text-muted hover:text-ink'
-              }`}
+            }`}
           >
             {note.pinned ? 'Fijada' : 'Fijar'}
           </button>
@@ -310,12 +336,13 @@ export default function NotesSection() {
                 <input
                   type="checkbox"
                   checked={item.done}
-                  onChange={() => { }}
+                  onChange={() => {}}
                   className="mt-1 h-3.5 w-3.5 rounded accent-[var(--accent)] cursor-pointer"
                 />
                 <span
-                  className={`break-words ${item.done ? 'line-through text-muted' : 'text-ink'
-                    }`}
+                  className={`break-words ${
+                    item.done ? 'line-through text-muted' : 'text-ink'
+                  }`}
                 >
                   {item.text}
                 </span>
@@ -363,9 +390,11 @@ export default function NotesSection() {
                 key={c.id}
                 type="button"
                 title={c.label}
+                aria-label={`Color ${c.label}`}
                 onClick={(e) => changeColor(note.id, c.id, e)}
-                className={`h-4 w-4 rounded-full transition-transform hover:scale-110 ${c.dot
-                  } ${note.color === c.id ? 'ring-2 ring-ink/50' : ''}`}
+                className={`h-4 w-4 rounded-full transition-transform hover:scale-110 ${c.dot} ${
+                  note.color === c.id ? 'ring-2 ring-ink/50' : ''
+                }`}
               />
             ))}
           </div>
@@ -408,8 +437,6 @@ export default function NotesSection() {
   return (
     <section className="space-y-6">
       {/* Encabezado y controles */}
-
-
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 sm:w-64">
           <input
@@ -426,22 +453,23 @@ export default function NotesSection() {
           <button
             type="button"
             onClick={() => setViewArchive(false)}
-            className={`rounded-lg px-3 py-1.5 transition ${!viewArchive ? 'bg-accent text-accent-on' : 'text-muted hover:text-ink'
-              }`}
+            className={`rounded-lg px-3 py-1.5 transition ${
+              !viewArchive ? 'bg-accent text-accent-on' : 'text-muted hover:text-ink'
+            }`}
           >
             Activas ({notes.filter((n) => !n.archived).length})
           </button>
           <button
             type="button"
             onClick={() => setViewArchive(true)}
-            className={`rounded-lg px-3 py-1.5 transition ${viewArchive ? 'bg-accent text-accent-on' : 'text-muted hover:text-ink'
-              }`}
+            className={`rounded-lg px-3 py-1.5 transition ${
+              viewArchive ? 'bg-accent text-accent-on' : 'text-muted hover:text-ink'
+            }`}
           >
             Archivadas ({archivedCount})
           </button>
         </div>
       </div>
-
 
       {/* Filtro por etiquetas */}
       {allTags.length > 0 && (
@@ -449,10 +477,11 @@ export default function NotesSection() {
           <button
             type="button"
             onClick={() => setSelectedTag('ALL')}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border transition ${selectedTag === 'ALL'
+            className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border transition ${
+              selectedTag === 'ALL'
                 ? 'bg-accent text-accent-on border-transparent'
                 : 'bg-surface-2 text-muted border-line hover:text-ink'
-              }`}
+            }`}
           >
             Todas
           </button>
@@ -461,10 +490,11 @@ export default function NotesSection() {
               key={tag}
               type="button"
               onClick={() => setSelectedTag((curr) => (curr === tag ? 'ALL' : tag))}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border transition ${selectedTag === tag
+              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border transition ${
+                selectedTag === tag
                   ? 'bg-accent text-accent-on border-transparent'
                   : 'bg-surface-2 text-muted border-line hover:text-ink'
-                }`}
+              }`}
             >
               #{tag}
             </button>
@@ -477,7 +507,7 @@ export default function NotesSection() {
         <div
           ref={composerRef}
           className={`mx-auto max-w-2xl rounded-2xl border shadow-sm transition-colors ${getCardSurfaceClass(
-            draftColor
+            draftColor,
           )}`}
         >
           {!composerOpen ? (
@@ -517,10 +547,11 @@ export default function NotesSection() {
                 <button
                   type="button"
                   onClick={() => setDraftPinned((p) => !p)}
-                  className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium border ${draftPinned
+                  className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium border ${
+                    draftPinned
                       ? 'bg-accent text-accent-on border-transparent'
                       : 'border-line bg-surface-2 text-muted hover:text-ink'
-                    }`}
+                  }`}
                 >
                   {draftPinned ? 'Fijada' : 'Fijar'}
                 </button>
@@ -545,8 +576,8 @@ export default function NotesSection() {
                         onChange={(e) =>
                           setDraftChecklist((prev) =>
                             prev.map((c) =>
-                              c.id === item.id ? { ...c, done: e.target.checked } : c
-                            )
+                              c.id === item.id ? { ...c, done: e.target.checked } : c,
+                            ),
                           )
                         }
                         className="h-4 w-4 rounded accent-[var(--accent)]"
@@ -559,8 +590,8 @@ export default function NotesSection() {
                         onChange={(e) =>
                           setDraftChecklist((prev) =>
                             prev.map((c) =>
-                              c.id === item.id ? { ...c, text: e.target.value } : c
-                            )
+                              c.id === item.id ? { ...c, text: e.target.value } : c,
+                            ),
                           )
                         }
                         onKeyDown={(e) => {
@@ -577,6 +608,7 @@ export default function NotesSection() {
                       {draftChecklist.length > 1 && (
                         <button
                           type="button"
+                          aria-label="Quitar elemento"
                           onClick={() =>
                             setDraftChecklist((prev) => prev.filter((c) => c.id !== item.id))
                           }
@@ -612,6 +644,7 @@ export default function NotesSection() {
                     #{t}
                     <button
                       type="button"
+                      aria-label={`Quitar etiqueta ${t}`}
                       onClick={() => setDraftTags((prev) => prev.filter((x) => x !== t))}
                       className="text-muted hover:text-danger"
                     >
@@ -643,9 +676,11 @@ export default function NotesSection() {
                         key={c.id}
                         type="button"
                         title={c.label}
+                        aria-label={`Color ${c.label}`}
                         onClick={() => setDraftColor(c.id)}
-                        className={`h-5 w-5 rounded-full ${c.dot} ${draftColor === c.id ? 'ring-2 ring-ink/60' : ''
-                          }`}
+                        className={`h-5 w-5 rounded-full ${c.dot} ${
+                          draftColor === c.id ? 'ring-2 ring-ink/60' : ''
+                        }`}
                       />
                     ))}
                   </div>
@@ -726,7 +761,7 @@ export default function NotesSection() {
           <div
             onClick={(e) => e.stopPropagation()}
             className={`w-full max-w-xl max-h-[85vh] flex flex-col rounded-2xl border p-5 shadow-2xl ${getCardSurfaceClass(
-              editingNote.color
+              editingNote.color,
             )}`}
           >
             <div className="flex items-center justify-between gap-2 pb-2">
@@ -743,10 +778,11 @@ export default function NotesSection() {
                 onClick={() =>
                   setEditingNote({ ...editingNote, pinned: !editingNote.pinned })
                 }
-                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium border ${editingNote.pinned
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium border ${
+                  editingNote.pinned
                     ? 'bg-accent text-accent-on border-transparent'
                     : 'border-line bg-surface-2 text-muted hover:text-ink'
-                  }`}
+                }`}
               >
                 {editingNote.pinned ? 'Fijada' : 'Fijar'}
               </button>
@@ -774,7 +810,7 @@ export default function NotesSection() {
                           setEditingNote({
                             ...editingNote,
                             checklist: editingNote.checklist.map((c) =>
-                              c.id === item.id ? { ...c, done: e.target.checked } : c
+                              c.id === item.id ? { ...c, done: e.target.checked } : c,
                             ),
                           })
                         }
@@ -787,7 +823,7 @@ export default function NotesSection() {
                           setEditingNote({
                             ...editingNote,
                             checklist: editingNote.checklist.map((c) =>
-                              c.id === item.id ? { ...c, text: e.target.value } : c
+                              c.id === item.id ? { ...c, text: e.target.value } : c,
                             ),
                           })
                         }
@@ -803,11 +839,13 @@ export default function NotesSection() {
                             });
                           }
                         }}
-                        className={`flex-1 bg-transparent text-sm focus:outline-none ${item.done ? 'line-through text-muted' : 'text-ink'
-                          }`}
+                        className={`flex-1 bg-transparent text-sm focus:outline-none ${
+                          item.done ? 'line-through text-muted' : 'text-ink'
+                        }`}
                       />
                       <button
                         type="button"
+                        aria-label="Quitar elemento"
                         onClick={() =>
                           setEditingNote({
                             ...editingNote,
@@ -848,6 +886,7 @@ export default function NotesSection() {
                     #{t}
                     <button
                       type="button"
+                      aria-label={`Quitar etiqueta ${t}`}
                       onClick={() =>
                         setEditingNote({
                           ...editingNote,
@@ -894,9 +933,11 @@ export default function NotesSection() {
                     key={c.id}
                     type="button"
                     title={c.label}
+                    aria-label={`Color ${c.label}`}
                     onClick={() => setEditingNote({ ...editingNote, color: c.id })}
-                    className={`h-5 w-5 rounded-full ${c.dot} ${editingNote.color === c.id ? 'ring-2 ring-ink/60' : ''
-                      }`}
+                    className={`h-5 w-5 rounded-full ${c.dot} ${
+                      editingNote.color === c.id ? 'ring-2 ring-ink/60' : ''
+                    }`}
                   />
                 ))}
                 <button
@@ -931,3 +972,5 @@ export default function NotesSection() {
     </section>
   );
 }
+
+export default NotesSection;

@@ -75,7 +75,7 @@ export function CategoryManager() {
         </div>
         
         <div className="p-4 border-t border-line bg-surface-2/30 text-xs text-muted text-center">
-          Al eliminar una categoría, sus artículos se mueven a "Otros".
+          Al eliminar una categoría, sus artículos se mueven a &quot;Otros&quot;.
         </div>
       </div>
     </div>

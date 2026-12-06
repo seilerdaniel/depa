@@ -92,6 +92,7 @@ import {
 export type Theme = 'light' | 'dark' | 'system';
 
 const THEME_STORAGE_KEY = 'depa.theme';
+const LIFESTYLE_RESTORE_EVENT = 'depa:restore-lifestyle-modules';
 
 // ==========================================
 // HELPERS DE TIPOS Y NARROWING
@@ -265,7 +266,7 @@ const reducer = (s: AppState, a: Action): AppState => {
       const inst = item.installments;
       const rawAmount =
         isInstallmentsObject(inst) && inst.count > 0 && inst.amount > 0
-          ? inst.amount
+          ? roundMoney(inst.count * inst.amount)
           : item.price;
 
       const amount = convertCurrency(
@@ -558,7 +559,24 @@ export interface ToastState {
   onAction?: () => void;
 }
 
-export interface BackupExportData {
+export interface BackupModulesData {
+  tasksState?: {
+    taskLists?: TaskList[];
+    tasks?: TaskItem[];
+  };
+  habits?: HabitItem[];
+  groceryState?: {
+    pantryItems?: PantryItem[];
+    groceryReceipts?: GroceryReceipt[];
+  };
+  workout?: {
+    routines?: WorkoutRoutine[];
+    sessions?: WorkoutSession[];
+  };
+  notes?: unknown;
+}
+
+export interface BackupExportData extends BackupModulesData {
   items: Item[];
   categories: string[];
   prefs: Prefs;
@@ -570,9 +588,9 @@ export interface BackupExportData {
   version: number;
 }
 
-export interface BackupImportData {
+export interface BackupImportData extends BackupModulesData {
   items?: unknown[];
-  categories?: string[];
+  categories?: unknown;
   prefs?: unknown;
   accounts?: unknown[];
   transactions?: unknown[];
@@ -1057,6 +1075,40 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     writeJson(EXTRA_KEYS.GROCERY, groceryState);
   }, [groceryState]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRestore = () => {
+      const savedTasks = readJson<{ taskLists?: TaskList[]; tasks?: TaskItem[] }>(
+        EXTRA_KEYS.TASKS,
+        {},
+      );
+      setTasksState({
+        taskLists:
+          Array.isArray(savedTasks.taskLists) && savedTasks.taskLists.length > 0
+            ? savedTasks.taskLists
+            : DEFAULT_TASK_LISTS,
+        tasks: Array.isArray(savedTasks.tasks) ? savedTasks.tasks : [],
+      });
+
+      const savedHabits = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
+      setHabits(Array.isArray(savedHabits) ? savedHabits : []);
+
+      const savedGrocery = readJson<{
+        pantryItems?: PantryItem[];
+        groceryReceipts?: GroceryReceipt[];
+      }>(EXTRA_KEYS.GROCERY, {});
+      setGroceryState({
+        pantryItems: Array.isArray(savedGrocery.pantryItems) ? savedGrocery.pantryItems : [],
+        groceryReceipts: Array.isArray(savedGrocery.groceryReceipts)
+          ? savedGrocery.groceryReceipts
+          : [],
+      });
+    };
+
+    window.addEventListener(LIFESTYLE_RESTORE_EVENT, onRestore);
+    return () => window.removeEventListener(LIFESTYLE_RESTORE_EVENT, onRestore);
+  }, []);
+
   const addPantryItem = useCallback(
     (input: Partial<PantryItem> & { name: string }): PantryItem => {
       const now = Date.now();
@@ -1483,6 +1535,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }),
     );
 
+    const tasksState = readJson<{ taskLists?: TaskList[]; tasks?: TaskItem[] }>(
+      EXTRA_KEYS.TASKS,
+      {},
+    );
+    const habits = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
+    const groceryState = readJson<{
+      pantryItems?: PantryItem[];
+      groceryReceipts?: GroceryReceipt[];
+    }>(EXTRA_KEYS.GROCERY, {});
+
+    let notesData: unknown = undefined;
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (key && key.startsWith('depa.notes')) {
+            notesData = readJson<unknown>(key, undefined);
+            break;
+          }
+        }
+      } catch {
+        // Ignorar errores de acceso a localStorage
+      }
+    }
+
     return {
       items,
       categories: snapshot.categories,
@@ -1492,9 +1569,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       savingsGoals: snapshot.savingsGoals,
       recurringExpenses: snapshot.recurringExpenses,
       debts: snapshot.debts,
-      version: 5,
+      tasksState: {
+        taskLists: Array.isArray(tasksState.taskLists) ? tasksState.taskLists : [],
+        tasks: Array.isArray(tasksState.tasks) ? tasksState.tasks : [],
+      },
+      habits: Array.isArray(habits) ? habits : [],
+      groceryState: {
+        pantryItems: Array.isArray(groceryState.pantryItems) ? groceryState.pantryItems : [],
+        groceryReceipts: Array.isArray(groceryState.groceryReceipts)
+          ? groceryState.groceryReceipts
+          : [],
+      },
+      workout: {
+        routines,
+        sessions,
+      },
+      ...(notesData !== undefined ? { notes: notesData } : {}),
+      version: 6,
     };
-  }, []);
+  }, [routines, sessions]);
 
   const silentAutoBackup = useCallback(async () => {
     try {
@@ -1623,8 +1716,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     state.savingsGoals,
     state.recurringExpenses,
     state.debts,
-    state.pantryItems,
-    state.groceryReceipts,
     state.ready,
     showToast,
   ]);
@@ -2847,11 +2938,87 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         const nextPrefs = normalizePrefs(parsed.prefs);
 
+        const rawCategories = Array.isArray(parsed.categories)
+          ? parsed.categories
+            .map((entry) =>
+              typeof entry === 'string' ? normalizeLabel(entry, CATEGORY_MAX_LENGTH) : '',
+            )
+            .filter((c): c is string => Boolean(c))
+          : [];
+        const safeCategories =
+          rawCategories.length > 0 ? Array.from(new Set(rawCategories)) : [...DEFAULT_CATEGORIES];
+
+        let restoredLifestyle = false;
+        if (
+          parsed.tasksState &&
+          typeof parsed.tasksState === 'object' &&
+          (Array.isArray(parsed.tasksState.taskLists) || Array.isArray(parsed.tasksState.tasks))
+        ) {
+          const nextTaskLists =
+            Array.isArray(parsed.tasksState.taskLists) && parsed.tasksState.taskLists.length > 0
+              ? parsed.tasksState.taskLists
+              : DEFAULT_TASK_LISTS;
+          const nextTasks = Array.isArray(parsed.tasksState.tasks) ? parsed.tasksState.tasks : [];
+          writeJson(EXTRA_KEYS.TASKS, { taskLists: nextTaskLists, tasks: nextTasks });
+          restoredLifestyle = true;
+        }
+
+        if (Array.isArray(parsed.habits)) {
+          writeJson(EXTRA_KEYS.HABITS, parsed.habits);
+          restoredLifestyle = true;
+        }
+
+        if (
+          parsed.groceryState &&
+          typeof parsed.groceryState === 'object' &&
+          (Array.isArray(parsed.groceryState.pantryItems) ||
+            Array.isArray(parsed.groceryState.groceryReceipts))
+        ) {
+          writeJson(EXTRA_KEYS.GROCERY, {
+            pantryItems: Array.isArray(parsed.groceryState.pantryItems)
+              ? parsed.groceryState.pantryItems
+              : [],
+            groceryReceipts: Array.isArray(parsed.groceryState.groceryReceipts)
+              ? parsed.groceryState.groceryReceipts
+              : [],
+          });
+          restoredLifestyle = true;
+        }
+
+        if (parsed.workout && typeof parsed.workout === 'object') {
+          if (Array.isArray(parsed.workout.routines)) {
+            setRoutines(parsed.workout.routines);
+          }
+          if (Array.isArray(parsed.workout.sessions)) {
+            setSessions(parsed.workout.sessions);
+          }
+        }
+
+        if (parsed.notes !== undefined && typeof window !== 'undefined') {
+          try {
+            let notesKey = 'depa.notes.v1';
+            for (let i = 0; i < window.localStorage.length; i += 1) {
+              const key = window.localStorage.key(i);
+              if (key && key.startsWith('depa.notes')) {
+                notesKey = key;
+                break;
+              }
+            }
+            writeJson(notesKey, parsed.notes);
+          } catch {
+            // Ignorar errores de escritura en localStorage
+          }
+        }
+
+        if (restoredLifestyle && typeof window !== 'undefined') {
+          window.dispatchEvent(new Event(LIFESTYLE_RESTORE_EVENT));
+        }
+
         dispatch({
           type: 'init',
           payload: {
             items: importedItems,
-            categories: parsed.categories ?? [...DEFAULT_CATEGORIES],
+            categories: safeCategories,
             prefs: nextPrefs,
             accounts: validAccounts,
             transactions: validTransactions,
@@ -3129,8 +3296,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           <DataContext.Provider value={dataValue}>
             <UIContext.Provider value={uiValue}>
               <WorkoutContext.Provider value={workoutValue}>
-                {children}
-                <p id="sr-status" className="sr-only" role="status" aria-live="polite" />
+                <LifestyleModulesProvider>
+                  {children}
+                  <p id="sr-status" className="sr-only" role="status" aria-live="polite" />
+                </LifestyleModulesProvider>
               </WorkoutContext.Provider>
             </UIContext.Provider>
           </DataContext.Provider>

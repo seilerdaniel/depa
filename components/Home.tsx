@@ -17,6 +17,25 @@ import { Icon } from './Icon';
 const LAST_BACKUP_KEY = 'depa.lastBackupAt';
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
+function readInitialLastBackupTs(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LAST_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+    const dateMs = Date.parse(raw);
+    if (Number.isFinite(dateMs) && dateMs > 0) {
+      return dateMs;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 interface ModuleKpi {
   label: string;
   value: string;
@@ -385,7 +404,7 @@ export function Home() {
   const { showToast } = useToast();
   const { routines, sessions } = useWorkout();
   const [notes, setNotes] = useState<Note[]>([]);
-  const [lastBackupTs, setLastBackupTs] = useState<number | null>(null);
+  const [lastBackupTs, setLastBackupTs] = useState<number | null>(readInitialLastBackupTs);
 
   // Estado de accesos rápidos
   const [quickModal, setQuickModal] = useState<QuickActionKind>(null);
@@ -404,24 +423,6 @@ export function Home() {
     return () => {
       active = false;
     };
-  }, []);
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(LAST_BACKUP_KEY);
-      if (!raw) return;
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        setLastBackupTs(parsed);
-        return;
-      }
-      const dateMs = Date.parse(raw);
-      if (Number.isFinite(dateMs) && dateMs > 0) {
-        setLastBackupTs(dateMs);
-      }
-    } catch {
-      setLastBackupTs(null);
-    }
   }, []);
 
   useEffect(() => {
@@ -522,6 +523,7 @@ export function Home() {
 
   const summary = useMemo(() => {
     const now = new Date();
+    const nowMs = now.getTime();
     const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const todayIso = now.toISOString().slice(0, 10);
 
@@ -609,8 +611,8 @@ export function Home() {
 
     const alerts: RadarAlert[] = [];
 
-    if (lastBackupTs !== null && Date.now() - lastBackupTs > FOURTEEN_DAYS_MS) {
-      const daysAgo = Math.floor((Date.now() - lastBackupTs) / (24 * 60 * 60 * 1000));
+    if (lastBackupTs !== null && nowMs - lastBackupTs > FOURTEEN_DAYS_MS) {
+      const daysAgo = Math.floor((nowMs - lastBackupTs) / (24 * 60 * 60 * 1000));
       alerts.push({
         id: 'backup-stale',
         title: `Respaldo hace ${daysAgo} días`,
@@ -665,7 +667,7 @@ export function Home() {
           ? rawGoal.deadline
           : Date.parse(rawGoal.deadline);
       if (!Number.isFinite(targetMs)) return false;
-      const diffDays = (targetMs - now.getTime()) / (24 * 60 * 60 * 1000);
+      const diffDays = (targetMs - nowMs) / (24 * 60 * 60 * 1000);
       return diffDays >= 0 && diffDays <= 14 && (g.currentAmount ?? 0) < g.targetAmount;
     });
 
@@ -740,11 +742,7 @@ export function Home() {
     accounts,
     transactions,
     savingsGoals,
-    data.items,
-    data.pantryItems,
-    data.tasks,
-    data.habits,
-    data.exportData,
+    data,
     notes,
     prefs.budget,
     lastBackupTs,
@@ -889,7 +887,7 @@ export function Home() {
         };
       })(),
     };
-  }, [summary, prefs.budget, fmt]);
+  }, [summary, prefs.budget, fmt, routines, sessions]);
 
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');

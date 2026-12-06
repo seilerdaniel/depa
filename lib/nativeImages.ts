@@ -224,7 +224,7 @@ export function useResolvedImageSrc(imageData: string | null | undefined, imageU
 
   useEffect(() => {
     if (!needsDisk) {
-      setResolved(direct);
+      const displaySrc = needsDisk ? resolved : direct;
       return;
     }
 

@@ -1,22 +1,36 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { useUI } from '@/state/AppProvider';
 import { Icon } from './Icon';
 import { NotificationBell } from './NotificationBell';
 
+const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
+
+function subscribeSystemDark(callback: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const mq = window.matchMedia(DARK_MEDIA_QUERY);
+  mq.addEventListener('change', callback);
+  return () => mq.removeEventListener('change', callback);
+}
+
+function getSystemDarkSnapshot() {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia(DARK_MEDIA_QUERY).matches;
+}
+
+function getSystemDarkServerSnapshot() {
+  return false;
+}
+
 export function Header() {
   const { view, setView, theme, setTheme, isSettingsOpen, setSettingsOpen } = useUI();
 
-  const [systemDark, setSystemDark] = useState(false);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    setSystemDark(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
+  const systemDark = useSyncExternalStore(
+    subscribeSystemDark,
+    getSystemDarkSnapshot,
+    getSystemDarkServerSnapshot,
+  );
 
   const isDark = theme === 'dark' || (theme === 'system' && systemDark);
 

@@ -95,6 +95,8 @@ export function StatementImporterModal({
   const [dragActive, setDragActive] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
 
   // Reset al abrir: cada importación empieza limpia.
   useEffect(() => {
@@ -108,8 +110,16 @@ export function StatementImporterModal({
     setRows([]);
     setError('');
     setBusy(false);
-    setTargetAccountId((previous) => previous || accounts[0]?.id || '');
-  }, [open, accounts]);
+    setTargetAccountId((previous) => previous || accountsRef.current[0]?.id || '');
+  }, [open]);
+
+  // Si las cuentas cargan después de abrir, fijar cuenta por defecto sin resetear el flujo
+  useEffect(() => {
+    if (!open) return;
+    if (!targetAccountId && accounts.length > 0) {
+      setTargetAccountId(accounts[0].id);
+    }
+  }, [open, accounts, targetAccountId]);
 
   useEffect(() => {
     if (!open) return;
@@ -315,10 +325,10 @@ export function StatementImporterModal({
                 key={item.id}
                 aria-current={step === item.id ? 'step' : undefined}
                 className={`rounded-full px-3 py-1 ${step === item.id
-                    ? 'bg-accent text-accent-on'
-                    : step > item.id
-                      ? 'bg-low-soft text-low'
-                      : 'bg-surface-3 text-muted'
+                  ? 'bg-accent text-accent-on'
+                  : step > item.id
+                    ? 'bg-low-soft text-low'
+                    : 'bg-surface-3 text-muted'
                   }`}
               >
                 {item.label}
@@ -377,8 +387,8 @@ export function StatementImporterModal({
                 onDragLeave={() => setDragActive(false)}
                 onDrop={onDrop}
                 className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-10 text-center transition-colors ${dragActive
-                    ? 'border-accent bg-accent-soft/30'
-                    : 'border-line-strong bg-surface-2/30'
+                  ? 'border-accent bg-accent-soft/30'
+                  : 'border-line-strong bg-surface-2/30'
                   }`}
               >
                 <Icon name="upload" size={22} className="text-muted" />
@@ -480,8 +490,8 @@ export function StatementImporterModal({
                         aria-pressed={active}
                         onClick={() => updateMapping({ amountMode: option.id })}
                         className={`rounded-xl border p-3 text-left transition-colors ${active
-                            ? 'border-accent bg-accent-soft/40 ring-1 ring-accent'
-                            : 'border-line bg-surface hover:border-line-strong'
+                          ? 'border-accent bg-accent-soft/40 ring-1 ring-accent'
+                          : 'border-line bg-surface hover:border-line-strong'
                           }`}
                       >
                         <span className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'}`}>
@@ -663,8 +673,8 @@ export function StatementImporterModal({
                             aria-label={`Cambiar a ${row.type === 'ingreso' ? 'gasto' : 'ingreso'}`}
                             title="Clic para alternar el tipo"
                             className={`inline-flex cursor-pointer rounded-full px-2 py-0.5 text-[0.6rem] font-bold transition-colors ${row.type === 'ingreso'
-                                ? 'bg-low-soft text-low hover:bg-low/20'
-                                : 'bg-danger-soft text-danger hover:bg-danger/20'
+                              ? 'bg-low-soft text-low hover:bg-low/20'
+                              : 'bg-danger-soft text-danger hover:bg-danger/20'
                               }`}
                           >
                             {row.type === 'ingreso' ? 'Ingreso' : 'Gasto'}

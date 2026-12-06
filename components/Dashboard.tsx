@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useData, usePrefs, useUI } from '@/state/AppProvider';
-import { PRIORITY, PRIORITY_MAP } from '@/lib/config';
+import { PRIORITY_MAP } from '@/lib/config';
 import {
   formatMonth, money, parsePrice, pluralize, currentMonthKey, summarizePurchases,
 } from '@/lib/utils';
@@ -30,11 +30,13 @@ export function Dashboard() {
   const [budgetDraft, setBudgetDraft] = useState<string>(() =>
     budget === null ? '' : formatBudget(budget),
   );
+  const [syncedBudget, setSyncedBudget] = useState<number | null>(budget);
 
   // Si el presupuesto cambia por fuera (import, otra vista), re-sincronizamos.
-  useEffect(() => {
+  if (budget !== syncedBudget) {
+    setSyncedBudget(budget);
     setBudgetDraft(budget === null ? '' : formatBudget(budget));
-  }, [budget]);
+  }
 
   // Misma función que usa PurchasesPanel: las dos pantallas no pueden divergir.
   const totals = useMemo(
@@ -95,17 +97,20 @@ export function Dashboard() {
 
     if (!trimmed) {
       setPrefs({ budget: null });
+      setSyncedBudget(null);
       setBudgetDraft('');
       return;
     }
 
     const parsed = parsePrice(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) {
+      setSyncedBudget(budget);
       setBudgetDraft(budget === null ? '' : formatBudget(budget));
       return;
     }
 
     setPrefs({ budget: parsed });
+    setSyncedBudget(parsed);
     setBudgetDraft(formatBudget(parsed));
   };
 

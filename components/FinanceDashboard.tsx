@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useFinance, usePrefs } from '@/state/AppProvider';
 import {
   analyzeRecurringExpenseStatus,
@@ -49,19 +49,24 @@ function UsdRatePill() {
   const { prefs, setPrefs } = usePrefs();
   const rate = prefs.usdRate ?? DEFAULT_USD_RATE;
   const [draft, setDraft] = useState(() => rateFormatter.format(rate));
+  const [syncedRate, setSyncedRate] = useState<number>(rate);
   const [editing, setEditing] = useState(false);
 
   // Si la cotización cambia por fuera (import, settings), re-sincronizamos.
-  useEffect(() => {
-    if (!editing) setDraft(rateFormatter.format(rate));
-  }, [rate, editing]);
+  if (!editing && rate !== syncedRate) {
+    setSyncedRate(rate);
+    setDraft(rateFormatter.format(rate));
+  }
 
   const commit = () => {
     setEditing(false);
     const parsed = parsePrice(draft);
     if (Number.isFinite(parsed) && parsed > 0) {
       setPrefs({ usdRate: parsed });
+      setSyncedRate(parsed);
+      setDraft(rateFormatter.format(parsed));
     } else {
+      setSyncedRate(rate);
       setDraft(rateFormatter.format(rate));
     }
   };
@@ -76,7 +81,10 @@ function UsdRatePill() {
         type="text"
         inputMode="decimal"
         value={draft}
-        onFocus={() => setEditing(true)}
+        onFocus={() => {
+          setEditing(true);
+          setSyncedRate(rate);
+        }}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -85,6 +93,7 @@ function UsdRatePill() {
             event.currentTarget.blur();
           }
           if (event.key === 'Escape') {
+            setSyncedRate(rate);
             setDraft(rateFormatter.format(rate));
             setEditing(false);
             event.currentTarget.blur();

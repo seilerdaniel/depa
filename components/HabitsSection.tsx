@@ -325,9 +325,9 @@ export function HabitsSection() {
     const avgRate =
       statsList.length > 0
         ? Math.round(
-            statsList.reduce((acc, st) => acc + st.last30Rate, 0) /
-              statsList.length,
-          )
+          statsList.reduce((acc, st) => acc + st.last30Rate, 0) /
+          statsList.length,
+        )
         : 0;
     return {
       totalActive: activeHabits.length,
@@ -553,11 +553,10 @@ export function HabitsSection() {
                       onClick={() =>
                         setForm((p) => ({ ...p, frequencyMode: mode.id }))
                       }
-                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        active
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${active
                           ? 'border-accent bg-accent-soft text-accent-ink'
                           : 'border-line bg-surface-2/40 text-muted hover:text-ink'
-                      }`}
+                        }`}
                     >
                       {mode.label}
                     </button>
@@ -575,11 +574,10 @@ export function HabitsSection() {
                         type="button"
                         onClick={() => toggleFormDay(wd.day)}
                         title={wd.label}
-                        className={`h-8 w-9 cursor-pointer rounded-lg border text-xs font-bold transition-colors ${
-                          selected
+                        className={`h-8 w-9 cursor-pointer rounded-lg border text-xs font-bold transition-colors ${selected
                             ? 'border-accent bg-accent text-accent-on'
                             : 'border-line bg-surface-2/40 text-muted hover:text-ink'
-                        }`}
+                          }`}
                       >
                         {wd.short}
                       </button>
@@ -597,11 +595,10 @@ export function HabitsSection() {
                         key={n}
                         type="button"
                         onClick={() => setForm((p) => ({ ...p, weeklyTarget: n }))}
-                        className={`h-8 w-8 cursor-pointer rounded-lg border text-xs font-bold tabular-nums transition-colors ${
-                          form.weeklyTarget === n
+                        className={`h-8 w-8 cursor-pointer rounded-lg border text-xs font-bold tabular-nums transition-colors ${form.weeklyTarget === n
                             ? 'border-accent bg-accent text-accent-on'
                             : 'border-line bg-surface-2/40 text-muted hover:text-ink'
-                        }`}
+                          }`}
                       >
                         {n}
                       </button>
@@ -623,13 +620,11 @@ export function HabitsSection() {
                       onClick={() => setForm((p) => ({ ...p, color: opt.id }))}
                       title={opt.label}
                       aria-label={`Color ${opt.label}`}
-                      className={`grid h-8 w-8 cursor-pointer place-items-center rounded-full transition-transform ${
-                        SWATCH_BG[opt.id]
-                      } ${
-                        selected
+                      className={`grid h-8 w-8 cursor-pointer place-items-center rounded-full transition-transform ${SWATCH_BG[opt.id]
+                        } ${selected
                           ? 'scale-110 ring-2 ring-ink ring-offset-2 ring-offset-surface'
                           : 'hover:scale-105'
-                      }`}
+                        }`}
                     >
                       {selected && (
                         <Icon
@@ -663,22 +658,20 @@ export function HabitsSection() {
           <button
             type="button"
             onClick={() => setShowArchived(false)}
-            className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
-              !showArchived
+            className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${!showArchived
                 ? 'bg-accent text-accent-on'
                 : 'border border-line bg-surface text-muted hover:text-ink'
-            }`}
+              }`}
           >
             Activos ({activeHabits.length})
           </button>
           <button
             type="button"
             onClick={() => setShowArchived(true)}
-            className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
-              showArchived
+            className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${showArchived
                 ? 'bg-accent text-accent-on'
                 : 'border border-line bg-surface text-muted hover:text-ink'
-            }`}
+              }`}
           >
             Archivados ({archivedHabits.length})
           </button>
@@ -773,8 +766,8 @@ export function HabitsSection() {
                           {formatFrequencyLabel(habit)}
                         </span>
                         <span className="rounded-full bg-surface-2 px-2.5 py-0.5 tabular-nums">
-                          Semana: {stats.weeklyProgress.done}/
-                          {stats.weeklyProgress.target}
+                          Semana: {stats.weeklyProgress?.done ?? 0}/
+                          {stats.weeklyProgress?.target ?? 7}
                         </span>
                         <span className="rounded-full bg-surface-2 px-2.5 py-0.5 tabular-nums">
                           Racha actual: {stats.currentStreak}d
@@ -794,11 +787,10 @@ export function HabitsSection() {
                       type="button"
                       onClick={() => toggleHabitDate(habit.id, todayKey)}
                       aria-pressed={stats.completedToday}
-                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-xs font-bold transition-all ${
-                        stats.completedToday
+                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-xs font-bold transition-all ${stats.completedToday
                           ? ACTIVE_CHECK_TONE[habit.color]
                           : 'border-line bg-surface-2/60 text-ink hover:border-line-strong'
-                      }`}
+                        }`}
                     >
                       <Icon name="check" size={15} />
                       {stats.completedToday ? 'Hecho hoy' : 'Marcar hoy'}
@@ -835,11 +827,10 @@ export function HabitsSection() {
                                 [habit.id]: 'month',
                               }))
                             }
-                            className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors ${
-                              rangeMode === 'month'
+                            className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors ${rangeMode === 'month'
                                 ? 'bg-surface text-ink shadow-xs'
                                 : 'text-muted hover:text-ink'
-                            }`}
+                              }`}
                           >
                             Mes actual
                           </button>
@@ -851,11 +842,10 @@ export function HabitsSection() {
                                 [habit.id]: 'quarter',
                               }))
                             }
-                            className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors ${
-                              rangeMode === 'quarter'
+                            className={`cursor-pointer rounded-md px-2 py-0.5 font-semibold transition-colors ${rangeMode === 'quarter'
                                 ? 'bg-surface text-ink shadow-xs'
                                 : 'text-muted hover:text-ink'
-                            }`}
+                              }`}
                           >
                             Trimestre (3m)
                           </button>
@@ -891,11 +881,10 @@ export function HabitsSection() {
                   {isExpanded && (
                     <div className="mt-3.5 space-y-2.5">
                       <div
-                        className={`grid grid-cols-1 gap-3 ${
-                          rangeMode === 'quarter'
+                        className={`grid grid-cols-1 gap-3 ${rangeMode === 'quarter'
                             ? 'md:grid-cols-3'
                             : 'max-w-md'
-                        }`}
+                          }`}
                       >
                         {months.map((month) => {
                           const completedInMonth = month.cells.filter(
@@ -904,12 +893,12 @@ export function HabitsSection() {
                           const monthTarget =
                             habit.frequencyMode === 'weekly_target'
                               ? Math.max(
-                                  1,
-                                  Math.round(
-                                    (habit.weeklyTarget / 7) *
-                                      month.elapsedScheduledDays,
-                                  ),
-                                )
+                                1,
+                                Math.round(
+                                  (habit.weeklyTarget / 7) *
+                                  month.elapsedScheduledDays,
+                                ),
+                              )
                               : month.elapsedScheduledDays;
                           const monthRate = Math.min(
                             100,
@@ -983,21 +972,18 @@ export function HabitsSection() {
                                         title={`${cell.isToday ? 'Hoy · ' : ''}${cell.label} · ${statusText}`}
                                         aria-label={`${cell.isToday ? 'Hoy, ' : ''}${cell.label}, ${statusText}`}
                                         aria-pressed={done}
-                                        className={`flex h-6 items-center justify-center rounded-md border transition-all ${
-                                          disabled
+                                        className={`flex h-6 items-center justify-center rounded-md border transition-all ${disabled
                                             ? 'cursor-default opacity-35'
                                             : 'cursor-pointer hover:scale-105'
-                                        } ${
-                                          done
+                                          } ${done
                                             ? ACTIVE_CHECK_TONE[habit.color]
                                             : cell.isScheduled
                                               ? 'border-line bg-surface/80 text-muted hover:border-line-strong'
                                               : 'border-dashed border-line/60 bg-transparent text-muted/60'
-                                        } ${
-                                          cell.isToday
+                                          } ${cell.isToday
                                             ? 'ring-2 ring-ink ring-offset-1 ring-offset-surface'
                                             : ''
-                                        }`}
+                                          }`}
                                       >
                                         {done ? (
                                           <Icon name="check" size={12} />
