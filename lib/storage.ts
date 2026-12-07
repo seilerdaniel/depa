@@ -223,9 +223,10 @@ async function writeItemsDirect(items: Item[]) {
     INSERT INTO items (
       id, name, category, subcategory, price, currency, priority, bought, wishlist, createdAt, 
       purchaseUrl, imageUrl, imageData, storeName, storeLocation, dimensions, 
-      installments, purchaseMonth, notes, brand, model, color, warranty, orderNumber, options
+      installments, purchaseMonth, notes, brand, model, color, warranty, orderNumber, options,
+      quantity, shippingCost
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27
     )
     ON CONFLICT(id) DO UPDATE SET
       name=excluded.name, category=excluded.category, subcategory=excluded.subcategory, 
@@ -235,7 +236,8 @@ async function writeItemsDirect(items: Item[]) {
       imageData=excluded.imageData, storeName=excluded.storeName, storeLocation=excluded.storeLocation, 
       dimensions=excluded.dimensions, installments=excluded.installments, purchaseMonth=excluded.purchaseMonth, 
       notes=excluded.notes, brand=excluded.brand, model=excluded.model, color=excluded.color, 
-      warranty=excluded.warranty, orderNumber=excluded.orderNumber, options=excluded.options
+      warranty=excluded.warranty, orderNumber=excluded.orderNumber, options=excluded.options,
+      quantity=excluded.quantity, shippingCost=excluded.shippingCost
   `;
 
   for (const i of items) {
@@ -270,6 +272,8 @@ async function writeItemsDirect(items: Item[]) {
       i.warranty,
       i.orderNumber,
       serializedOptions,
+      i.quantity ?? 1,
+      i.shippingCost ?? 0,
     ]);
   }
 }
@@ -384,12 +388,13 @@ async function writeTransactionsDirect(transactions: Transaction[]) {
   await deleteRemovedRows(db, 'transactions', 'id', transactions.map((t) => t.id));
 
   const query = `
-    INSERT INTO transactions (id, accountId, destinationAccountId, type, amount, date, category, notes, linkedItemId) 
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    INSERT INTO transactions (id, accountId, destinationAccountId, type, amount, date, category, notes, linkedItemId, recurringExpenseId, createdAt) 
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT(id) DO UPDATE SET
       accountId=excluded.accountId, destinationAccountId=excluded.destinationAccountId, 
       type=excluded.type, amount=excluded.amount, date=excluded.date, 
-      category=excluded.category, notes=excluded.notes, linkedItemId=excluded.linkedItemId
+      category=excluded.category, notes=excluded.notes, linkedItemId=excluded.linkedItemId,
+      recurringExpenseId=excluded.recurringExpenseId, createdAt=excluded.createdAt
   `;
 
   for (const t of transactions) {
@@ -403,6 +408,8 @@ async function writeTransactionsDirect(transactions: Transaction[]) {
       t.category,
       t.notes,
       t.linkedItemId ?? null,
+      t.recurringExpenseId ?? null,
+      t.createdAt ?? t.date,
     ]);
   }
 }

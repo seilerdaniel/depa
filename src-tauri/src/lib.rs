@@ -257,6 +257,17 @@ fn migrations() -> Vec<Migration> {
             ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 12,
+            description: "add_missing_item_transaction_fields",
+            sql: "
+      ALTER TABLE items ADD COLUMN quantity REAL NOT NULL DEFAULT 1;
+      ALTER TABLE items ADD COLUMN shippingCost REAL NOT NULL DEFAULT 0;
+      ALTER TABLE transactions ADD COLUMN recurringExpenseId TEXT;
+      ALTER TABLE transactions ADD COLUMN createdAt INTEGER;
+    ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

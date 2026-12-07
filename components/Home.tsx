@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useData, useFinance, usePrefs, useUI, useToast, useWorkout } from '@/state/AppProvider';
+import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery } from '@/state/AppProvider';
 import { HOME_MODULES } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
@@ -388,16 +388,11 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
 }
 
 export function Home() {
-  const data = useData() as ReturnType<typeof useData> & {
-    pantryItems?: Parameters<typeof analyzePantryCart>[0];
-    tasks?: { id: string; done?: boolean; completed?: boolean; dueDate?: string | number | null }[];
-    habits?: { id: string; streak?: number; completedDates?: string[]; lastCompleted?: string }[];
-    exportData?: () => void;
-    addItem?: (payload: Record<string, unknown>) => unknown;
-  };
-  const finance = useFinance() as ReturnType<typeof useFinance> & {
-    addTransaction?: (payload: Record<string, unknown>) => unknown;
-  };
+  const data = useData();
+  const finance = useFinance();
+  const { tasks, taskLists } = useTasks();
+  const { habits } = useHabits();
+  const { pantryItems, groceryReceipts } = useGrocery();
   const { accounts, transactions, savingsGoals } = finance;
   const { prefs } = usePrefs();
   const { setView, setSettingsOpen } = useUI();
@@ -466,10 +461,15 @@ export function Home() {
     }
 
     if (typeof finance.addTransaction === 'function') {
+      const accountId = expenseAccountId || accounts[0]?.id;
+      if (!accountId) {
+        showToast('No hay cuentas disponibles');
+        return;
+      }
       finance.addTransaction({
         type: 'gasto',
         amount: parsedAmount,
-        accountId: expenseAccountId || accounts[0]?.id || undefined,
+        accountId,
         category: 'Gasto rápido',
         notes: expenseNote.trim() || 'Gasto rápido desde Inicio',
         date: new Date().toISOString(),
@@ -502,7 +502,6 @@ export function Home() {
         name: cleanName,
         price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
         category: purchaseCategory || 'General',
-        bought: false,
         wishlist: false,
       });
       showToast(`"${cleanName}" agregado a Compras`);
@@ -571,14 +570,14 @@ export function Home() {
       .filter((i) => Boolean(i.bought))
       .reduce((acc, i) => acc + i.price, 0);
 
-    const pantryAnalysis = analyzePantryCart(data.pantryItems ?? []);
+    const pantryAnalysis = analyzePantryCart(pantryItems ?? []);
     const pantryNeededCount = pantryAnalysis.missingCount + pantryAnalysis.cartCount;
 
     const activeNotes = notes.filter((n) => !n.archived);
     const pinnedNotesCount = activeNotes.filter((n) => n.pinned).length;
 
-    const tasksList = data.tasks ?? [];
-    const openTasks = tasksList.filter((t) => !t.done && !t.completed);
+    const tasksList = tasks ?? [];
+    const openTasks = tasksList.filter((t) => !t.completed);
     const dueTodayOrOverdueTasks = openTasks.filter((t) => {
       if (!t.dueDate) return false;
       const dueStr =
@@ -588,17 +587,12 @@ export function Home() {
       return dueStr <= todayIso;
     });
 
-    const habitsList = data.habits ?? [];
-    const habitsCompletedToday = habitsList.filter((h) => {
-      if (Array.isArray(h.completedDates) && h.completedDates.includes(todayIso)) {
-        return true;
-      }
-      if (h.lastCompleted && String(h.lastCompleted).slice(0, 10) === todayIso) {
-        return true;
-      }
-      return false;
-    }).length;
-    const bestStreak = habitsList.reduce((max, h) => Math.max(max, h.streak ?? 0), 0);
+    const habitsList = habits ?? [];
+    const habitsCompletedToday = habitsList.filter((h) =>
+      Array.isArray(h.completedDates) && h.completedDates.includes(todayIso),
+    ).length;
+    // streak no está en HabitItem (se calcula en HabitStats), usamos 0 como fallback
+    const bestStreak = 0;
 
     const urgentPendingItem =
       pendingItems.find((i) => String(i.priority).toLowerCase() === 'urgente') ??

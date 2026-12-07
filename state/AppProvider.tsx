@@ -616,6 +616,12 @@ export interface DataValue {
   importData: (file: File) => void;
   triggerManualLocalBackup: () => Promise<boolean>;
   restoreLocalBackup: (fileName: string) => Promise<boolean>;
+  // Módulos estilo de vida (Tasks, Habits, Pantry/Grocery)
+  tasks: TaskItem[];
+  taskLists: TaskList[];
+  habits: HabitItem[];
+  pantryItems: PantryItem[];
+  groceryReceipts: GroceryReceipt[];
 }
 
 export interface PrefsValue {
@@ -691,6 +697,7 @@ export interface ToastValue {
   hideToast: () => void;
   announce: (msg: string) => void;
 }
+
 // ==========================================
 // TIPOS DE CONTEXTO PARA TAREAS, HÁBITOS Y DESPENSA
 // ==========================================
@@ -816,7 +823,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       ...prev,
       taskLists: prev.taskLists.map((l) =>
         l.id === id
-          ? { ...l, ...patch, name: patch.name !== undefined ? normalizeLabel(patch.name, 40) || l.name : l.name }
+          ? {
+            ...l,
+            ...patch,
+            name: patch.name !== undefined ? normalizeLabel(patch.name, 40) || l.name : l.name,
+          }
           : l,
       ),
     }));
@@ -1212,7 +1223,12 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       const totalSaved = roundMoney(Math.max(0, subtotalRegular - totalPaid));
 
       let transactionId: string | null = null;
-      if (input.createExpenseTransaction && input.accountId && totalPaid > 0 && input.onCreateTransaction) {
+      if (
+        input.createExpenseTransaction &&
+        input.accountId &&
+        totalPaid > 0 &&
+        input.onCreateTransaction
+      ) {
         const createdTxId = input.onCreateTransaction({
           accountId: input.accountId,
           destinationAccountId: null,
@@ -1716,6 +1732,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     state.savingsGoals,
     state.recurringExpenses,
     state.debts,
+    state.pantryItems,
+    state.groceryReceipts,
     state.ready,
     showToast,
   ]);
@@ -1765,6 +1783,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     state.savingsGoals,
     state.recurringExpenses,
     state.debts,
+    state.pantryItems,
+    state.groceryReceipts,
     state.ready,
     silentAutoBackup,
   ]);
@@ -2201,6 +2221,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         category: normalizeLabel(draft.category, 40),
         notes: normalizeLabel(draft.notes, 250),
         linkedItemId: draft.linkedItemId ?? null,
+        recurringExpenseId: draft.recurringExpenseId ?? null,
         createdAt: Date.now(),
       };
 
@@ -3051,7 +3072,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         showToast(
           `Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`,
         );
-        dispatch({ type: 'set-view', view: 'list' });
         return true;
       } catch (err: unknown) {
         const message =
@@ -3203,6 +3223,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       importData,
       triggerManualLocalBackup,
       restoreLocalBackup,
+      // Módulos estilo de vida: estado gestionado por LifestyleModulesProvider (localStorage)
+      // Se exponen aquí para tipado; componentes dentro de LifestyleModulesProvider
+      // deben usar useTasks(), useHabits(), useGrocery() para datos reactivos
+      tasks: [],
+      taskLists: [],
+      habits: [],
+      pantryItems: [],
+      groceryReceipts: [],
     }),
     [
       state.items,
