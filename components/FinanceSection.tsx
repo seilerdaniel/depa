@@ -8,6 +8,7 @@ import type { Account, AccountSortMode, AccountType, Currency, TransactionType }
 import { Icon } from './Icon';
 import { SubscriptionsSection } from './SubscriptionsSection';
 import { RecurringExpensesSection } from './RecurringExpensesSection';
+import { StatementImporterModal } from './StatementImporterModal';
 
 // ==========================================
 // CONSTANTES LOCALES
@@ -238,12 +239,11 @@ export function FinanceSection() {
   });
   const [txNotes, setTxNotes] = useState('');
   const [txError, setTxError] = useState('');
+  const [isImporterOpen, setIsImporterOpen] = useState(false);
 
-  // Sincronizar cuenta por defecto en el form de movimiento
-  useEffect(() => {
-    if (accounts.length > 0 && !txAccountId) {
-      setTxAccountId(accounts[0].id);
-    }
+  const effectiveTxAccountId = useMemo(() => {
+    if (txAccountId && accounts.some((a) => a.id === txAccountId)) return txAccountId;
+    return accounts[0]?.id ?? '';
   }, [accounts, txAccountId]);
 
   // Abrir formulario al disparar "+ Nuevo movimiento" desde el header de Mis Finanzas
@@ -263,19 +263,19 @@ export function FinanceSection() {
       setTxError('Ingresá un monto mayor a 0.');
       return;
     }
-    if (!txAccountId) {
+    if (!effectiveTxAccountId) {
       setTxError('Seleccioná una cuenta.');
       return;
     }
     if (txType === 'transferencia') {
       if (!txDestinationId) return setTxError('Seleccioná la cuenta de destino.');
-      if (txDestinationId === txAccountId) {
+      if (txDestinationId === effectiveTxAccountId) {
         return setTxError('La cuenta de destino debe ser distinta a la de origen.');
       }
     }
 
     const success = addTransaction({
-      accountId: txAccountId,
+      accountId: effectiveTxAccountId,
       destinationAccountId: txType === 'transferencia' ? txDestinationId : null,
       type: txType,
       amount,
@@ -362,9 +362,8 @@ export function FinanceSection() {
                     key={curr}
                     type="button"
                     onClick={() => setCurrencyFilter(curr)}
-                    className={`cursor-pointer rounded-lg px-2.5 py-1 font-semibold transition-colors ${
-                      active ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
-                    }`}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 font-semibold transition-colors ${active ? 'bg-ink text-surface' : 'text-muted hover:text-ink'
+                      }`}
                   >
                     {curr === 'all' ? 'Todas' : curr}
                   </button>
@@ -501,9 +500,8 @@ export function FinanceSection() {
                       Saldo actual
                     </p>
                     <p
-                      className={`text-xl font-bold tabular-nums tracking-tight ${
-                        account.balance < 0 ? 'text-danger' : 'text-ink'
-                      }`}
+                      className={`text-xl font-bold tabular-nums tracking-tight ${account.balance < 0 ? 'text-danger' : 'text-ink'
+                        }`}
                     >
                       {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
                     </p>
@@ -637,11 +635,10 @@ export function FinanceSection() {
                         aria-label={`Color ${option.label}`}
                         title={option.label}
                         style={{ backgroundColor: option.swatch }}
-                        className={`relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${
-                          selected
+                        className={`relative flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${selected
                             ? 'scale-110 border-ink ring-2 ring-ink/20 shadow-md'
                             : 'border-transparent hover:scale-105 hover:border-line-strong'
-                        }`}
+                          }`}
                       >
                         {selected && (
                           <Icon name="check" size={14} className="text-white drop-shadow-md" />
@@ -652,11 +649,10 @@ export function FinanceSection() {
 
                   <label
                     title="Elegir color personalizado"
-                    className={`relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-line-strong bg-surface transition-transform hover:scale-105 ${
-                      !COLOR_OPTIONS.some((o) => o.id === accountColor)
+                    className={`relative flex h-8 w-8 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-line-strong bg-surface transition-transform hover:scale-105 ${!COLOR_OPTIONS.some((o) => o.id === accountColor)
                         ? 'scale-110 border-solid border-ink ring-2 ring-ink/20'
                         : ''
-                    }`}
+                      }`}
                     style={
                       !COLOR_OPTIONS.some((o) => o.id === accountColor)
                         ? { backgroundColor: accountColor }
@@ -763,14 +759,23 @@ export function FinanceSection() {
               Ingresos, gastos y transferencias. Las transferencias mueven las dos cuentas.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsTxFormOpen(!isTxFormOpen)}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-bold text-accent-on transition-colors hover:bg-accent-ink"
-          >
-            <Icon name="plus" size={14} />{' '}
-            {isTxFormOpen ? 'Cerrar formulario' : 'Nuevo movimiento'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsImporterOpen(true)}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-bold text-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <Icon name="upload" size={14} /> Importar extracto
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsTxFormOpen(!isTxFormOpen)}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-bold text-accent-on transition-colors hover:bg-accent-ink"
+            >
+              <Icon name="plus" size={14} />{' '}
+              {isTxFormOpen ? 'Cerrar formulario' : 'Nuevo movimiento'}
+            </button>
+          </div>
         </div>
 
         <div className="p-4 sm:p-6">
@@ -790,9 +795,8 @@ export function FinanceSection() {
                       setTxType(t);
                       setTxError('');
                     }}
-                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
-                      txType === t ? 'bg-surface-2 text-ink shadow-sm' : 'text-muted hover:text-ink'
-                    }`}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${txType === t ? 'bg-surface-2 text-ink shadow-sm' : 'text-muted hover:text-ink'
+                      }`}
                   >
                     {TX_LABEL[t]}
                   </button>
@@ -840,7 +844,7 @@ export function FinanceSection() {
                   </label>
                   <select
                     id="tx-account"
-                    value={txAccountId}
+                    value={effectiveTxAccountId}
                     onChange={(e) => setTxAccountId(e.target.value)}
                     className={`${INPUT_CLASS} appearance-none cursor-pointer`}
                   >
@@ -864,7 +868,7 @@ export function FinanceSection() {
                     >
                       <option value="">Elegí una cuenta</option>
                       {accounts
-                        .filter((a) => a.id !== txAccountId)
+                        .filter((a) => a.id !== effectiveTxAccountId)
                         .map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.name}
@@ -946,13 +950,12 @@ export function FinanceSection() {
                     >
                       <div className="flex items-center gap-3">
                         <div
-                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
-                            t.type === 'ingreso'
+                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${t.type === 'ingreso'
                               ? 'bg-low-soft text-low'
                               : t.type === 'gasto'
                                 ? 'bg-danger-soft text-danger'
                                 : 'bg-surface-3 text-muted'
-                          }`}
+                            }`}
                         >
                           <Icon
                             name={
@@ -977,13 +980,12 @@ export function FinanceSection() {
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
                         <span
-                          className={`text-sm font-bold tabular-nums ${
-                            t.type === 'ingreso'
+                          className={`text-sm font-bold tabular-nums ${t.type === 'ingreso'
                               ? 'text-low'
                               : t.type === 'gasto'
                                 ? 'text-danger'
                                 : 'text-ink'
-                          }`}
+                            }`}
                         >
                           {t.type === 'ingreso' ? '+' : t.type === 'gasto' ? '-' : ''}
                           {money(t.amount)}
@@ -1006,6 +1008,11 @@ export function FinanceSection() {
           </div>
         </div>
       </section>
+
+      <StatementImporterModal
+        open={isImporterOpen}
+        onClose={() => setIsImporterOpen(false)}
+      />
     </div>
   );
 }

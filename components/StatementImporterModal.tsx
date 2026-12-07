@@ -1,15 +1,19 @@
 'use client';
 
 import {
-  useCallback, useEffect, useRef, useState,
-  type ChangeEvent, type DragEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
 } from 'react';
 import { useFinance } from '@/state/AppProvider';
 import { moneyWithCurrency } from '@/lib/utils';
 import {
   buildStatementPreview,
   detectColumnMapping,
-  guessCategoryFromConcept,
   parseStatementFile,
   STATEMENT_CATEGORIES,
   type ParsedStatementRow,
@@ -83,6 +87,7 @@ export function StatementImporterModal({
 }) {
   const { accounts, transactions, addTransactionsBatch } = useFinance();
 
+  const [prevOpen, setPrevOpen] = useState(open);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [targetAccountId, setTargetAccountId] = useState('');
   const [fileName, setFileName] = useState('');
@@ -95,13 +100,9 @@ export function StatementImporterModal({
   const [dragActive, setDragActive] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const accountsRef = useRef(accounts);
-  accountsRef.current = accounts;
 
-  // Reset al abrir: cada importación empieza limpia.
-  useEffect(() => {
-    if (!open) return;
-
+  if (open && !prevOpen) {
+    setPrevOpen(true);
     setStep(1);
     setFileName('');
     setTable(null);
@@ -110,16 +111,16 @@ export function StatementImporterModal({
     setRows([]);
     setError('');
     setBusy(false);
-    setTargetAccountId((previous) => previous || accountsRef.current[0]?.id || '');
-  }, [open]);
+  } else if (!open && prevOpen) {
+    setPrevOpen(false);
+  }
 
-  // Si las cuentas cargan después de abrir, fijar cuenta por defecto sin resetear el flujo
-  useEffect(() => {
-    if (!open) return;
-    if (!targetAccountId && accounts.length > 0) {
-      setTargetAccountId(accounts[0].id);
+  const effectiveTargetAccountId = useMemo(() => {
+    if (targetAccountId && accounts.some((a) => a.id === targetAccountId)) {
+      return targetAccountId;
     }
-  }, [open, accounts, targetAccountId]);
+    return accounts[0]?.id ?? '';
+  }, [accounts, targetAccountId]);
 
   useEffect(() => {
     if (!open) return;
@@ -180,7 +181,7 @@ export function StatementImporterModal({
   const buildPreview = () => {
     if (!table || !mapping) return;
 
-    if (!targetAccountId) {
+    if (!effectiveTargetAccountId) {
       setError('Elegí una cuenta destino.');
       return;
     }
@@ -203,7 +204,7 @@ export function StatementImporterModal({
     }
 
     const preview = buildStatementPreview(table, mapping, {
-      targetAccountId,
+      targetAccountId: effectiveTargetAccountId,
       transactions,
       invertSigns,
     });
@@ -228,7 +229,7 @@ export function StatementImporterModal({
   const selectNone = () => setRows((previous) => previous.map((row) => ({ ...row, selected: false })));
 
   const selectedRows = rows.filter((row) => row.selected);
-  const targetAccount = accounts.find((account) => account.id === targetAccountId) ?? null;
+  const targetAccount = accounts.find((account) => account.id === effectiveTargetAccountId) ?? null;
   const targetCurrency = targetAccount?.currency ?? 'ARS';
   const duplicateCount = rows.filter((row) => row.isDuplicate).length;
   const netImpact = selectedRows.reduce(
@@ -244,7 +245,7 @@ export function StatementImporterModal({
 
     const imported = addTransactionsBatch(
       selectedRows.map((row) => ({
-        accountId: targetAccountId,
+        accountId: effectiveTargetAccountId,
         destinationAccountId: null,
         type: row.type,
         amount: row.amount,
@@ -254,7 +255,7 @@ export function StatementImporterModal({
         linkedItemId: null,
         recurringExpenseId: null,
         createdAt: Date.now(),
-      }))
+      })),
     );
 
     if (imported === 0) {
@@ -325,10 +326,10 @@ export function StatementImporterModal({
                 key={item.id}
                 aria-current={step === item.id ? 'step' : undefined}
                 className={`rounded-full px-3 py-1 ${step === item.id
-                  ? 'bg-accent text-accent-on'
-                  : step > item.id
-                    ? 'bg-low-soft text-low'
-                    : 'bg-surface-3 text-muted'
+                    ? 'bg-accent text-accent-on'
+                    : step > item.id
+                      ? 'bg-low-soft text-low'
+                      : 'bg-surface-3 text-muted'
                   }`}
               >
                 {item.label}
@@ -347,7 +348,7 @@ export function StatementImporterModal({
                 </label>
                 <select
                   id="statement-account"
-                  value={targetAccountId}
+                  value={effectiveTargetAccountId}
                   onChange={(event) => {
                     setTargetAccountId(event.target.value);
                     setError('');
@@ -387,17 +388,13 @@ export function StatementImporterModal({
                 onDragLeave={() => setDragActive(false)}
                 onDrop={onDrop}
                 className={`flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-10 text-center transition-colors ${dragActive
-                  ? 'border-accent bg-accent-soft/30'
-                  : 'border-line-strong bg-surface-2/30'
+                    ? 'border-accent bg-accent-soft/30'
+                    : 'border-line-strong bg-surface-2/30'
                   }`}
               >
                 <Icon name="upload" size={22} className="text-muted" />
-                <p className="text-sm font-bold text-ink">
-                  Arrastrá el extracto acá
-                </p>
-                <p className="text-xs text-muted">
-                  CSV, TXT, XLSX o XLS · hasta 4 MB recomendados
-                </p>
+                <p className="text-sm font-bold text-ink">Arrastrá el extracto acá</p>
+                <p className="text-xs text-muted">CSV, TXT, XLSX o XLS · hasta 4 MB recomendados</p>
 
                 <button
                   type="button"
@@ -490,11 +487,14 @@ export function StatementImporterModal({
                         aria-pressed={active}
                         onClick={() => updateMapping({ amountMode: option.id })}
                         className={`rounded-xl border p-3 text-left transition-colors ${active
-                          ? 'border-accent bg-accent-soft/40 ring-1 ring-accent'
-                          : 'border-line bg-surface hover:border-line-strong'
+                            ? 'border-accent bg-accent-soft/40 ring-1 ring-accent'
+                            : 'border-line bg-surface hover:border-line-strong'
                           }`}
                       >
-                        <span className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'}`}>
+                        <span
+                          className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'
+                            }`}
+                        >
                           {option.title}
                         </span>
                         <span className="mt-0.5 block text-[0.68rem] text-muted">{option.hint}</span>
@@ -578,7 +578,10 @@ export function StatementImporterModal({
                     tone: netImpact < 0 ? 'text-danger' : 'text-low',
                   },
                 ].map((stat) => (
-                  <div key={stat.label} className="rounded-2xl border border-line bg-surface-2/40 px-3 py-2">
+                  <div
+                    key={stat.label}
+                    className="rounded-2xl border border-line bg-surface-2/40 px-3 py-2"
+                  >
                     <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
                       {stat.label}
                     </p>
@@ -657,9 +660,7 @@ export function StatementImporterModal({
                             aria-label="Concepto"
                             className="w-full min-w-[180px] rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink focus:border-accent focus:outline-none"
                           />
-                          {row.isDuplicate && (
-                            <span className="sr-only">Posible duplicado</span>
-                          )}
+                          {row.isDuplicate && <span className="sr-only">Posible duplicado</span>}
                         </td>
 
                         <td className="px-2 py-2">
@@ -673,8 +674,8 @@ export function StatementImporterModal({
                             aria-label={`Cambiar a ${row.type === 'ingreso' ? 'gasto' : 'ingreso'}`}
                             title="Clic para alternar el tipo"
                             className={`inline-flex cursor-pointer rounded-full px-2 py-0.5 text-[0.6rem] font-bold transition-colors ${row.type === 'ingreso'
-                              ? 'bg-low-soft text-low hover:bg-low/20'
-                              : 'bg-danger-soft text-danger hover:bg-danger/20'
+                                ? 'bg-low-soft text-low hover:bg-low/20'
+                                : 'bg-danger-soft text-danger hover:bg-danger/20'
                               }`}
                           >
                             {row.type === 'ingreso' ? 'Ingreso' : 'Gasto'}
@@ -724,7 +725,10 @@ export function StatementImporterModal({
           )}
 
           {error && (
-            <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">
+            <p
+              role="alert"
+              className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-semibold text-danger"
+            >
               {error}
             </p>
           )}
@@ -778,11 +782,12 @@ export function StatementImporterModal({
               <button
                 type="button"
                 onClick={handleImport}
-                disabled={selectedRows.length === 0 || !targetAccountId}
+                disabled={selectedRows.length === 0 || !effectiveTargetAccountId}
                 className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-5 text-xs font-bold text-accent-on transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Icon name="check" size={14} />
-                Importar {selectedRows.length} {selectedRows.length === 1 ? 'movimiento' : 'movimientos'}
+                Importar {selectedRows.length}{' '}
+                {selectedRows.length === 1 ? 'movimiento' : 'movimientos'}
               </button>
             )}
           </div>
