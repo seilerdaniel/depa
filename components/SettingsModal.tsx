@@ -19,6 +19,7 @@ import { Icon } from './Icon';
 type SettingsTab = 'general' | 'home' | 'data';
 
 const LAST_BACKUP_KEY = 'depa.lastBackupAt';
+const DEFAULT_CARDS_FALLBACK = createDefaultHomeCards();
 
 const THEME_OPTIONS: { id: Theme; label: string; hint: string }[] = [
   { id: 'light', label: 'Claro', hint: 'Fondo cálido de día' },
@@ -88,6 +89,27 @@ function formatAutoBackupDate(timestamp: number): string {
   return `${AUTO_BACKUP_DATE.format(new Date(timestamp))} hs`;
 }
 
+function resolveCardConfig(
+  homeCards: Partial<Record<HomeModuleId, HomeCardConfig>> | undefined,
+  moduleId: HomeModuleId,
+): HomeCardConfig {
+  const fallback = DEFAULT_CARDS_FALLBACK[moduleId];
+  const current = homeCards?.[moduleId];
+  if (!current) return fallback;
+
+  const color: CardAccentColor =
+    current.color && current.color in ACCENT_THEMES ? current.color : fallback.color;
+
+  return {
+    ...fallback,
+    ...current,
+    visible: typeof current.visible === 'boolean' ? current.visible : fallback.visible,
+    color,
+    surface: current.surface ?? fallback.surface,
+    icon: current.icon ?? fallback.icon,
+  };
+}
+
 export function SettingsModal() {
   const {
     items, categories, exportData, importData,
@@ -105,13 +127,20 @@ export function SettingsModal() {
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [confirmResetHome, setConfirmResetHome] = useState(false);
 
-  const [userNameInput, setUserNameInput] = useState('');
-  const [budgetInput, setBudgetInput] = useState('');
-  const [usdRateInput, setUsdRateInput] = useState('');
+  const [userNameDraft, setUserNameDraft] = useState<string | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
+  const [usdRateDraft, setUsdRateDraft] = useState<string | null>(null);
   const [savedField, setSavedField] = useState<'name' | 'usd' | 'budget' | null>(null);
-  const [lastBackup, setLastBackup] = useState<string | null>(null);
+  const [lastBackup, setLastBackup] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return localStorage.getItem(LAST_BACKUP_KEY);
+    } catch {
+      return null;
+    }
+  });
 
-  const [inTauri, setInTauri] = useState(false);
+  const [inTauri] = useState<boolean>(() => isTauri());
   const [localBackups, setLocalBackups] = useState<AutoBackupEntry[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -126,6 +155,10 @@ export function SettingsModal() {
   const panelBaseId = useId();
   const fieldsPanelId = useId();
 
+  const userNameValue = userNameDraft ?? (prefs.userName ?? '');
+  const budgetValue = budgetDraft ?? (prefs.budget ? String(prefs.budget) : '');
+  const usdRateValue = usdRateDraft ?? (prefs.usdRate ? String(prefs.usdRate) : '');
+
   const flashSaved = (field: 'name' | 'usd' | 'budget') => {
     setSavedField(field);
     if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
@@ -139,21 +172,6 @@ export function SettingsModal() {
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (!isSettingsOpen) return;
-    setConfirmRestoreName(null);
-    setConfirmResetHome(false);
-    setSavedField(null);
-    setUserNameInput(prefs.userName ?? '');
-    setBudgetInput(prefs.budget ? String(prefs.budget) : '');
-    setUsdRateInput(prefs.usdRate ? String(prefs.usdRate) : '');
-    try {
-      setLastBackup(localStorage.getItem(LAST_BACKUP_KEY));
-    } catch {
-      setLastBackup(null);
-    }
-  }, [isSettingsOpen, prefs.userName, prefs.budget, prefs.usdRate]);
 
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -206,28 +224,44 @@ export function SettingsModal() {
   const refreshLocalBackups = useCallback(async () => {
     setLoadingBackups(true);
     try {
-      setLocalBackups(await listAutoBackups());
+      const entries = await listAutoBackups();
+      setLocalBackups(entries);
     } finally {
       setLoadingBackups(false);
     }
   }, []);
 
   useEffect(() => {
-    setInTauri(isTauri());
-  }, []);
-
-  useEffect(() => {
     if (!isSettingsOpen || tab !== 'data') return;
-    setConfirmRestoreName(null);
-    void refreshLocalBackups();
-  }, [isSettingsOpen, tab, refreshLocalBackups]);
+    let cancelled = false;
+    void (async () => {
+      setLoadingBackups(true);
+      try {
+        const entries = await listAutoBackups();
+        if (!cancelled) {
+          setConfirmRestoreName(null);
+          setLocalBackups(entries);
+        }
+      } finally {
+        if (!cancelled) setLoadingBackups(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isSettingsOpen, tab]);
 
   if (!isSettingsOpen) return null;
 
   const updateCard = (id: HomeModuleId, patch: Partial<HomeCardConfig>) => {
     setConfirmResetHome(false);
+    const currentCard = resolveCardConfig(prefs.homeCards, id);
     setPrefs({
-      homeCards: { ...prefs.homeCards, [id]: { ...prefs.homeCards[id], ...patch } },
+      homeCards: {
+        ...DEFAULT_CARDS_FALLBACK,
+        ...prefs.homeCards,
+        [id]: { ...currentCard, ...patch },
+      },
     });
   };
 
@@ -246,8 +280,8 @@ export function SettingsModal() {
   };
 
   const commitUserName = () => {
-    const clean = userNameInput.trim().slice(0, 40) || DEFAULT_PREFS.userName;
-    setUserNameInput(clean ?? '');
+    const clean = userNameValue.trim().slice(0, 40) || DEFAULT_PREFS.userName;
+    setUserNameDraft(null);
     if (clean !== prefs.userName) {
       setPrefs({ userName: clean });
       flashSaved('name');
@@ -255,8 +289,9 @@ export function SettingsModal() {
   };
 
   const commitBudget = () => {
-    const trimmed = budgetInput.trim();
+    const trimmed = budgetValue.trim();
     if (!trimmed) {
+      setBudgetDraft(null);
       if (prefs.budget !== null) {
         setPrefs({ budget: null });
         flashSaved('budget');
@@ -265,10 +300,11 @@ export function SettingsModal() {
     }
     const parsed = parsePrice(trimmed);
     if (Number.isNaN(parsed) || parsed <= 0) {
-      setBudgetInput(prefs.budget ? String(prefs.budget) : '');
+      setBudgetDraft(null);
       showToast('Ingresá un monto válido mayor a 0');
       return;
     }
+    setBudgetDraft(null);
     if (parsed !== prefs.budget) {
       setPrefs({ budget: parsed });
       flashSaved('budget');
@@ -276,12 +312,13 @@ export function SettingsModal() {
   };
 
   const commitUsdRate = () => {
-    const parsed = parsePrice(usdRateInput.trim());
+    const parsed = parsePrice(usdRateValue.trim());
     if (Number.isNaN(parsed) || parsed <= 0) {
-      setUsdRateInput(prefs.usdRate ? String(prefs.usdRate) : '');
+      setUsdRateDraft(null);
       showToast('Ingresá una cotización válida mayor a 0');
       return;
     }
+    setUsdRateDraft(null);
     if (parsed !== prefs.usdRate) {
       setPrefs({ usdRate: parsed });
       flashSaved('usd');
@@ -401,12 +438,12 @@ export function SettingsModal() {
                   onClick={() => {
                     setTab(item.id);
                     setConfirmResetHome(false);
+                    setConfirmRestoreName(null);
                   }}
-                  className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                    active
-                      ? 'bg-accent text-accent-on shadow-sm'
-                      : 'border border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
-                  }`}
+                  className={`cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${active
+                    ? 'bg-accent text-accent-on shadow-sm'
+                    : 'border border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                    }`}
                 >
                   {item.label}
                 </button>
@@ -434,16 +471,14 @@ export function SettingsModal() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setTheme(option.id)}
-                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${
-                          active
-                            ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
-                            : 'border-line bg-surface-2/40 hover:border-line-strong'
-                        }`}
+                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${active
+                          ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                          }`}
                       >
                         <span
-                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
-                            active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
-                          }`}
+                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
+                            }`}
                         >
                           {option.id === 'light' && <Icon name="sun" size={18} />}
                           {option.id === 'dark' && <Icon name="moon" size={18} />}
@@ -460,9 +495,8 @@ export function SettingsModal() {
                         </span>
                         <span className="min-w-0">
                           <span
-                            className={`block text-xs font-bold ${
-                              active ? 'text-accent-ink' : 'text-ink'
-                            }`}
+                            className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'
+                              }`}
                           >
                             {option.label}
                           </span>
@@ -499,8 +533,8 @@ export function SettingsModal() {
                       type="text"
                       maxLength={40}
                       placeholder="Ej. Daniel"
-                      value={userNameInput}
-                      onChange={(e) => setUserNameInput(e.target.value)}
+                      value={userNameValue}
+                      onChange={(e) => setUserNameDraft(e.target.value)}
                       onBlur={commitUserName}
                       onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                       className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink outline-none focus:border-accent"
@@ -524,8 +558,8 @@ export function SettingsModal() {
                       type="text"
                       inputMode="decimal"
                       placeholder="Ej. 1200"
-                      value={usdRateInput}
-                      onChange={(e) => setUsdRateInput(e.target.value)}
+                      value={usdRateValue}
+                      onChange={(e) => setUsdRateDraft(e.target.value)}
                       onBlur={commitUsdRate}
                       onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                       className="mt-2.5 w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent"
@@ -542,24 +576,21 @@ export function SettingsModal() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setPrefs({ currency: curr.id })}
-                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${
-                          active
-                            ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
-                            : 'border-line bg-surface-2/40 hover:border-line-strong'
-                        }`}
+                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${active
+                          ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                          }`}
                       >
                         <span
-                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-extrabold ${
-                            active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
-                          }`}
+                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-extrabold ${active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
+                            }`}
                         >
                           {curr.symbol}
                         </span>
                         <span className="min-w-0">
                           <span
-                            className={`block text-xs font-bold ${
-                              active ? 'text-accent-ink' : 'text-ink'
-                            }`}
+                            className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'
+                              }`}
                           >
                             {curr.label} ({curr.id})
                           </span>
@@ -589,16 +620,14 @@ export function SettingsModal() {
                         type="button"
                         aria-pressed={active}
                         onClick={() => setPrefs({ startView: option.id })}
-                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${
-                          active
-                            ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
-                            : 'border-line bg-surface-2/40 hover:border-line-strong'
-                        }`}
+                        className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3 text-left transition-all ${active
+                          ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                          }`}
                       >
                         <span
-                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
-                            active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
-                          }`}
+                          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${active ? 'bg-accent text-accent-on' : 'bg-surface text-muted'
+                            }`}
                         >
                           {option.id === 'home' && <Icon name="brand" size={18} />}
                           {option.id === 'list' && <Icon name="store" size={18} />}
@@ -606,9 +635,8 @@ export function SettingsModal() {
                         </span>
                         <span className="min-w-0">
                           <span
-                            className={`block text-xs font-bold ${
-                              active ? 'text-accent-ink' : 'text-ink'
-                            }`}
+                            className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'
+                              }`}
                           >
                             {option.label}
                           </span>
@@ -651,8 +679,8 @@ export function SettingsModal() {
                       type="text"
                       inputMode="decimal"
                       placeholder="Ej. 2500000"
-                      value={budgetInput}
-                      onChange={(e) => setBudgetInput(e.target.value)}
+                      value={budgetValue}
+                      onChange={(e) => setBudgetDraft(e.target.value)}
                       onBlur={commitBudget}
                       onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                       className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent sm:w-40"
@@ -756,11 +784,10 @@ export function SettingsModal() {
                           return (
                             <label
                               key={field.key}
-                              className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors ${
-                                checked
-                                  ? 'border-accent/40 bg-accent-soft/30'
-                                  : 'border-line bg-surface hover:border-line-strong'
-                              }`}
+                              className={`flex cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors ${checked
+                                ? 'border-accent/40 bg-accent-soft/30'
+                                : 'border-line bg-surface hover:border-line-strong'
+                                }`}
                             >
                               <input
                                 type="checkbox"
@@ -808,20 +835,18 @@ export function SettingsModal() {
                           setConfirmResetHome(false);
                           setPrefs({ homeLayout: option.id });
                         }}
-                        className={`flex cursor-pointer flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${
-                          active
-                            ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
-                            : 'border-line bg-surface-2/40 hover:border-line-strong'
-                        }`}
+                        className={`flex cursor-pointer flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${active
+                          ? 'border-accent bg-accent-soft/60 ring-1 ring-accent'
+                          : 'border-line bg-surface-2/40 hover:border-line-strong'
+                          }`}
                       >
                         <span className="flex h-11 w-full items-center rounded-xl bg-surface/80 px-2.5">
                           <LayoutPreview layout={option.id} />
                         </span>
                         <span>
                           <span
-                            className={`block text-xs font-bold ${
-                              active ? 'text-accent-ink' : 'text-ink'
-                            }`}
+                            className={`block text-xs font-bold ${active ? 'text-accent-ink' : 'text-ink'
+                              }`}
                           >
                             {option.label}
                           </span>
@@ -850,8 +875,8 @@ export function SettingsModal() {
 
                 <ul className="mt-2.5 space-y-2">
                   {HOME_MODULES.map((module) => {
-                    const card = prefs.homeCards[module.id];
-                    const accent = ACCENT_THEMES[card.color];
+                    const card = resolveCardConfig(prefs.homeCards, module.id);
+                    const accent = ACCENT_THEMES[card.color] ?? ACCENT_THEMES.accent;
                     const isOpen = expanded === module.id;
                     const panelId = `${panelBaseId}-${module.id}`;
 
@@ -872,11 +897,10 @@ export function SettingsModal() {
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="text-sm font-bold text-ink">{module.title}</p>
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide ${
-                                  module.status === 'active'
-                                    ? 'bg-low-soft text-low'
-                                    : 'bg-surface-3 text-muted'
-                                }`}
+                                className={`rounded-full px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide ${module.status === 'active'
+                                  ? 'bg-low-soft text-low'
+                                  : 'bg-surface-3 text-muted'
+                                  }`}
                               >
                                 {module.status === 'active' ? 'Activo' : 'Próximamente'}
                               </span>
@@ -896,17 +920,15 @@ export function SettingsModal() {
                               aria-checked={card.visible}
                               aria-label={`Mostrar ${module.title} en el Inicio`}
                               onClick={() => updateCard(module.id, { visible: !card.visible })}
-                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                                card.visible
-                                  ? 'border-accent bg-accent'
-                                  : 'border-line-strong bg-surface-3'
-                              }`}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${card.visible
+                                ? 'border-accent bg-accent'
+                                : 'border-line-strong bg-surface-3'
+                                }`}
                             >
                               <span
                                 aria-hidden="true"
-                                className={`h-4 w-4 rounded-full bg-surface shadow transition-transform ${
-                                  card.visible ? 'translate-x-5' : 'translate-x-1'
-                                }`}
+                                className={`h-4 w-4 rounded-full bg-surface shadow transition-transform ${card.visible ? 'translate-x-5' : 'translate-x-1'
+                                  }`}
                               />
                             </button>
 
@@ -916,11 +938,10 @@ export function SettingsModal() {
                               aria-expanded={isOpen}
                               aria-controls={panelId}
                               aria-label={`Personalizar ${module.title}`}
-                              className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                                isOpen
-                                  ? 'border-accent bg-accent-soft text-accent-ink'
-                                  : 'border-line bg-surface-2/60 text-muted hover:text-ink'
-                              }`}
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${isOpen
+                                ? 'border-accent bg-accent-soft text-accent-ink'
+                                : 'border-line bg-surface-2/60 text-muted hover:text-ink'
+                                }`}
                             >
                               <span>Editar</span>
                               <Icon
@@ -944,6 +965,7 @@ export function SettingsModal() {
                               <div className="flex flex-wrap gap-2.5">
                                 {CARD_COLOR_OPTIONS.map((option) => {
                                   const selected = card.color === option.id;
+                                  const optionTheme = ACCENT_THEMES[option.id] ?? ACCENT_THEMES.accent;
                                   return (
                                     <button
                                       key={option.id}
@@ -952,17 +974,16 @@ export function SettingsModal() {
                                       aria-pressed={selected}
                                       title={option.label}
                                       onClick={() => updateCard(module.id, { color: option.id })}
-                                      className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-transform ${SWATCH[option.id]} ${
-                                        selected
-                                          ? 'scale-110 ring-2 ring-ink ring-offset-2 ring-offset-surface'
-                                          : 'hover:scale-105'
-                                      }`}
+                                      className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-transform ${SWATCH[option.id]} ${selected
+                                        ? 'scale-110 ring-2 ring-ink ring-offset-2 ring-offset-surface'
+                                        : 'hover:scale-105'
+                                        }`}
                                     >
                                       {selected && (
                                         <Icon
                                           name="check"
                                           size={14}
-                                          className={ACCENT_THEMES[option.id].onSwatch}
+                                          className={optionTheme.onSwatch}
                                         />
                                       )}
                                     </button>
@@ -984,11 +1005,10 @@ export function SettingsModal() {
                                       type="button"
                                       aria-pressed={selected}
                                       onClick={() => updateCard(module.id, { surface: option.id })}
-                                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                                        selected
-                                          ? 'border-accent bg-accent-soft text-accent-ink'
-                                          : 'border-line bg-surface text-muted hover:text-ink'
-                                      }`}
+                                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${selected
+                                        ? 'border-accent bg-accent-soft text-accent-ink'
+                                        : 'border-line bg-surface text-muted hover:text-ink'
+                                        }`}
                                     >
                                       {option.label}
                                     </button>
@@ -1012,11 +1032,10 @@ export function SettingsModal() {
                                       aria-pressed={selected}
                                       title={name}
                                       onClick={() => updateCard(module.id, { icon: name })}
-                                      className={`grid h-10 w-10 cursor-pointer place-items-center rounded-xl border transition-colors ${
-                                        selected
-                                          ? 'border-accent bg-accent-soft text-accent-ink'
-                                          : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
-                                      }`}
+                                      className={`grid h-10 w-10 cursor-pointer place-items-center rounded-xl border transition-colors ${selected
+                                        ? 'border-accent bg-accent-soft text-accent-ink'
+                                        : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                                        }`}
                                     >
                                       <Icon name={name} size={16} />
                                     </button>
@@ -1177,11 +1196,10 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={() => void handleRestoreBackup(entry.fileName)}
-                            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[0.7rem] font-bold transition-colors ${
-                              confirming
-                                ? 'border-danger/40 bg-danger-soft text-danger'
-                                : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
-                            }`}
+                            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[0.7rem] font-bold transition-colors ${confirming
+                              ? 'border-danger/40 bg-danger-soft text-danger'
+                              : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                              }`}
                           >
                             <Icon name={confirming ? 'check' : 'history'} size={13} />
                             {confirming ? 'Confirmar' : 'Restaurar'}
@@ -1201,11 +1219,10 @@ export function SettingsModal() {
             <button
               type="button"
               onClick={handleResetDesign}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
-                confirmResetHome
-                  ? 'border-danger/40 bg-danger-soft text-danger'
-                  : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
-              }`}
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${confirmResetHome
+                ? 'border-danger/40 bg-danger-soft text-danger'
+                : 'border-line bg-surface text-muted hover:border-line-strong hover:text-ink'
+                }`}
             >
               <Icon name={confirmResetHome ? 'check' : 'history'} size={14} />
               {confirmResetHome ? 'Confirmar restauración' : 'Restaurar diseño del Inicio'}

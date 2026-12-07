@@ -133,12 +133,12 @@ const PRIORITY_WEIGHTS: Record<string, number> = {
   'sin prioridad': 0,
 };
 
+function stripDiacritics(input: string): string {
+  return input.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
 export function priorityWeight(value: unknown): number {
-  const key = String(value ?? '')
-    .trim()
-    .toLocaleLowerCase('es')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  const key = stripDiacritics(String(value ?? '').trim().toLocaleLowerCase('es'));
   return PRIORITY_WEIGHTS[key] ?? 0;
 }
 
@@ -154,16 +154,15 @@ export function formatMonth(monthStr: string | null | undefined): string {
 // VALIDACIONES Y NORMALIZACIONES BÁSICAS
 // ==========================================
 export const sameText = (a?: string, b?: string) =>
-  typeof a === 'string' && typeof b === 'string' && a.toLocaleLowerCase('es') === b.toLocaleLowerCase('es');
+  typeof a === 'string' &&
+  typeof b === 'string' &&
+  a.toLocaleLowerCase('es') === b.toLocaleLowerCase('es');
 
 export const normalizeLabel = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
 
 export const foldText = (value: unknown): string =>
-  String(value ?? '')
-    .toLocaleLowerCase('es')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  stripDiacritics(String(value ?? '').toLocaleLowerCase('es'));
 
 export const normalizeMonth = (value: unknown): string | null =>
   typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : null;
@@ -204,7 +203,9 @@ export function normalizeUrl(rawValue: unknown, allowDataImage = false): string 
   if (!raw) return '';
   if (/^data:/i.test(raw)) {
     if (!allowDataImage) return null;
-    return /^data:image\/(?:png|jpe?g|webp|gif|avif|bmp);base64,[a-z0-9+/=\s]+$/i.test(raw) ? raw : null;
+    return /^data:image\/(?:png|jpe?g|webp|gif|avif|bmp);base64,[a-z0-9+/=\s]+$/i.test(raw)
+      ? raw
+      : null;
   }
   let candidate = raw;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) candidate = `https://${candidate}`;
@@ -624,6 +625,33 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
   };
 }
 
+const monthIndex = (value: string): number | null => {
+  const month = normalizeMonth(value);
+  if (!month) return null;
+  const [year, m] = month.split('-').map(Number);
+  return year * 12 + (m - 1);
+};
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function lastDayOfMonth(year: number, monthIndex0: number): number {
+  return new Date(year, monthIndex0 + 1, 0).getDate();
+}
+
+function dateInMonth(year: number, monthIndex0: number, day: number): Date {
+  return new Date(year, monthIndex0, Math.min(day, lastDayOfMonth(year, monthIndex0)));
+}
+
+const startOfDay = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+const endOfDay = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+
+export function daysBetween(target: Date, from: Date): number {
+  return Math.round((startOfDay(target).getTime() - startOfDay(from).getTime()) / MS_PER_DAY);
+}
+
 export function recurringAppliesToMonth(expense: RecurringExpense, month: string): boolean {
   if (expense.frequency === 'mensual' || expense.frequency === 'semanal') return true;
 
@@ -698,6 +726,8 @@ export function normalizeHomeCards(raw: unknown): Record<HomeModuleId, HomeCardC
   return cards;
 }
 
+export const cleanFilterValue = (v: unknown) => normalizeLabel(v, CATEGORY_MAX_LENGTH) || 'todas';
+
 export function normalizePrefs(raw: unknown): Prefs {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -752,8 +782,6 @@ export function normalizePrefs(raw: unknown): Prefs {
 // ==========================================
 // FORMATEADORES DE VISTA (UI)
 // ==========================================
-export const cleanFilterValue = (v: unknown) => normalizeLabel(v, CATEGORY_MAX_LENGTH) || 'todas';
-
 export function formatDimensions(d?: Dimensions | null): string {
   if (!d) return '';
   const { height, width, depth } = d;
@@ -782,13 +810,6 @@ export interface InstallmentStatus {
   monthlyAmount: number;
   finished: boolean;
 }
-
-const monthIndex = (value: string): number | null => {
-  const month = normalizeMonth(value);
-  if (!month) return null;
-  const [year, m] = month.split('-').map(Number);
-  return year * 12 + (m - 1);
-};
 
 export function getInstallmentStatus(
   installments: Installments | null | undefined,
@@ -892,26 +913,6 @@ export function summarizePurchases(
 // ==========================================
 // TARJETAS DE CRÉDITO
 // ==========================================
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-function lastDayOfMonth(year: number, monthIndex0: number): number {
-  return new Date(year, monthIndex0 + 1, 0).getDate();
-}
-
-function dateInMonth(year: number, monthIndex0: number, day: number): Date {
-  return new Date(year, monthIndex0, Math.min(day, lastDayOfMonth(year, monthIndex0)));
-}
-
-const startOfDay = (date: Date): Date =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate());
-
-const endOfDay = (date: Date): Date =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-
-export function daysBetween(target: Date, from: Date): number {
-  return Math.round((startOfDay(target).getTime() - startOfDay(from).getTime()) / MS_PER_DAY);
-}
-
 function nextOccurrence(day: number, now: Date): Date {
   const today = startOfDay(now);
   const thisMonth = dateInMonth(now.getFullYear(), now.getMonth(), day);
@@ -1214,4 +1215,5 @@ export async function optimizePhoto(file: File): Promise<string> {
   throw new Error('La foto es demasiado pesada incluso optimizada. Prueba con otra.');
 }
 
-export const estimateKb = (dataUrl: string) => Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+export const estimateKb = (dataUrl: string) =>
+  Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));

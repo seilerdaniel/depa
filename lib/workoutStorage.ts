@@ -1,4 +1,4 @@
-
+import { getDb } from './sqlite';
 import type {
   EffortLevel,
   ExerciseSetLog,
@@ -29,9 +29,45 @@ function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-async function getSqliteDb() {
-  const { default: Database } = await import('@tauri-apps/plugin-sql');
-  return Database.load('sqlite:depa_data.db');
+let tablesReadyPromise: Promise<void> | null = null;
+
+async function ensureWorkoutTables() {
+  if (!tablesReadyPromise) {
+    tablesReadyPromise = (async () => {
+      const db = await getDb();
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS workout_routines (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          focus TEXT NOT NULL,
+          estimatedMinutes INTEGER NOT NULL,
+          equipmentJson TEXT NOT NULL,
+          exercisesJson TEXT NOT NULL,
+          archived INTEGER NOT NULL DEFAULT 0,
+          createdAt INTEGER NOT NULL,
+          updatedAt INTEGER NOT NULL
+        )
+      `);
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS workout_sessions (
+          id TEXT PRIMARY KEY,
+          routineId TEXT,
+          title TEXT NOT NULL,
+          date TEXT NOT NULL,
+          durationMinutes INTEGER NOT NULL,
+          effort TEXT NOT NULL,
+          notes TEXT NOT NULL,
+          exercisesJson TEXT NOT NULL,
+          createdAt INTEGER NOT NULL
+        )
+      `);
+    })().catch((err) => {
+      tablesReadyPromise = null;
+      throw err;
+    });
+  }
+  await tablesReadyPromise;
+  return getDb();
 }
 
 function parseJsonArray(raw: unknown): unknown[] {
@@ -221,7 +257,7 @@ export async function loadWorkoutRoutines(): Promise<WorkoutRoutine[]> {
     }
   }
   try {
-    const db = await getSqliteDb();
+    const db = await ensureWorkoutTables();
     const rows = await db.select<Record<string, unknown>[]>(
       'SELECT * FROM workout_routines ORDER BY createdAt ASC',
     );
@@ -240,7 +276,7 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
     return;
   }
   try {
-    const db = await getSqliteDb();
+    const db = await ensureWorkoutTables();
     if (routines.length === 0) {
       await db.execute('DELETE FROM workout_routines');
       return;
@@ -295,7 +331,7 @@ export async function loadWorkoutSessions(): Promise<WorkoutSession[]> {
     }
   }
   try {
-    const db = await getSqliteDb();
+    const db = await ensureWorkoutTables();
     const rows = await db.select<Record<string, unknown>[]>(
       'SELECT * FROM workout_sessions ORDER BY date DESC, createdAt DESC',
     );
@@ -314,7 +350,7 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
     return;
   }
   try {
-    const db = await getSqliteDb();
+    const db = await ensureWorkoutTables();
     if (sessions.length === 0) {
       await db.execute('DELETE FROM workout_sessions');
       return;

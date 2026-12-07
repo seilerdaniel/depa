@@ -2,20 +2,51 @@
 
 import { useRef, useState } from 'react';
 import { useData, usePrefs, useUI } from '@/state/AppProvider';
-import { 
-  HOME_MODULES, 
-  HOME_LAYOUT_OPTIONS, 
-  ITEM_FIELD_OPTIONS 
+import {
+  DEFAULT_ITEM_FIELDS,
+  HOME_ICON_NAMES,
+  HOME_LAYOUT_OPTIONS,
+  HOME_MODULES,
+  ITEM_FIELD_OPTIONS,
+  createDefaultHomeCards,
 } from '@/lib/config';
+import type { HomeCardConfig, HomeModuleId } from '@/lib/types';
 import { Icon } from './Icon';
 
-// 👇 NUEVO COMPONENTE: Miniaturas visuales para los layouts
-function LayoutPreview({ type, isActive }: { type: string, isActive: boolean }) {
+type IconName = (typeof HOME_ICON_NAMES)[number];
+
+const DEFAULT_CARDS_FALLBACK = createDefaultHomeCards();
+const VALID_ICON_SET: ReadonlySet<IconName> = new Set(HOME_ICON_NAMES);
+
+function resolveCardConfig(
+  homeCards: Partial<Record<HomeModuleId, HomeCardConfig>> | undefined,
+  moduleId: HomeModuleId,
+): HomeCardConfig {
+  const fallback = DEFAULT_CARDS_FALLBACK[moduleId];
+  const current = homeCards?.[moduleId];
+  if (!current) return fallback;
+
+  const icon: IconName =
+    typeof current.icon === 'string' && VALID_ICON_SET.has(current.icon as IconName)
+      ? (current.icon as IconName)
+      : fallback.icon;
+
+  return {
+    ...fallback,
+    ...current,
+    visible: typeof current.visible === 'boolean' ? current.visible : fallback.visible,
+    color: current.color ?? fallback.color,
+    surface: current.surface ?? fallback.surface,
+    icon,
+  };
+}
+
+function LayoutPreview({ type, isActive }: { type: string; isActive: boolean }) {
   const colorClass = isActive ? 'bg-accent/40' : 'bg-line-strong';
-  
+
   if (type === 'cards-lg') {
     return (
-      <div className="flex gap-1.5 h-10 w-full mb-3">
+      <div className="mb-3 flex h-10 w-full gap-1.5">
         <div className={`flex-1 rounded-md ${colorClass}`} />
         <div className={`flex-1 rounded-md ${colorClass}`} />
       </div>
@@ -23,16 +54,15 @@ function LayoutPreview({ type, isActive }: { type: string, isActive: boolean }) 
   }
   if (type === 'cards-sm') {
     return (
-      <div className="grid grid-cols-3 gap-1.5 h-10 w-full mb-3">
+      <div className="mb-3 grid h-10 w-full grid-cols-3 gap-1.5">
         <div className={`rounded-md ${colorClass}`} />
         <div className={`rounded-md ${colorClass}`} />
         <div className={`rounded-md ${colorClass}`} />
       </div>
     );
   }
-  // list
   return (
-    <div className="flex flex-col gap-1.5 h-10 w-full mb-3 justify-center">
+    <div className="mb-3 flex h-10 w-full flex-col justify-center gap-1.5">
       <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
       <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
       <div className={`h-2.5 w-full rounded-sm ${colorClass}`} />
@@ -45,7 +75,7 @@ export function SettingsView() {
   const { prefs, setPrefs } = usePrefs();
   const { theme, setTheme, setView } = useUI();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
+
   const [activeTab, setActiveTab] = useState<'general' | 'modules' | 'backup'>('general');
 
   const handleImportClick = () => fileInputRef.current?.click();
@@ -58,66 +88,85 @@ export function SettingsView() {
     }
   };
 
-  const toggleModule = (id: string, current: boolean) => {
+  const toggleModule = (id: HomeModuleId, current: boolean) => {
+    const currentCard = resolveCardConfig(prefs.homeCards, id);
     setPrefs({
       homeCards: {
+        ...DEFAULT_CARDS_FALLBACK,
         ...prefs.homeCards,
-        [id]: { ...prefs.homeCards[id as keyof typeof prefs.homeCards], visible: !current }
-      }
+        [id]: { ...currentCard, visible: !current },
+      },
     });
   };
 
-  const toggleField = (key: string, current: boolean) => {
+  const toggleField = (key: keyof typeof DEFAULT_ITEM_FIELDS, current: boolean) => {
     setPrefs({
-      itemFields: { ...prefs.itemFields, [key]: !current }
+      itemFields: {
+        ...DEFAULT_ITEM_FIELDS,
+        ...prefs.itemFields,
+        [key]: !current,
+      },
     });
   };
 
-  const tabClass = (tab: string) => 
+  const tabClass = (tab: 'general' | 'modules' | 'backup') =>
     `px-4 py-2 rounded-full text-sm font-bold transition-colors ${
       activeTab === tab ? 'bg-accent text-accent-on' : 'bg-surface-2 text-muted hover:text-ink'
     }`;
 
   return (
-    <div className="max-w-3xl mx-auto animate-in fade-in duration-300 pb-10">
-      
+    <div className="mx-auto max-w-3xl pb-10 animate-in fade-in duration-300">
       {/* Header */}
       <div className="mb-6">
         <button
+          type="button"
           onClick={() => setView('home')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-ink transition-colors mb-2"
+          className="mb-2 inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-muted transition-colors hover:text-ink"
         >
           <Icon name="chevron" size={14} className="rotate-90" />
           Volver al Inicio
         </button>
-        <h1 className="text-2xl font-bold text-ink tracking-tight">Configuración</h1>
-        <p className="text-sm text-muted mt-1">Apariencia, módulos del inicio y copias de seguridad.</p>
+        <h1 className="text-2xl font-bold tracking-tight text-ink">Configuración</h1>
+        <p className="mt-1 text-sm text-muted">
+          Apariencia, módulos del inicio y copias de seguridad.
+        </p>
       </div>
 
       {/* Tabs Navigation */}
-      <div className="flex gap-2 mb-6 border-b border-line pb-4 overflow-x-auto">
-        <button onClick={() => setActiveTab('general')} className={tabClass('general')}>General</button>
-        <button onClick={() => setActiveTab('modules')} className={tabClass('modules')}>Inicio y módulos</button>
-        <button onClick={() => setActiveTab('backup')} className={tabClass('backup')}>Respaldo y datos</button>
+      <div className="mb-6 flex gap-2 overflow-x-auto border-b border-line pb-4">
+        <button type="button" onClick={() => setActiveTab('general')} className={tabClass('general')}>
+          General
+        </button>
+        <button type="button" onClick={() => setActiveTab('modules')} className={tabClass('modules')}>
+          Inicio y módulos
+        </button>
+        <button type="button" onClick={() => setActiveTab('backup')} className={tabClass('backup')}>
+          Respaldo y datos
+        </button>
       </div>
 
       <div className="grid gap-6">
-        
         {/* ================= TAB: GENERAL ================= */}
         {activeTab === 'general' && (
           <>
-            <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-              <h2 className="text-base font-bold text-ink mb-4">Apariencia</h2>
+            <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+              <h2 className="mb-4 text-base font-bold text-ink">Apariencia</h2>
               <div className="grid grid-cols-3 gap-3">
                 {(['light', 'dark', 'system'] as const).map((t) => (
                   <button
                     key={t}
+                    type="button"
                     onClick={() => setTheme(t)}
-                    className={`flex flex-col items-center justify-center gap-2 p-4 rounded-2xl border-2 transition-all ${
-                      theme === t ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line hover:border-line-strong text-muted'
+                    className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 p-4 transition-all ${
+                      theme === t
+                        ? 'border-accent bg-accent-soft text-accent-ink'
+                        : 'border-line text-muted hover:border-line-strong'
                     }`}
                   >
-                    <Icon name={t === 'light' ? 'sun' : t === 'dark' ? 'moon' : 'monitor'} size={24} />
+                    <Icon
+                      name={t === 'light' ? 'sun' : t === 'dark' ? 'moon' : 'monitor'}
+                      size={24}
+                    />
                     <span className="text-xs font-bold uppercase tracking-wider">
                       {t === 'light' ? 'Claro' : t === 'dark' ? 'Oscuro' : 'Sistema'}
                     </span>
@@ -126,29 +175,35 @@ export function SettingsView() {
               </div>
             </section>
 
-            <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-              <h2 className="text-base font-bold text-ink mb-4">Preferencias Generales</h2>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+            <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+              <h2 className="mb-4 text-base font-bold text-ink">Preferencias Generales</h2>
+
+              <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Moneda</label>
+                  <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-muted">
+                    Moneda
+                  </label>
                   <select
                     value={prefs.currency || 'ARS'}
                     onChange={(e) => setPrefs({ currency: e.target.value as 'ARS' | 'USD' })}
-                    className="w-full bg-surface-2 border border-line rounded-xl px-4 py-2.5 text-ink outline-none focus:border-accent appearance-none"
+                    className="w-full appearance-none rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-ink outline-none focus:border-accent"
                   >
                     <option value="ARS">Peso Argentino ($)</option>
                     <option value="USD">Dólar (US$)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-muted uppercase tracking-wider mb-2 block">Presupuesto Límite</label>
+                  <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-muted">
+                    Presupuesto Límite
+                  </label>
                   <input
                     type="number"
                     value={prefs.budget || ''}
-                    onChange={(e) => setPrefs({ budget: e.target.value ? Number(e.target.value) : null })}
+                    onChange={(e) =>
+                      setPrefs({ budget: e.target.value ? Number(e.target.value) : null })
+                    }
                     placeholder="Sin límite configurado"
-                    className="w-full bg-surface-2 border border-line rounded-xl px-4 py-2.5 text-ink outline-none focus:border-accent"
+                    className="w-full rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-ink outline-none focus:border-accent"
                   />
                 </div>
               </div>
@@ -159,54 +214,75 @@ export function SettingsView() {
         {/* ================= TAB: MODULES ================= */}
         {activeTab === 'modules' && (
           <>
-            <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-              <h2 className="text-base font-bold text-ink mb-1">Vista y Densidad del Inicio</h2>
-              <p className="text-xs text-muted mb-4">Elegí cómo querés ver tus módulos en la pantalla principal.</p>
-              
+            <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+              <h2 className="mb-1 text-base font-bold text-ink">Vista y Densidad del Inicio</h2>
+              <p className="mb-4 text-xs text-muted">
+                Elegí cómo querés ver tus módulos en la pantalla principal.
+              </p>
+
               <div className="grid grid-cols-3 gap-3">
                 {HOME_LAYOUT_OPTIONS.map((layout) => (
                   <button
                     key={layout.id}
+                    type="button"
                     onClick={() => setPrefs({ homeLayout: layout.id })}
-                    className={`border-2 rounded-xl p-4 text-center transition-all ${
-                      prefs.homeLayout === layout.id ? 'border-accent bg-accent-soft/20' : 'border-line hover:border-line-strong'
+                    className={`cursor-pointer rounded-xl border-2 p-4 text-center transition-all ${
+                      prefs.homeLayout === layout.id
+                        ? 'border-accent bg-accent-soft/20'
+                        : 'border-line hover:border-line-strong'
                     }`}
                   >
-                    {/* 👇 Usamos el nuevo componente visual */}
                     <LayoutPreview type={layout.id} isActive={prefs.homeLayout === layout.id} />
-                    <span className="text-sm font-bold text-ink block">{layout.label}</span>
-                    <span className="text-[0.65rem] text-muted block mt-1">{layout.hint}</span>
+                    <span className="block text-sm font-bold text-ink">{layout.label}</span>
+                    <span className="mt-1 block text-[0.65rem] text-muted">{layout.hint}</span>
                   </button>
                 ))}
               </div>
             </section>
 
-            <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-              <h2 className="text-base font-bold text-ink mb-4">Cards y Módulos</h2>
+            <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+              <h2 className="mb-4 text-base font-bold text-ink">Cards y Módulos</h2>
               <div className="space-y-2">
                 {HOME_MODULES.map((mod) => {
-                  const isVisible = prefs.homeCards[mod.id]?.visible ?? false;
+                  const card = resolveCardConfig(prefs.homeCards, mod.id);
+                  const isVisible = card.visible;
+
                   return (
-                    <div key={mod.id} className="flex items-center justify-between p-3.5 bg-surface-2 border border-line rounded-2xl">
+                    <div
+                      key={mod.id}
+                      className="flex items-center justify-between rounded-2xl border border-line bg-surface-2 p-3.5"
+                    >
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-surface rounded-xl flex items-center justify-center text-ink shadow-sm">
-                          <Icon name={prefs.homeCards[mod.id]?.icon || 'grid'} size={18} />
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface text-ink shadow-sm">
+                          <Icon name={card.icon} size={18} />
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <p className="font-bold text-ink text-sm">{mod.title}</p>
+                            <p className="text-sm font-bold text-ink">{mod.title}</p>
                             {mod.status === 'soon' && (
-                              <span className="text-[0.55rem] font-bold bg-surface-3 px-1.5 py-0.5 rounded text-muted uppercase">Pronto</span>
+                              <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[0.55rem] font-bold uppercase text-muted">
+                                Pronto
+                              </span>
                             )}
                           </div>
                           <p className="text-xs text-muted">{mod.description}</p>
                         </div>
                       </div>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isVisible}
+                        aria-label={`Mostrar ${mod.title} en el Inicio`}
                         onClick={() => toggleModule(mod.id, isVisible)}
-                        className={`w-11 h-6 rounded-full relative transition-colors shrink-0 ${isVisible ? 'bg-accent' : 'bg-line-strong'}`}
+                        className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+                          isVisible ? 'bg-accent' : 'bg-line-strong'
+                        }`}
                       >
-                        <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${isVisible ? 'left-6' : 'left-1'}`}></div>
+                        <div
+                          className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${
+                            isVisible ? 'left-6' : 'left-1'
+                          }`}
+                        />
                       </button>
                     </div>
                   );
@@ -214,23 +290,40 @@ export function SettingsView() {
               </div>
             </section>
 
-            <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-              <h2 className="text-base font-bold text-ink mb-4">Mis Compras · Campos del Formulario</h2>
-              <p className="text-xs text-muted mb-4">Elegí qué datos querés completar al agregar un artículo.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+              <h2 className="mb-4 text-base font-bold text-ink">
+                Mis Compras · Campos del Formulario
+              </h2>
+              <p className="mb-4 text-xs text-muted">
+                Elegí qué datos querés completar al agregar un artículo.
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {ITEM_FIELD_OPTIONS.map((field) => {
-                  const isVisible = prefs.itemFields[field.key] ?? true;
+                  const isVisible = prefs.itemFields?.[field.key] ?? true;
                   return (
-                    <div key={field.key} className="flex items-center justify-between p-3 bg-surface-2 border border-line rounded-xl">
+                    <div
+                      key={field.key}
+                      className="flex items-center justify-between rounded-xl border border-line bg-surface-2 p-3"
+                    >
                       <div>
-                        <p className="font-bold text-ink text-sm">{field.label}</p>
+                        <p className="text-sm font-bold text-ink">{field.label}</p>
                         <p className="text-[0.65rem] text-muted">{field.hint}</p>
                       </div>
                       <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isVisible}
+                        aria-label={`Mostrar campo ${field.label}`}
                         onClick={() => toggleField(field.key, isVisible)}
-                        className={`w-9 h-5 rounded-full relative transition-colors shrink-0 ${isVisible ? 'bg-accent' : 'bg-line-strong'}`}
+                        className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${
+                          isVisible ? 'bg-accent' : 'bg-line-strong'
+                        }`}
                       >
-                        <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${isVisible ? 'left-4.5' : 'left-0.5'}`}></div>
+                        <div
+                          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+                            isVisible ? 'left-4.5' : 'left-0.5'
+                          }`}
+                        />
                       </button>
                     </div>
                   );
@@ -242,24 +335,35 @@ export function SettingsView() {
 
         {/* ================= TAB: BACKUP ================= */}
         {activeTab === 'backup' && (
-          <section className="bg-surface border border-line rounded-3xl p-6 shadow-soft">
-            <h2 className="text-base font-bold text-ink mb-4">Copias de Seguridad (JSON)</h2>
-            <p className="text-sm text-muted mb-6">Descargá un archivo .json con todas tus compras y finanzas, o restaurá una copia anterior.</p>
-            
-            <div className="flex flex-col sm:flex-row gap-3">
+          <section className="rounded-3xl border border-line bg-surface p-6 shadow-soft">
+            <h2 className="mb-4 text-base font-bold text-ink">Copias de Seguridad (JSON)</h2>
+            <p className="mb-6 text-sm text-muted">
+              Descargá un archivo .json con todas tus compras y finanzas, o restaurá una copia
+              anterior.
+            </p>
+
+            <div className="flex flex-col gap-3 sm:flex-row">
               <button
+                type="button"
                 onClick={exportData}
-                className="flex-1 bg-surface-2 border border-line hover:bg-surface-3 text-ink font-bold py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2"
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 px-4 py-3 font-bold text-ink transition-colors hover:bg-surface-3"
               >
                 <Icon name="download" size={18} /> Exportar Copia
               </button>
               <button
+                type="button"
                 onClick={handleImportClick}
-                className="flex-1 bg-surface-2 border border-line hover:bg-surface-3 text-ink font-bold py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2"
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 px-4 py-3 font-bold text-ink transition-colors hover:bg-surface-3"
               >
                 <Icon name="upload" size={18} /> Importar Copia
               </button>
-              <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileChange} className="hidden" />
+              <input
+                type="file"
+                accept=".json"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                className="hidden"
+              />
             </div>
           </section>
         )}

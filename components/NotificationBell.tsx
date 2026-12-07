@@ -12,13 +12,20 @@ import {
 import { getFinalSubscriptionPrice, isSubscriptionExpense } from '@/lib/subscriptions';
 import { Icon } from './Icon';
 
+function readNotificationPermission(): NotificationPermission {
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    return Notification.permission;
+  }
+  return 'default';
+}
+
 export function NotificationBell() {
   const { items } = useData();
   const { accounts, recurringExpenses, payRecurringExpense } = useFinance();
   const { setSelectedItem, setView } = useUI();
   const { showToast } = useToast();
 
-  const [permission, setPermission] = useState<NotificationPermission>('default');
+  const [permission, setPermission] = useState<NotificationPermission>(readNotificationPermission);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -60,12 +67,6 @@ export function NotificationBell() {
     () => dueRecurring.filter(({ expense }) => !isSubscriptionExpense(expense)),
     [dueRecurring],
   );
-
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'Notification' in window) {
-      setPermission(Notification.permission);
-    }
-  }, []);
 
   useEffect(() => {
     if (!open) return;

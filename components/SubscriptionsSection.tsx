@@ -28,6 +28,17 @@ const LABEL_CLASS = 'text-[0.68rem] font-bold uppercase tracking-wider text-mute
 
 type StatusFilter = 'all' | 'active' | 'paused';
 type CycleFilter = 'all' | 'mensual' | 'anual';
+type ViewMode = 'grid' | 'compact' | 'list';
+
+function getServiceMonogram(name: string): string {
+  const clean = name.trim();
+  if (!clean) return 'S';
+  const parts = clean.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
 
 export function SubscriptionsSection() {
   const {
@@ -47,7 +58,8 @@ export function SubscriptionsSection() {
     [recurringExpenses],
   );
 
-  // --- FILTROS ---
+  // --- VISTA Y FILTROS ---
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [cycleFilter, setCycleFilter] = useState<CycleFilter>('all');
   const [currencyFilter, setCurrencyFilter] = useState<'all' | Currency>('all');
@@ -242,6 +254,32 @@ export function SubscriptionsSection() {
 
   const monthKey = currentMonthKey();
 
+  const renderStatusText = (
+    sub: RecurringExpense,
+    isPaid: boolean,
+    status: ReturnType<typeof analyzeRecurringExpenseStatus>,
+  ) => {
+    if (!sub.active) {
+      return <span className="text-muted">No suma al gasto mensual</span>;
+    }
+    if (isPaid) {
+      return <span className="font-semibold text-low">Debitado este mes</span>;
+    }
+    if (status.state === 'overdue') {
+      return <span className="font-bold text-danger">Venció el día {sub.dueDay}</span>;
+    }
+    if (status.state === 'due-soon') {
+      return (
+        <span className="font-bold text-medium">
+          {status.daysUntilDue === 0
+            ? 'Debita hoy'
+            : `Debita en ${status.daysUntilDue} d (día ${sub.dueDay})`}
+        </span>
+      );
+    }
+    return <span className="text-muted">Cierra/debita día {sub.dueDay}</span>;
+  };
+
   return (
     <section className="rounded-3xl border border-line bg-surface shadow-soft">
       {/* HEADER + KPIs */}
@@ -277,7 +315,7 @@ export function SubscriptionsSection() {
         </button>
       </div>
 
-      {/* BARRA DE FILTROS */}
+      {/* BARRA DE FILTROS + SELECTOR DE VISTA */}
       {subscriptions.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2/40 px-4 py-3 sm:px-6">
           {/* Estado */}
@@ -353,11 +391,37 @@ export function SubscriptionsSection() {
             ))}
           </select>
 
+          {/* Selector de vista */}
+          <div
+            role="group"
+            aria-label="Cambiar vista de suscripciones"
+            className="ml-auto flex items-center rounded-xl border border-line bg-surface p-0.5 text-xs"
+          >
+            {(
+              [
+                { id: 'grid', label: 'Grilla' },
+                { id: 'compact', label: 'Compacta' },
+                { id: 'list', label: 'Lista' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                aria-pressed={viewMode === mode.id}
+                onClick={() => setViewMode(mode.id)}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 font-semibold transition-colors ${viewMode === mode.id ? 'bg-accent text-accent-on' : 'text-muted hover:text-ink'
+                  }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
           {hasActiveFilters && (
             <button
               type="button"
               onClick={clearFilters}
-              className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-muted transition-colors hover:bg-surface-3 hover:text-ink"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-muted transition-colors hover:bg-surface-3 hover:text-ink"
             >
               <Icon name="close" size={12} /> Limpiar
             </button>
@@ -366,7 +430,7 @@ export function SubscriptionsSection() {
       )}
 
       <div className="p-4 sm:p-6">
-        {/* GRILLA DE SUSCRIPCIONES */}
+        {/* LISTADO DE SUSCRIPCIONES */}
         {filteredSubscriptions.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line p-8 text-center">
             <p className="text-sm text-muted">
@@ -392,34 +456,35 @@ export function SubscriptionsSection() {
               </button>
             )}
           </div>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        ) : viewMode === 'list' ? (
+          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface-2/40">
             {filteredSubscriptions.map((sub) => {
               const account = accounts.find((a) => a.id === sub.accountId);
               const finalNative = getFinalSubscriptionPrice(sub);
               const monthlyArs = getMonthlyProratedArs(sub, prefs.usdRate ?? undefined);
               const status = analyzeRecurringExpenseStatus(sub);
               const isPaid = sub.lastPaidMonth === monthKey;
-              const brandColor = getPresetColorForName(sub.name) ?? account?.color ?? 'var(--accent)';
+              const badgeColor =
+                getPresetColorForName(sub.name) ?? account?.color ?? 'var(--accent)';
               const curr = sub.currency ?? 'ARS';
-              const hasTax = (sub.taxPercent ?? 0) > 0;
 
               return (
                 <div
                   key={sub.id}
-                  className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 transition-opacity ${sub.active
-                      ? 'border-line bg-surface-2/80 shadow-sm'
-                      : 'border-line/70 bg-surface-2/35 opacity-70'
+                  className={`flex flex-col gap-3 p-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${sub.active ? 'hover:bg-surface-2/75' : 'opacity-70 hover:bg-surface-2/50'
                     }`}
                 >
-                  {/* Barra lateral con color de marca o cuenta */}
-                  <div
-                    className="absolute inset-y-0 left-0 w-1.5"
-                    style={{ backgroundColor: sub.active ? brandColor : 'var(--line-strong)' }}
-                  />
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-bold text-white shadow-xs"
+                      style={{
+                        backgroundColor: sub.active ? badgeColor : 'var(--line-strong)',
+                      }}
+                    >
+                      {getServiceMonogram(sub.name)}
+                    </span>
 
-                  {/* Top: Nombre + Badges + Acciones */}
-                  <div className="flex items-start justify-between gap-2 pl-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="truncate text-sm font-bold text-ink">{sub.name}</p>
@@ -431,23 +496,183 @@ export function SubscriptionsSection() {
                         >
                           {sub.active ? 'Activa' : 'Pausada'}
                         </span>
-                        <span className="rounded-md bg-surface px-1.5 py-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-muted border border-line">
+                        <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-muted">
                           {sub.frequency === 'anual' ? 'Anual' : 'Mensual'}
                         </span>
                       </div>
-
-                      {/* Billetera / Tarjeta asignada */}
-                      <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
-                        {account ? (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        <span>
+                          {account ? account.name : 'Sin medio de pago asignado'}
+                        </span>
+                        <span>·</span>
+                        {renderStatusText(sub, isPaid, status)}
+                        {sub.notes && (
                           <>
-                            <span
-                              className="inline-block h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: account.color }}
-                            />
-                            <span className="truncate font-medium text-ink/85">{account.name}</span>
+                            <span>·</span>
+                            <span className="truncate text-ink/75">{sub.notes}</span>
                           </>
-                        ) : (
-                          <span>Sin medio de pago asignado</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+                    <div className="text-left sm:text-right">
+                      <p className="text-sm font-bold tabular-nums text-ink">
+                        {moneyWithCurrency(finalNative, curr)}
+                        <span className="text-[0.68rem] font-semibold text-muted">
+                          /{sub.frequency === 'anual' ? 'año' : 'mes'}
+                        </span>
+                      </p>
+                      {(curr === 'USD' || sub.frequency === 'anual') && (
+                        <p className="text-[0.68rem] text-muted">
+                          ≈ {moneyWithCurrency(monthlyArs, 'ARS')}/mes
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(sub)}
+                        className="cursor-pointer rounded-lg border border-line bg-surface px-2.5 py-1 text-[0.68rem] font-semibold text-muted transition-colors hover:text-ink"
+                      >
+                        {sub.active ? 'Pausar' : 'Activar'}
+                      </button>
+
+                      {sub.active && !isPaid && (
+                        <button
+                          type="button"
+                          onClick={() => payRecurringExpense(sub.id)}
+                          className="cursor-pointer rounded-lg bg-accent px-2.5 py-1 text-[0.68rem] font-bold text-accent-on transition-opacity hover:opacity-90"
+                        >
+                          Debitar
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => openForm(sub)}
+                        className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface hover:text-ink"
+                        title="Editar suscripción"
+                      >
+                        <Icon name="edit" size={14} />
+                      </button>
+
+                      {confirmDeleteId === sub.id ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteRecurringExpense(sub.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          onBlur={() => setConfirmDeleteId(null)}
+                          className="rounded-lg bg-danger px-2 py-1 text-[11px] font-bold text-white"
+                        >
+                          Confirmar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(sub.id)}
+                          className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                          title="Eliminar suscripción"
+                        >
+                          <Icon name="delete" size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div
+            className={
+              viewMode === 'compact'
+                ? 'grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4'
+                : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3'
+            }
+          >
+            {filteredSubscriptions.map((sub) => {
+              const account = accounts.find((a) => a.id === sub.accountId);
+              const finalNative = getFinalSubscriptionPrice(sub);
+              const monthlyArs = getMonthlyProratedArs(sub, prefs.usdRate ?? undefined);
+              const status = analyzeRecurringExpenseStatus(sub);
+              const isPaid = sub.lastPaidMonth === monthKey;
+              const brandColor =
+                getPresetColorForName(sub.name) ?? account?.color ?? 'var(--accent)';
+              const curr = sub.currency ?? 'ARS';
+              const hasTax = (sub.taxPercent ?? 0) > 0;
+              const isCompact = viewMode === 'compact';
+
+              return (
+                <div
+                  key={sub.id}
+                  className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border transition-all ${isCompact ? 'p-3' : 'p-4'
+                    } ${sub.active
+                      ? 'border-line bg-surface-2/80 shadow-sm hover:border-line-strong'
+                      : 'border-line/70 bg-surface-2/35 opacity-70'
+                    }`}
+                >
+                  {/* Barra lateral con color de marca o cuenta */}
+                  <div
+                    className="absolute inset-y-0 left-0 w-1.5"
+                    style={{ backgroundColor: sub.active ? brandColor : 'var(--line-strong)' }}
+                  />
+
+                  {/* Top: Nombre + Badges + Acciones */}
+                  <div className="flex items-start justify-between gap-2 pl-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`grid shrink-0 place-items-center rounded-xl font-bold text-white shadow-xs ${isCompact ? 'h-7 w-7 text-[0.65rem]' : 'h-8 w-8 text-[0.7rem]'
+                          }`}
+                        style={{
+                          backgroundColor: sub.active ? brandColor : 'var(--line-strong)',
+                        }}
+                      >
+                        {getServiceMonogram(sub.name)}
+                      </span>
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-bold text-ink">{sub.name}</p>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider ${sub.active
+                                ? 'bg-low-soft text-low'
+                                : 'bg-surface-3 text-muted'
+                              }`}
+                          >
+                            {sub.active ? 'Activa' : 'Pausada'}
+                          </span>
+                          <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[0.62rem] font-semibold uppercase tracking-wider text-muted">
+                            {sub.frequency === 'anual' ? 'Anual' : 'Mensual'}
+                          </span>
+                        </div>
+
+                        {/* Billetera / Tarjeta asignada */}
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+                          {account ? (
+                            <>
+                              <span
+                                className="inline-block h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: account.color }}
+                              />
+                              <span className="truncate font-medium text-ink/85">
+                                {account.name}
+                              </span>
+                            </>
+                          ) : (
+                            <span>Sin medio de pago asignado</span>
+                          )}
+                        </div>
+
+                        {!isCompact && sub.notes && (
+                          <p className="mt-0.5 truncate text-[0.68rem] text-muted">
+                            {sub.notes}
+                          </p>
                         )}
                       </div>
                     </div>
@@ -489,9 +714,12 @@ export function SubscriptionsSection() {
                   </div>
 
                   {/* Medio: Precio final + Desglose impuestos/USD/Anual */}
-                  <div className="mt-3.5 pl-2">
+                  <div className={`${isCompact ? 'mt-2.5' : 'mt-3.5'} pl-2`}>
                     <div className="flex items-baseline gap-2">
-                      <p className="text-xl font-bold tabular-nums tracking-tight text-ink">
+                      <p
+                        className={`font-bold tabular-nums tracking-tight text-ink ${isCompact ? 'text-lg' : 'text-xl'
+                          }`}
+                      >
                         {moneyWithCurrency(finalNative, curr)}
                       </p>
                       <span className="text-[0.68rem] font-semibold text-muted">
@@ -513,25 +741,12 @@ export function SubscriptionsSection() {
                   </div>
 
                   {/* Footer: Día de cobro + Toggle Activa/Pausada + Registrar débito */}
-                  <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line/70 pt-2.5 pl-2">
+                  <div
+                    className={`flex items-center justify-between gap-2 border-t border-line/70 pl-2 ${isCompact ? 'mt-2.5 pt-2' : 'mt-3.5 pt-2.5'
+                      }`}
+                  >
                     <div className="text-[0.68rem]">
-                      {!sub.active ? (
-                        <span className="text-muted">No suma al gasto mensual</span>
-                      ) : isPaid ? (
-                        <span className="font-semibold text-low">Debitado este mes</span>
-                      ) : status.state === 'overdue' ? (
-                        <span className="font-bold text-danger">
-                          Venció el día {sub.dueDay}
-                        </span>
-                      ) : status.state === 'due-soon' ? (
-                        <span className="font-bold text-medium">
-                          {status.daysUntilDue === 0
-                            ? 'Debita hoy'
-                            : `Debita en ${status.daysUntilDue} d (día ${sub.dueDay})`}
-                        </span>
-                      ) : (
-                        <span className="text-muted">Cierra/debita día {sub.dueDay}</span>
-                      )}
+                      {renderStatusText(sub, isPaid, status)}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -745,7 +960,12 @@ export function SubscriptionsSection() {
                   </strong>
                   {currency === 'USD' && (
                     <span className="ml-1">
-                      (≈ {moneyWithCurrency(toArs(previewFinalNative, 'USD', prefs.usdRate ?? undefined), 'ARS')})
+                      (≈{' '}
+                      {moneyWithCurrency(
+                        toArs(previewFinalNative, 'USD', prefs.usdRate ?? undefined),
+                        'ARS',
+                      )}
+                      )
                     </span>
                   )}
                 </p>

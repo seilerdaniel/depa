@@ -78,7 +78,7 @@ export function OptionComparator({
   const { setSelectedItem } = useUI();
   const { showToast } = useToast();
 
-  const options = item.options ?? [];
+  const options = useMemo(() => item.options ?? [], [item.options]);
   const [isAdding, setIsAdding] = useState(false);
   const [editingOptionId, setEditingOptionId] = useState<string | null>(null);
   const [draft, setDraft] = useState<OptionDraft>(() => emptyDraft(item));

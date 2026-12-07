@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { AppProvider, useData, useUI } from '@/state/AppProvider';
 import type { View } from '@/lib/types';
@@ -21,13 +21,13 @@ import { HabitsSection } from './HabitsSection';
 import { Icon } from './Icon';
 
 const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
-  loading: () => <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando...</p>,
+  loading: () => <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando...</p>,
   ssr: false,
 });
 
 const Dashboard = dynamic(() => import('./Dashboard').then((mod) => mod.Dashboard), {
   loading: () => (
-    <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Dashboard...</p>
+    <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Dashboard...</p>
   ),
   ssr: false,
 });
@@ -36,7 +36,7 @@ const FinanceDashboard = dynamic(
   () => import('./FinanceDashboard').then((mod) => mod.FinanceDashboard),
   {
     loading: () => (
-      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Finanzas...</p>
+      <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Mis Finanzas...</p>
     ),
     ssr: false,
   },
@@ -46,7 +46,7 @@ const NotesSection = dynamic(
   () => import('./NotesSection').then((mod) => mod.default),
   {
     loading: () => (
-      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mis Notas...</p>
+      <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Mis Notas...</p>
     ),
     ssr: false,
   },
@@ -56,7 +56,7 @@ const WorkoutSection = dynamic(
   () => import('./WorkoutSection').then((mod) => mod.WorkoutSection),
   {
     loading: () => (
-      <p className="p-4 text-center text-sm text-muted animate-pulse">
+      <p className="animate-pulse p-4 text-center text-sm text-muted">
         Cargando Entrenamiento en Casa...
       </p>
     ),
@@ -78,7 +78,7 @@ const GrocerySection = dynamic(
   () => import('./GrocerySection').then((mod) => mod.GrocerySection),
   {
     loading: () => (
-      <p className="p-4 text-center text-sm text-muted animate-pulse">Cargando Mi Hogar...</p>
+      <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Mi Hogar...</p>
     ),
     ssr: false,
   },
@@ -139,10 +139,19 @@ function Shell() {
   } = useUI();
 
   const isPurchaseView = PURCHASE_VIEWS.includes(view);
+  const movementFocusTimer = useRef<number | null>(null);
 
   useEffect(() => {
     setEditingItem(null);
   }, [view, setEditingItem]);
+
+  useEffect(() => {
+    return () => {
+      if (movementFocusTimer.current !== null) {
+        window.clearTimeout(movementFocusTimer.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const isTyping = (target: EventTarget | null): boolean => {
@@ -200,14 +209,18 @@ function Shell() {
     isSettingsOpen,
   ]);
 
-  const jumpToNewMovement = () => {
+  const jumpToNewMovement = useCallback(() => {
     window.dispatchEvent(new Event('depa:open-new-movement'));
-    window.setTimeout(() => {
+    if (movementFocusTimer.current !== null) {
+      window.clearTimeout(movementFocusTimer.current);
+    }
+    movementFocusTimer.current = window.setTimeout(() => {
+      movementFocusTimer.current = null;
       const form = document.getElementById('finance-movement-form');
       form?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       document.getElementById('tx-amount')?.focus();
     }, 60);
-  };
+  }, []);
 
   if (!ready) {
     return (
@@ -236,56 +249,61 @@ function Shell() {
         )}
 
         {isPurchaseView && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="purchases-shell">
             <ModuleHeader
               title="Mis Compras"
               subtitle="Equipamiento, presupuestos, wishlist y seguimiento de cuotas."
               onBack={() => setView('home')}
             />
 
-            <PurchasesPanel />
+            <ErrorBoundary key="purchases-panel">
+              <PurchasesPanel />
+            </ErrorBoundary>
 
-            <div
-              className={`grid items-start gap-6 pt-6 ${view === 'list' && !itemFormOpen
-                ? 'grid-cols-1'
-                : 'lg:grid-cols-[370px_minmax(0,1fr)]'
+            <ErrorBoundary key={`purchase-subview-${view}`}>
+              <div
+                className={`grid items-start gap-6 pt-6 ${
+                  view === 'list' && !itemFormOpen
+                    ? 'grid-cols-1'
+                    : 'lg:grid-cols-[370px_minmax(0,1fr)]'
                 }`}
-            >
-              {view === 'list' && (
-                <>
-                  <aside className="min-w-0 lg:sticky lg:top-4">
-                    <ItemForm />
-                  </aside>
-                  <div className="min-w-0">
-                    <ListView mode="list" />
+              >
+                {view === 'list' && (
+                  <>
+                    <aside className="min-w-0 lg:sticky lg:top-4">
+                      <ItemForm />
+                    </aside>
+                    <div className="min-w-0">
+                      <ListView mode="list" />
+                    </div>
+                  </>
+                )}
+
+                {view === 'wishlist' && (
+                  <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
+                    <ListView mode="wishlist" />
                   </div>
-                </>
-              )}
+                )}
 
-              {view === 'wishlist' && (
-                <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
-                  <ListView mode="wishlist" />
-                </div>
-              )}
+                {view === 'history' && (
+                  <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
+                    <ListView mode="history" />
+                  </div>
+                )}
 
-              {view === 'history' && (
-                <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
-                  <ListView mode="history" />
-                </div>
-              )}
+                {view === 'moodboard' && (
+                  <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
+                    <Moodboard />
+                  </div>
+                )}
 
-              {view === 'moodboard' && (
-                <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
-                  <Moodboard />
-                </div>
-              )}
-
-              {view === 'dashboard' && (
-                <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
-                  <Dashboard />
-                </div>
-              )}
-            </div>
+                {view === 'dashboard' && (
+                  <div className="min-w-0 animate-in fade-in duration-300 lg:col-span-2">
+                    <Dashboard />
+                  </div>
+                )}
+              </div>
+            </ErrorBoundary>
           </ErrorBoundary>
         )}
 
@@ -296,7 +314,7 @@ function Shell() {
         )}
 
         {view === 'finance' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="finance">
             <ModuleHeader
               title="Mis Finanzas"
               subtitle="Cuentas, billeteras, metas de ahorro y movimientos."
@@ -317,7 +335,7 @@ function Shell() {
         )}
 
         {view === 'notes' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="notes">
             <ModuleHeader
               title="Mis Notas"
               subtitle="Ideas rápidas, checklists y recordatorios personales."
@@ -328,7 +346,7 @@ function Shell() {
         )}
 
         {view === 'hogar' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="hogar">
             <ModuleHeader
               title="Mi Hogar"
               subtitle="Lista de súper, despensa, ahorro en ofertas y control saludable."
@@ -339,7 +357,7 @@ function Shell() {
         )}
 
         {view === 'tareas' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="tareas">
             <ModuleHeader
               title="Mis Tareas"
               subtitle="Listas, vencimientos, subtareas y pendientes diarios."
@@ -350,7 +368,7 @@ function Shell() {
         )}
 
         {view === 'habitos' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="habitos">
             <ModuleHeader
               title="Mis Hábitos"
               subtitle="Rutinas diarias o semanales, rachas y mapa de constancia."
@@ -361,7 +379,7 @@ function Shell() {
         )}
 
         {view === 'entrenamiento' && (
-          <ErrorBoundary key={view}>
+          <ErrorBoundary key="entrenamiento">
             <ModuleHeader
               title="Entrenamiento en Casa"
               subtitle="Rutinas personalizadas, registro de sesiones y constancia semanal."

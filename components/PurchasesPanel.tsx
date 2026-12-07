@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useData, usePrefs, useUI } from '@/state/AppProvider';
 import { money, parsePrice, pluralize, currentMonthKey, summarizePurchases } from '@/lib/utils';
 import { Icon } from './Icon';
@@ -16,13 +16,9 @@ export function PurchasesPanel() {
 
   const budget = prefs.budget;
 
-  const [budgetDraft, setBudgetDraft] = useState<string>(() =>
-    budget === null ? '' : formatBudget(budget),
-  );
-
-  useEffect(() => {
-    setBudgetDraft(budget === null ? '' : formatBudget(budget));
-  }, [budget]);
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
+  const displayedBudget =
+    budgetDraft ?? (budget === null ? '' : formatBudget(budget));
 
   const summary = useMemo(
     () => summarizePurchases(items, currentMonthKey(), prefs.usdRate ?? undefined),
@@ -51,18 +47,18 @@ export function PurchasesPanel() {
 
     if (!trimmed) {
       setPrefs({ budget: null });
-      setBudgetDraft('');
+      setBudgetDraft(null);
       return;
     }
 
     const parsed = parsePrice(trimmed);
     if (!Number.isFinite(parsed) || parsed < 0) {
-      setBudgetDraft(budget === null ? '' : formatBudget(budget));
+      setBudgetDraft(null);
       return;
     }
 
     setPrefs({ budget: parsed });
-    setBudgetDraft(formatBudget(parsed));
+    setBudgetDraft(null);
   };
 
   const startNewPurchase = () => {
@@ -116,7 +112,7 @@ export function PurchasesPanel() {
               inputMode="decimal"
               maxLength={20}
               placeholder="Sin límite"
-              value={budgetDraft}
+              value={displayedBudget}
               onChange={(event) => setBudgetDraft(event.target.value)}
               onBlur={(event) => commitBudget(event.target.value)}
               onKeyDown={(event) => {
@@ -129,15 +125,14 @@ export function PurchasesPanel() {
             />
           </div>
           <p
-            className={`text-xs font-semibold ${
-              budget === null
+            className={`text-xs font-semibold ${budget === null
                 ? 'text-muted'
                 : over
                   ? 'text-danger'
                   : warning
                     ? 'text-medium'
                     : 'text-accent-ink'
-            }`}
+              }`}
           >
             {budget === null
               ? 'Definí un límite'
@@ -154,16 +149,14 @@ export function PurchasesPanel() {
               className="relative h-2 flex-1 overflow-hidden rounded-full bg-surface-3"
             >
               <span
-                className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-300 ${
-                  over ? 'bg-danger' : warning ? 'bg-medium' : 'bg-accent'
-                }`}
+                className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-300 ${over ? 'bg-danger' : warning ? 'bg-medium' : 'bg-accent'
+                  }`}
                 style={{ width: `${percent}%` }}
               />
             </div>
             <p
-              className={`text-xs font-bold tabular-nums ${
-                over ? 'text-danger' : warning ? 'text-medium' : 'text-muted'
-              }`}
+              className={`text-xs font-bold tabular-nums ${over ? 'text-danger' : warning ? 'text-medium' : 'text-muted'
+                }`}
             >
               {Math.round(percent)}%
             </p>

@@ -1,4 +1,3 @@
-// lib/sqlite.ts
 import Database from '@tauri-apps/plugin-sql';
 import { appLocalDataDir, join } from '@tauri-apps/api/path';
 
@@ -155,6 +154,34 @@ export async function getDb(): Promise<Database> {
         treatSpend REAL NOT NULL DEFAULT 0,
         itemsJson TEXT NOT NULL DEFAULT '[]',
         notes TEXT NOT NULL DEFAULT '',
+        createdAt INTEGER NOT NULL
+      );
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS workout_routines (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        focus TEXT NOT NULL,
+        estimatedMinutes INTEGER NOT NULL,
+        equipmentJson TEXT NOT NULL,
+        exercisesJson TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS workout_sessions (
+        id TEXT PRIMARY KEY,
+        routineId TEXT,
+        title TEXT NOT NULL,
+        date TEXT NOT NULL,
+        durationMinutes INTEGER NOT NULL,
+        effort TEXT NOT NULL,
+        notes TEXT NOT NULL,
+        exercisesJson TEXT NOT NULL,
         createdAt INTEGER NOT NULL
       );
     `);

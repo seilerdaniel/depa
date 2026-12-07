@@ -216,27 +216,28 @@ export async function deleteDiskImage(imageData: string): Promise<void> {
  * Hook de render: devuelve la URL lista para `<img>` y resuelve las
  * referencias locales en un efecto (requieren IPC).
  */
-export function useResolvedImageSrc(imageData: string | null | undefined, imageUrl: string | null | undefined,): string {
+export function useResolvedImageSrc(
+  imageData: string | null | undefined,
+  imageUrl: string | null | undefined,
+): string {
   const direct = imageData || imageUrl || '';
   const needsDisk = isLocalImageRef(imageData);
 
-  const [resolved, setResolved] = useState(() => (needsDisk ? '' : direct));
+  const [resolved, setResolved] = useState('');
 
   useEffect(() => {
-    if (!needsDisk) {
-      const displaySrc = needsDisk ? resolved : direct;
-      return;
-    }
+    if (!needsDisk) return;
 
     let cancelled = false;
-    setResolved('');
 
     resolveImageSrc(imageData ?? '', imageUrl ?? '').then((src) => {
       if (!cancelled) setResolved(src);
     });
 
-    return () => { cancelled = true; };
-  }, [imageData, imageUrl, direct, needsDisk]);
+    return () => {
+      cancelled = true;
+    };
+  }, [imageData, imageUrl, needsDisk]);
 
-  return resolved;
+  return needsDisk ? resolved : direct;
 }
