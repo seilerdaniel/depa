@@ -66,6 +66,8 @@ import type {
   Prefs,
   RecurringExpense,
   SavingsGoal,
+  StudyItem,
+  StudyKind,
   TaskItem,
   TaskList,
   Transaction,
@@ -88,6 +90,7 @@ import {
   runAutoBackup,
   MIN_BACKUP_INTERVAL_MS,
 } from '@/lib/autoBackup';
+import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -585,6 +588,7 @@ export interface BackupExportData extends BackupModulesData {
   savingsGoals: SavingsGoal[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
+  studies: StudyItem[];
   version: number;
 }
 
@@ -597,6 +601,7 @@ export interface BackupImportData extends BackupModulesData {
   savingsGoals?: unknown[];
   recurringExpenses?: unknown[];
   debts?: unknown[];
+  studies?: unknown[];
 }
 
 export interface DataValue {
@@ -726,6 +731,14 @@ export interface HabitsContextValue {
   toggleHabitArchived: (id: string) => void;
 }
 
+export interface StudiesContextValue {
+  studies: StudyItem[];
+  isLoading: boolean;
+  addStudy: (input: Partial<StudyItem> & { title: string; kind: StudyKind }) => StudyItem;
+  updateStudy: (id: string, patch: Partial<StudyItem>) => void;
+  deleteStudy: (id: string) => void;
+}
+
 export interface GroceryCheckoutInput {
   store: string;
   date?: number;
@@ -751,6 +764,7 @@ const EXTRA_KEYS = {
   TASKS: 'depa.tasks.v1',
   HABITS: 'depa.habits.v1',
   GROCERY: 'depa.grocery.v1',
+  STUDIES: LS_STUDIES_KEY,
 } as const;
 
 const DEFAULT_TASK_LISTS: TaskList[] = [
@@ -782,6 +796,7 @@ function writeJson<T>(key: string, value: T): void {
 const TasksContext = createContext<TasksContextValue | null>(null);
 const HabitsContext = createContext<HabitsContextValue | null>(null);
 const GroceryContext = createContext<GroceryContextValue | null>(null);
+const StudiesContext = createContext<StudiesContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
   // --- TAREAS ---
@@ -1114,6 +1129,10 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
           ? savedGrocery.groceryReceipts
           : [],
       });
+
+      const savedStudies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
+      setStudies(Array.isArray(savedStudies) ? savedStudies : []);
+      studiesHydrated.current = true;
     };
 
     window.addEventListener(LIFESTYLE_RESTORE_EVENT, onRestore);
@@ -1323,10 +1342,96 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     ],
   );
 
+  // --- ESTUDIOS ---
+  const [studies, setStudies] = useState<StudyItem[]>(() => {
+    const saved = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
+    return Array.isArray(saved) ? saved : [];
+  });
+  const [isStudiesLoading, setIsStudiesLoading] = useState(true);
+  const studiesHydrated = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadStudies().then((loaded) => {
+      if (!alive) return;
+      setStudies(loaded);
+      studiesHydrated.current = true;
+      setIsStudiesLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!studiesHydrated.current) return;
+    void saveStudies(studies);
+  }, [studies]);
+
+  const addStudy = useCallback(
+    (input: Partial<StudyItem> & { title: string; kind: StudyKind }): StudyItem => {
+      const now = Date.now();
+      const created: StudyItem = {
+        id: createId(),
+        kind: input.kind,
+        title: normalizeLabel(input.title, 160) || 'Nuevo estudio',
+        description:
+          typeof input.description === 'string'
+            ? input.description.trim().slice(0, 2000)
+            : '',
+        status: input.status ?? 'pendiente',
+        platform: normalizeLabel(input.platform, 120),
+        instructor: normalizeLabel(input.instructor, 120),
+        url: normalizeLabel(input.url, 2048),
+        progress: Math.max(0, Math.min(100, Math.round(Number(input.progress) || 0))),
+        institution: normalizeLabel(input.institution, 120),
+        period: normalizeLabel(input.period, 80),
+        grade:
+          typeof input.grade === 'number' && Number.isFinite(input.grade)
+            ? input.grade
+            : null,
+        content: typeof input.content === 'string' ? input.content.slice(0, 20000) : '',
+        tags: Array.isArray(input.tags)
+          ? input.tags.map((tag) => normalizeLabel(tag, 24)).filter(Boolean).slice(0, 12)
+          : [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setStudies((prev) => [created, ...prev]);
+      return created;
+    },
+    [],
+  );
+
+  const updateStudy = useCallback((id: string, patch: Partial<StudyItem>) => {
+    setStudies((prev) =>
+      prev.map((study) =>
+        study.id === id ? { ...study, ...patch, id: study.id, updatedAt: Date.now() } : study,
+      ),
+    );
+  }, []);
+
+  const deleteStudy = useCallback((id: string) => {
+    setStudies((prev) => prev.filter((study) => study.id !== id));
+  }, []);
+
+  const studiesValue = useMemo<StudiesContextValue>(
+    () => ({
+      studies,
+      isLoading: isStudiesLoading,
+      addStudy,
+      updateStudy,
+      deleteStudy,
+    }),
+    [studies, isStudiesLoading, addStudy, updateStudy, deleteStudy],
+  );
+
   return (
     <TasksContext.Provider value={tasksValue}>
       <HabitsContext.Provider value={habitsValue}>
-        <GroceryContext.Provider value={groceryValue}>{children}</GroceryContext.Provider>
+        <GroceryContext.Provider value={groceryValue}>
+          <StudiesContext.Provider value={studiesValue}>{children}</StudiesContext.Provider>
+        </GroceryContext.Provider>
       </HabitsContext.Provider>
     </TasksContext.Provider>
   );
@@ -1347,6 +1452,12 @@ export function useHabits(): HabitsContextValue {
 export function useGrocery(): GroceryContextValue {
   const ctx = useContext(GroceryContext);
   if (!ctx) throw new Error('useGrocery debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
+
+export function useStudies(): StudiesContextValue {
+  const ctx = useContext(StudiesContext);
+  if (!ctx) throw new Error('useStudies debe usarse dentro de LifestyleModulesProvider / AppProvider');
   return ctx;
 }
 
@@ -1560,6 +1671,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pantryItems?: PantryItem[];
       groceryReceipts?: GroceryReceipt[];
     }>(EXTRA_KEYS.GROCERY, {});
+    const studies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
 
     let notesData: unknown = undefined;
     if (typeof window !== 'undefined') {
@@ -1601,6 +1713,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         sessions,
       },
       ...(notesData !== undefined ? { notes: notesData } : {}),
+      studies: Array.isArray(studies) ? studies : [],
       version: 6,
     };
   }, [routines, sessions]);
@@ -3003,6 +3116,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
               ? parsed.groceryState.groceryReceipts
               : [],
           });
+          restoredLifestyle = true;
+        }
+
+        if (Array.isArray(parsed.studies)) {
+          writeJson(EXTRA_KEYS.STUDIES, parsed.studies);
           restoredLifestyle = true;
         }
 

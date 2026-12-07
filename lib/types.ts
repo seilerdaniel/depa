@@ -15,6 +15,7 @@ export type View =
   | 'tareas'
   | 'habitos'
   | 'entrenamiento'
+  | 'estudios'
   | 'history'
   | 'settings';
 
@@ -33,7 +34,8 @@ export type HomeModuleId =
   | 'notas'
   | 'tareas'
   | 'habitos'
-  | 'entrenamiento';
+  | 'entrenamiento'
+  | 'estudios';
 
 export type CardAccentColor = 'accent' | 'high' | 'medium' | 'low' | 'urgent' | 'neutral';
 export type CardSurfaceStyle = 'default' | 'bordered' | 'tinted' | 'outlined' | 'elevated' | 'minimal';
@@ -400,6 +402,28 @@ export interface HabitStats {
   bestStreak: number;
   last30Rate: number;
   weeklyProgress?: { done: number; target: number };
+}
+
+export type StudyKind = 'course' | 'university' | 'note';
+export type StudyStatus = 'pendiente' | 'en_curso' | 'completado' | 'pausado';
+
+export interface StudyItem {
+  id: string;
+  kind: StudyKind;
+  title: string;
+  description: string;
+  status: StudyStatus;
+  platform: string;
+  instructor: string;
+  url: string;
+  progress: number;
+  institution: string;
+  period: string;
+  grade: number | null;
+  content: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type WorkoutFocus = 'fuerza' | 'movilidad' | 'cardio' | 'full_body';

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery } from '@/state/AppProvider';
+import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery, useStudies } from '@/state/AppProvider';
 import { HOME_MODULES } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
@@ -393,6 +393,7 @@ export function Home() {
   const { tasks, taskLists } = useTasks();
   const { habits } = useHabits();
   const { pantryItems, groceryReceipts } = useGrocery();
+  const { studies } = useStudies();
   const { accounts, transactions, savingsGoals } = finance;
   const { prefs } = usePrefs();
   const { setView, setSettingsOpen } = useUI();
@@ -472,7 +473,7 @@ export function Home() {
         accountId,
         category: 'Gasto rápido',
         notes: expenseNote.trim() || 'Gasto rápido desde Inicio',
-        date: new Date().toISOString(),
+        date: Date.now(),
       });
       showToast('Gasto rápido registrado');
       setQuickModal(null);
@@ -502,7 +503,17 @@ export function Home() {
         name: cleanName,
         price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
         category: purchaseCategory || 'General',
+        priority: 'media',
+        purchaseUrl: '',
+        quantity: 1,
+        shippingCost: 0,
+        notes: '',
         wishlist: false,
+        installments: null,
+        dimensions: null,
+        orderNumber: '',
+        options: [],
+        selectedOptionId: null,
       });
       showToast(`"${cleanName}" agregado a Compras`);
       setQuickModal(null);
@@ -880,14 +891,42 @@ export function Home() {
           ],
         };
       })(),
+      estudios: (() => {
+        const active = studies.filter((s) => s.status === 'en_curso').length;
+        const pending = studies.filter((s) => s.status === 'pendiente').length;
+        const completed = studies.filter((s) => s.status === 'completado').length;
+        const avgProgress =
+          studies.length > 0
+            ? Math.round(
+              studies.reduce((acc, s) => acc + s.progress, 0) / studies.length,
+            )
+            : 0;
+        return {
+          label: 'En curso',
+          value: `${active} ${active === 1 ? 'estudio' : 'estudios'}`,
+          secondary: [
+            { label: 'Pendientes', value: String(pending) },
+            {
+              label: 'Completados',
+              value: String(completed),
+              tone: completed > 0 ? ('low' as const) : undefined,
+            },
+          ],
+          progress:
+            studies.length > 0
+              ? { ratio: avgProgress / 100, tone: 'accent' as const }
+              : undefined,
+        };
+      })(),
     };
-  }, [summary, prefs.budget, fmt, routines, sessions]);
+  }, [summary, prefs.budget, fmt, routines, sessions, studies]);
 
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');
     else if (id === 'compras') setView('list');
     else if (id === 'notas') setView('notes');
     else if (id === 'entrenamiento') setView('entrenamiento');
+    else if (id === 'estudios') setView('estudios');
     else showToast('Módulo en desarrollo — disponible en próximas etapas');
   };
 

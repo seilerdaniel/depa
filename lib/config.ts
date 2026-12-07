@@ -13,6 +13,8 @@ import type {
   SortMode,
   StartView,
   StatusFilter,
+  StudyKind,
+  StudyStatus,
   TransactionType,
   ViewMode,
 } from './types';
@@ -357,7 +359,39 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     defaultColor: 'low',
     defaultSurface: 'default',
   },
+  {
+    id: 'estudios',
+    title: 'Mis Estudios',
+    description: 'Cursos online, materias de la universidad y apuntes.',
+    status: 'active',
+    defaultVisible: true,
+    defaultIcon: 'notes',
+    defaultColor: 'medium',
+    defaultSurface: 'default',
+  },
 ];
+
+export const STUDY_KINDS: readonly StudyKind[] = ['course', 'university', 'note'];
+
+export const STUDY_STATUSES: readonly StudyStatus[] = [
+  'pendiente',
+  'en_curso',
+  'completado',
+  'pausado',
+];
+
+export const STUDY_KIND_LABELS: Record<StudyKind, string> = {
+  course: 'Cursos online',
+  university: 'Universidad',
+  note: 'Apuntes',
+};
+
+export const STUDY_STATUS_LABELS: Record<StudyStatus, string> = {
+  pendiente: 'Pendiente',
+  en_curso: 'En curso',
+  completado: 'Completado',
+  pausado: 'Pausado',
+};
 
 export const DEFAULT_ITEM_FIELDS: ItemFieldVisibility = {
   subcategory: true,

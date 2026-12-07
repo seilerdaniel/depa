@@ -64,6 +64,16 @@ const WorkoutSection = dynamic(
   },
 );
 
+const StudiesSection = dynamic(
+  () => import('./StudiesSection').then((mod) => mod.StudiesSection),
+  {
+    loading: () => (
+      <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Mis Estudios...</p>
+    ),
+    ssr: false,
+  },
+);
+
 const GrocerySection = dynamic(
   () => import('./GrocerySection').then((mod) => mod.GrocerySection),
   {
@@ -358,6 +368,17 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <WorkoutSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'estudios' && (
+          <ErrorBoundary key="estudios">
+            <ModuleHeader
+              title="Mis Estudios"
+              subtitle="Cursos online, materias de la universidad y apuntes personales."
+              onBack={() => setView('home')}
+            />
+            <StudiesSection />
           </ErrorBoundary>
         )}
       </main>

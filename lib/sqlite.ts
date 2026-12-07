@@ -94,6 +94,28 @@ export async function getDb(): Promise<Database> {
     `);
 
     await db.execute(`
+      CREATE TABLE IF NOT EXISTS study_items (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'course',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pendiente',
+        platform TEXT NOT NULL DEFAULT '',
+        instructor TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL DEFAULT '',
+        progress INTEGER NOT NULL DEFAULT 0,
+        institution TEXT NOT NULL DEFAULT '',
+        period TEXT NOT NULL DEFAULT '',
+        grade REAL,
+        content TEXT NOT NULL DEFAULT '',
+        tagsJson TEXT NOT NULL DEFAULT '[]',
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_study_items_kind ON study_items(kind);
+    `);
+
+    await db.execute(`
       CREATE TABLE IF NOT EXISTS pantry_items (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
