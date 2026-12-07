@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery, useStudies } from '@/state/AppProvider';
+import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery, useStudies, useProjects } from '@/state/AppProvider';
 import { HOME_MODULES } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
@@ -394,6 +394,7 @@ export function Home() {
   const { habits } = useHabits();
   const { pantryItems, groceryReceipts } = useGrocery();
   const { studies } = useStudies();
+  const { projects } = useProjects();
   const { accounts, transactions, savingsGoals } = finance;
   const { prefs } = usePrefs();
   const { setView, setSettingsOpen } = useUI();
@@ -918,8 +919,30 @@ export function Home() {
               : undefined,
         };
       })(),
+      proyectos: (() => {
+        const active = projects.filter((project) => project.status === 'activo').length;
+        const maintenance = projects.filter(
+          (project) => project.status === 'mantenimiento',
+        ).length;
+        const pendingChecklist = projects.reduce(
+          (acc, project) => acc + project.checklist.filter((item) => !item.done).length,
+          0,
+        );
+        return {
+          label: 'Activos',
+          value: `${active} ${active === 1 ? 'proyecto' : 'proyectos'}`,
+          secondary: [
+            {
+              label: 'Tareas pendientes',
+              value: String(pendingChecklist),
+              tone: pendingChecklist > 0 ? ('danger' as const) : undefined,
+            },
+            { label: 'Mantenimiento', value: String(maintenance) },
+          ],
+        };
+      })(),
     };
-  }, [summary, prefs.budget, fmt, routines, sessions, studies]);
+  }, [summary, prefs.budget, fmt, routines, sessions, studies, projects]);
 
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');
@@ -927,6 +950,7 @@ export function Home() {
     else if (id === 'notas') setView('notes');
     else if (id === 'entrenamiento') setView('entrenamiento');
     else if (id === 'estudios') setView('estudios');
+    else if (id === 'proyectos') setView('proyectos');
     else showToast('Módulo en desarrollo — disponible en próximas etapas');
   };
 

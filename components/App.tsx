@@ -74,6 +74,18 @@ const StudiesSection = dynamic(
   },
 );
 
+const ProjectsSection = dynamic(
+  () => import('./ProjectsSection').then((mod) => mod.ProjectsSection),
+  {
+    loading: () => (
+      <p className="animate-pulse p-4 text-center text-sm text-muted">
+        Cargando Mis Proyectos Personales...
+      </p>
+    ),
+    ssr: false,
+  },
+);
+
 const GrocerySection = dynamic(
   () => import('./GrocerySection').then((mod) => mod.GrocerySection),
   {
@@ -397,6 +409,17 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <StudiesSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'proyectos' && (
+          <ErrorBoundary key="proyectos">
+            <ModuleHeader
+              title="Mis Proyectos Personales"
+              subtitle="Proyectos propios, stack técnico, checklist y próxima acción."
+              onBack={() => setView('home')}
+            />
+            <ProjectsSection />
           </ErrorBoundary>
         )}
       </main>

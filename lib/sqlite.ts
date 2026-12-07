@@ -115,6 +115,26 @@ export async function getDb(): Promise<Database> {
     `);
 
     await db.execute(`
+      CREATE TABLE IF NOT EXISTS personal_projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        stackJson TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'activo',
+        priority TEXT NOT NULL DEFAULT 'media',
+        localPath TEXT NOT NULL DEFAULT '',
+        repoUrl TEXT NOT NULL DEFAULT '',
+        liveUrl TEXT NOT NULL DEFAULT '',
+        nextAction TEXT NOT NULL DEFAULT '',
+        checklistJson TEXT NOT NULL DEFAULT '[]',
+        notes TEXT NOT NULL DEFAULT '',
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_personal_projects_status ON personal_projects(status);
+    `);
+
+    await db.execute(`
       CREATE TABLE IF NOT EXISTS pantry_items (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,

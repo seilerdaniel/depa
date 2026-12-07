@@ -63,6 +63,7 @@ import type {
   Installments,
   Item,
   PantryItem,
+  PersonalProject,
   Prefs,
   RecurringExpense,
   SavingsGoal,
@@ -91,6 +92,7 @@ import {
   MIN_BACKUP_INTERVAL_MS,
 } from '@/lib/autoBackup';
 import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
+import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -589,6 +591,7 @@ export interface BackupExportData extends BackupModulesData {
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
   studies: StudyItem[];
+  personalProjects: PersonalProject[];
   version: number;
 }
 
@@ -602,6 +605,7 @@ export interface BackupImportData extends BackupModulesData {
   recurringExpenses?: unknown[];
   debts?: unknown[];
   studies?: unknown[];
+  personalProjects?: unknown[];
 }
 
 export interface DataValue {
@@ -739,6 +743,17 @@ export interface StudiesContextValue {
   deleteStudy: (id: string) => void;
 }
 
+export interface ProjectsContextValue {
+  projects: PersonalProject[];
+  isLoading: boolean;
+  addProject: (input: Partial<PersonalProject> & { name: string }) => PersonalProject;
+  updateProject: (id: string, patch: Partial<PersonalProject>) => void;
+  deleteProject: (id: string) => void;
+  addProjectChecklistItem: (projectId: string, title: string) => void;
+  toggleProjectChecklistItem: (projectId: string, itemId: string) => void;
+  deleteProjectChecklistItem: (projectId: string, itemId: string) => void;
+}
+
 export interface GroceryCheckoutInput {
   store: string;
   date?: number;
@@ -765,6 +780,7 @@ const EXTRA_KEYS = {
   HABITS: 'depa.habits.v1',
   GROCERY: 'depa.grocery.v1',
   STUDIES: LS_STUDIES_KEY,
+  PROJECTS: LS_PROJECTS_KEY,
 } as const;
 
 const DEFAULT_TASK_LISTS: TaskList[] = [
@@ -797,6 +813,7 @@ const TasksContext = createContext<TasksContextValue | null>(null);
 const HabitsContext = createContext<HabitsContextValue | null>(null);
 const GroceryContext = createContext<GroceryContextValue | null>(null);
 const StudiesContext = createContext<StudiesContextValue | null>(null);
+const ProjectsContext = createContext<ProjectsContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
   // --- TAREAS ---
@@ -1133,6 +1150,10 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       const savedStudies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
       setStudies(Array.isArray(savedStudies) ? savedStudies : []);
       studiesHydrated.current = true;
+
+      const savedProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
+      setProjects(Array.isArray(savedProjects) ? savedProjects : []);
+      projectsHydrated.current = true;
     };
 
     window.addEventListener(LIFESTYLE_RESTORE_EVENT, onRestore);
@@ -1426,11 +1447,160 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     [studies, isStudiesLoading, addStudy, updateStudy, deleteStudy],
   );
 
+  // --- PROYECTOS PERSONALES ---
+  const [projects, setProjects] = useState<PersonalProject[]>(() => {
+    const saved = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
+    return Array.isArray(saved) ? saved : [];
+  });
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true);
+  const projectsHydrated = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadProjects().then((loaded) => {
+      if (!alive) return;
+      setProjects(loaded);
+      projectsHydrated.current = true;
+      setIsProjectsLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!projectsHydrated.current) return;
+    void saveProjects(projects);
+  }, [projects]);
+
+  const addProject = useCallback(
+    (input: Partial<PersonalProject> & { name: string }): PersonalProject => {
+      const now = Date.now();
+      const created: PersonalProject = {
+        id: createId(),
+        name: normalizeLabel(input.name, 160) || 'Nuevo proyecto',
+        description:
+          typeof input.description === 'string' ? input.description.trim().slice(0, 2000) : '',
+        stack: Array.isArray(input.stack)
+          ? input.stack.map((entry) => normalizeLabel(entry, 40)).filter(Boolean).slice(0, 20)
+          : [],
+        status: input.status ?? 'activo',
+        priority: input.priority ?? 'media',
+        localPath: normalizeLabel(input.localPath, 1024),
+        repoUrl: normalizeLabel(input.repoUrl, 2048),
+        liveUrl: normalizeLabel(input.liveUrl, 2048),
+        nextAction: normalizeLabel(input.nextAction, 300),
+        checklist: Array.isArray(input.checklist)
+          ? input.checklist
+            .map((entry) => ({
+              id: entry.id || createId(),
+              title: normalizeLabel(entry.title, 200),
+              done: entry.done === true,
+            }))
+            .filter((entry) => Boolean(entry.title))
+            .slice(0, 60)
+          : [],
+        notes: typeof input.notes === 'string' ? input.notes.slice(0, 20000) : '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      setProjects((prev) => [created, ...prev]);
+      return created;
+    },
+    [],
+  );
+
+  const updateProject = useCallback((id: string, patch: Partial<PersonalProject>) => {
+    setProjects((prev) =>
+      prev.map((project) =>
+        project.id === id ? { ...project, ...patch, id: project.id, updatedAt: Date.now() } : project,
+      ),
+    );
+  }, []);
+
+  const deleteProject = useCallback((id: string) => {
+    setProjects((prev) => prev.filter((project) => project.id !== id));
+  }, []);
+
+  const addProjectChecklistItem = useCallback((projectId: string, title: string) => {
+    const clean = normalizeLabel(title, 200);
+    if (!clean) return;
+    setProjects((prev) =>
+      prev.map((project) =>
+        project.id === projectId
+          ? {
+            ...project,
+            checklist: [...project.checklist, { id: createId(), title: clean, done: false }].slice(
+              0,
+              60,
+            ),
+            updatedAt: Date.now(),
+          }
+          : project,
+      ),
+    );
+  }, []);
+
+  const toggleProjectChecklistItem = useCallback((projectId: string, itemId: string) => {
+    setProjects((prev) =>
+      prev.map((project) =>
+        project.id === projectId
+          ? {
+            ...project,
+            checklist: project.checklist.map((item) =>
+              item.id === itemId ? { ...item, done: !item.done } : item,
+            ),
+            updatedAt: Date.now(),
+          }
+          : project,
+      ),
+    );
+  }, []);
+
+  const deleteProjectChecklistItem = useCallback((projectId: string, itemId: string) => {
+    setProjects((prev) =>
+      prev.map((project) =>
+        project.id === projectId
+          ? {
+            ...project,
+            checklist: project.checklist.filter((item) => item.id !== itemId),
+            updatedAt: Date.now(),
+          }
+          : project,
+      ),
+    );
+  }, []);
+
+  const projectsValue = useMemo<ProjectsContextValue>(
+    () => ({
+      projects,
+      isLoading: isProjectsLoading,
+      addProject,
+      updateProject,
+      deleteProject,
+      addProjectChecklistItem,
+      toggleProjectChecklistItem,
+      deleteProjectChecklistItem,
+    }),
+    [
+      projects,
+      isProjectsLoading,
+      addProject,
+      updateProject,
+      deleteProject,
+      addProjectChecklistItem,
+      toggleProjectChecklistItem,
+      deleteProjectChecklistItem,
+    ],
+  );
+
   return (
     <TasksContext.Provider value={tasksValue}>
       <HabitsContext.Provider value={habitsValue}>
         <GroceryContext.Provider value={groceryValue}>
-          <StudiesContext.Provider value={studiesValue}>{children}</StudiesContext.Provider>
+          <StudiesContext.Provider value={studiesValue}>
+            <ProjectsContext.Provider value={projectsValue}>{children}</ProjectsContext.Provider>
+          </StudiesContext.Provider>
         </GroceryContext.Provider>
       </HabitsContext.Provider>
     </TasksContext.Provider>
@@ -1458,6 +1628,12 @@ export function useGrocery(): GroceryContextValue {
 export function useStudies(): StudiesContextValue {
   const ctx = useContext(StudiesContext);
   if (!ctx) throw new Error('useStudies debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
+
+export function useProjects(): ProjectsContextValue {
+  const ctx = useContext(ProjectsContext);
+  if (!ctx) throw new Error('useProjects debe usarse dentro de LifestyleModulesProvider / AppProvider');
   return ctx;
 }
 
@@ -1672,6 +1848,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       groceryReceipts?: GroceryReceipt[];
     }>(EXTRA_KEYS.GROCERY, {});
     const studies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
+    const personalProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
 
     let notesData: unknown = undefined;
     if (typeof window !== 'undefined') {
@@ -1714,7 +1891,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       ...(notesData !== undefined ? { notes: notesData } : {}),
       studies: Array.isArray(studies) ? studies : [],
-      version: 6,
+      personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
+      version: 7,
     };
   }, [routines, sessions]);
 
@@ -3121,6 +3299,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (Array.isArray(parsed.studies)) {
           writeJson(EXTRA_KEYS.STUDIES, parsed.studies);
+          restoredLifestyle = true;
+        }
+
+        if (Array.isArray(parsed.personalProjects)) {
+          writeJson(EXTRA_KEYS.PROJECTS, parsed.personalProjects);
           restoredLifestyle = true;
         }
 

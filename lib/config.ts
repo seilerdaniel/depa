@@ -10,6 +10,8 @@ import type {
   NoteColorId,
   Prefs,
   Priority,
+  ProjectPriority,
+  ProjectStatus,
   SortMode,
   StartView,
   StatusFilter,
@@ -369,6 +371,16 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     defaultColor: 'medium',
     defaultSurface: 'default',
   },
+  {
+    id: 'proyectos',
+    title: 'Mis Proyectos Personales',
+    description: 'Proyectos propios, stack técnico, checklist y próxima acción.',
+    status: 'active',
+    defaultVisible: true,
+    defaultIcon: 'grid',
+    defaultColor: 'accent',
+    defaultSurface: 'default',
+  },
 ];
 
 export const STUDY_KINDS: readonly StudyKind[] = ['course', 'university', 'note'];
@@ -391,6 +403,30 @@ export const STUDY_STATUS_LABELS: Record<StudyStatus, string> = {
   en_curso: 'En curso',
   completado: 'Completado',
   pausado: 'Pausado',
+};
+
+export const PROJECT_STATUSES: readonly ProjectStatus[] = [
+  'activo',
+  'pausado',
+  'idea',
+  'mantenimiento',
+  'completado',
+];
+
+export const PROJECT_PRIORITIES: readonly ProjectPriority[] = ['alta', 'media', 'baja'];
+
+export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
+  activo: 'Activo',
+  pausado: 'Pausado',
+  idea: 'Idea',
+  mantenimiento: 'Mantenimiento',
+  completado: 'Completado',
+};
+
+export const PROJECT_PRIORITY_LABELS: Record<ProjectPriority, string> = {
+  alta: 'Alta',
+  media: 'Media',
+  baja: 'Baja',
 };
 
 export const DEFAULT_ITEM_FIELDS: ItemFieldVisibility = {

@@ -16,6 +16,7 @@ export type View =
   | 'habitos'
   | 'entrenamiento'
   | 'estudios'
+  | 'proyectos'
   | 'history'
   | 'settings';
 
@@ -35,7 +36,8 @@ export type HomeModuleId =
   | 'tareas'
   | 'habitos'
   | 'entrenamiento'
-  | 'estudios';
+  | 'estudios'
+  | 'proyectos';
 
 export type CardAccentColor = 'accent' | 'high' | 'medium' | 'low' | 'urgent' | 'neutral';
 export type CardSurfaceStyle = 'default' | 'bordered' | 'tinted' | 'outlined' | 'elevated' | 'minimal';
@@ -422,6 +424,32 @@ export interface StudyItem {
   grade: number | null;
   content: string;
   tags: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ProjectStatus = 'activo' | 'pausado' | 'idea' | 'mantenimiento' | 'completado';
+export type ProjectPriority = 'alta' | 'media' | 'baja';
+
+export interface ProjectChecklistItem {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface PersonalProject {
+  id: string;
+  name: string;
+  description: string;
+  stack: string[];
+  status: ProjectStatus;
+  priority: ProjectPriority;
+  localPath: string;
+  repoUrl: string;
+  liveUrl: string;
+  nextAction: string;
+  checklist: ProjectChecklistItem[];
+  notes: string;
   createdAt: number;
   updatedAt: number;
 }
