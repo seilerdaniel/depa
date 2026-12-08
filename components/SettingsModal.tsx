@@ -9,7 +9,7 @@ import {
   HOME_ICON_NAMES, HOME_LAYOUT_OPTIONS, HOME_MODULES, ITEM_FIELD_OPTIONS,
   START_VIEW_OPTIONS, createDefaultHomeCards,
 } from '@/lib/config';
-import { money, parsePrice } from '@/lib/utils';
+import { money, parsePrice, readLastBackupAt, writeLastBackupAt } from '@/lib/utils';
 import { isTauri } from '@/lib/nativeImages';
 import { listAutoBackups, type AutoBackupEntry } from '@/lib/autoBackup';
 import { ACCENT_THEMES } from './homeCardTheme';
@@ -18,7 +18,6 @@ import { Icon } from './Icon';
 
 type SettingsTab = 'general' | 'home' | 'data';
 
-const LAST_BACKUP_KEY = 'depa.lastBackupAt';
 const DEFAULT_CARDS_FALLBACK = createDefaultHomeCards();
 
 const THEME_OPTIONS: { id: Theme; label: string; hint: string }[] = [
@@ -66,10 +65,8 @@ function LayoutPreview({ layout }: { layout: HomeLayout }) {
   );
 }
 
-function formatLastBackup(iso: string | null): string {
-  if (!iso) return 'Todavía no exportaste ninguna copia';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Todavía no exportaste ninguna copia';
+function formatLastBackup(ts: number | null): string {
+  if (!ts) return 'Todavía no exportaste ninguna copia';
   return new Intl.DateTimeFormat('es-AR', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -131,14 +128,7 @@ export function SettingsModal() {
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [usdRateDraft, setUsdRateDraft] = useState<string | null>(null);
   const [savedField, setSavedField] = useState<'name' | 'usd' | 'budget' | null>(null);
-  const [lastBackup, setLastBackup] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    try {
-      return localStorage.getItem(LAST_BACKUP_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [lastBackup, setLastBackup] = useState<number | null>(() => readLastBackupAt());
 
   const [inTauri] = useState<boolean>(() => isTauri());
   const [localBackups, setLocalBackups] = useState<AutoBackupEntry[]>([]);
@@ -327,13 +317,7 @@ export function SettingsModal() {
 
   const handleExport = () => {
     exportData();
-    const now = new Date().toISOString();
-    setLastBackup(now);
-    try {
-      localStorage.setItem(LAST_BACKUP_KEY, now);
-    } catch {
-      // Ignoramos si localStorage no está disponible
-    }
+    setLastBackup(writeLastBackupAt());
   };
 
   const handleImportFile = (event: React.ChangeEvent<HTMLInputElement>) => {

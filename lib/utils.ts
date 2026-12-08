@@ -22,6 +22,7 @@ import {
   CARD_COLORS,
   CARD_SURFACES,
   createDefaultHomeCards,
+  STORAGE_KEYS,
 } from './config';
 import type {
   Account,
@@ -203,6 +204,34 @@ export function currentDateKey(date: Date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
     date.getDate(),
   ).padStart(2, '0')}`;
+}
+
+/** Lee el timestamp del último respaldo (acepta epoch ms o ISO por compatibilidad). */
+export function readLastBackupAt(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.LAST_BACKUP_AT);
+    if (!raw) return null;
+    const asNumber = Number(raw);
+    if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
+    const asDate = Date.parse(raw);
+    return Number.isFinite(asDate) && asDate > 0 ? asDate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Guarda el último respaldo como epoch ms y devuelve el valor persistido. */
+export function writeLastBackupAt(at: number = Date.now()): number {
+  const safe = Number.isFinite(at) && at > 0 ? at : Date.now();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.LAST_BACKUP_AT, String(safe));
+    } catch {
+      // Ignorar cuota llena o modo privado
+    }
+  }
+  return safe;
 }
 
 export const createId = () =>

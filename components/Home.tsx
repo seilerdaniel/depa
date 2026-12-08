@@ -15,10 +15,17 @@ import {
   useProjects,
   useHealth,
 } from '@/state/AppProvider';
-import { HOME_MODULES } from '@/lib/config';
+import { HOME_MODULES, PRIORITY, PRIORITY_LIST } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
-import { parsePrice, currentDateKey } from '@/lib/utils';
+import {
+  currentDateKey,
+  currentMonthKey,
+  getInstallmentStatus,
+  parsePrice,
+  summarizePurchases,
+  toArs,
+} from '@/lib/utils';
 import {
   ACCENT_HOVER_BORDER,
   ACCENT_THEMES,
@@ -31,33 +38,16 @@ import type {
   HomeCardConfig,
   HomeModuleId,
   Note,
+  Priority,
 } from '@/lib/types';
 import { Icon } from './Icon';
 
-const LAST_BACKUP_KEY = 'depa.lastBackupAt';
-const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FOURTEEN_DAYS_MS = 14 * DAY_MS;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
 
 type AccentKey = keyof typeof ACCENT_THEMES;
 type SurfaceKey = keyof typeof SURFACE_THEMES;
-
-function readInitialLastBackupTs(): number | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(LAST_BACKUP_KEY);
-    if (!raw) return null;
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return parsed;
-    }
-    const dateMs = Date.parse(raw);
-    if (Number.isFinite(dateMs) && dateMs > 0) {
-      return dateMs;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function resolveAccentKey(color: unknown): AccentKey {
   if (
@@ -116,7 +106,11 @@ interface ModuleKpi {
   value: string;
   danger?: boolean;
   secondary: { label: string; value: string; tone?: 'low' | 'danger' }[];
-  progress?: { ratio: number; tone?: 'accent' | 'medium' | 'danger' };
+  /** Micro-indicador fijo que se muestra en los tres layouts. */
+  micro?: { label: string; value: string; tone?: 'low' | 'danger' };
+  progress?: { ratio: number; tone?: 'accent' | 'medium' | 'danger'; label?: string };
+  /** Comparativa ingresos vs. gastos, solo visible en cards-lg. */
+  flow?: { incomeLabel: string; expensesLabel: string; ratio: number };
   hoverPreview?: {
     label: string;
     value: string;
@@ -189,43 +183,6 @@ function formatCurrencyValue(
     maximumFractionDigits: currency === 'USD' ? 2 : 0,
   }).format(Math.round(converted * 100) / 100);
   return currency === 'USD' ? `US$ ${formatted}` : `$ ${formatted}`;
-}
-
-function extractInstallmentInfo(
-  rawInstallments: unknown,
-  fallbackPrice: number,
-): {
-  count: number;
-  monthlyAmount: number;
-} {
-  if (!rawInstallments) return { count: 0, monthlyAmount: 0 };
-
-  if (typeof rawInstallments === 'number') {
-    const count =
-      Number.isFinite(rawInstallments) && rawInstallments > 1 ? rawInstallments : 0;
-    return {
-      count,
-      monthlyAmount: count > 0 && fallbackPrice > 0 ? fallbackPrice / count : 0,
-    };
-  }
-
-  if (typeof rawInstallments === 'object') {
-    const obj = rawInstallments as Record<string, unknown>;
-    const countCandidate = Number(obj.count ?? obj.months ?? obj.total ?? 0);
-    const count =
-      Number.isFinite(countCandidate) && countCandidate > 1 ? countCandidate : 0;
-    const directMonthly = Number(
-      obj.monthlyAmount ?? obj.installmentAmount ?? obj.amount ?? 0,
-    );
-    if (Number.isFinite(directMonthly) && directMonthly > 0) {
-      return { count: Math.max(count, 2), monthlyAmount: directMonthly };
-    }
-    if (count > 0 && fallbackPrice > 0) {
-      return { count, monthlyAmount: fallbackPrice / count };
-    }
-  }
-
-  return { count: 0, monthlyAmount: 0 };
 }
 
 function HoverPreviewBanner({ preview }: { preview?: ModuleKpi['hoverPreview'] }) {
@@ -307,6 +264,31 @@ function ProgressBar({
   );
 }
 
+function FlowCompareBar({ flow }: { flow: NonNullable<ModuleKpi['flow']> }) {
+  const clamped = Math.max(0, Math.min(100, flow.ratio * 100));
+
+  return (
+    <span className="mt-3 block">
+      <span className="flex items-center justify-between gap-2 text-[0.65rem] font-bold tabular-nums">
+        <span className="text-low">↑ {flow.incomeLabel}</span>
+        <span className="text-danger">↓ {flow.expensesLabel}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className="mt-1 flex h-1.5 w-full overflow-hidden rounded-full bg-danger/60"
+      >
+        <span
+          className="h-full rounded-full bg-low transition-all duration-300"
+          style={{ width: `${clamped}%` }}
+        />
+      </span>
+      <span className="mt-1 block text-[0.62rem] font-semibold uppercase tracking-wide text-muted">
+        Ingresos vs. gastos del mes
+      </span>
+    </span>
+  );
+}
+
 function LargeModuleCard({ module }: { module: HomeModuleView }) {
   const safeColor = resolveAccentKey(module.config?.color);
   const accent = ACCENT_THEMES[safeColor];
@@ -368,7 +350,28 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
               </span>
             )}
           </span>
-          {kpi.progress && <ProgressBar ratio={kpi.progress.ratio} tone={kpi.progress.tone} />}
+          {kpi.micro && (
+            <span className="mt-3 flex items-center justify-between gap-2 text-[0.68rem]">
+              <span className="font-semibold text-muted">{kpi.micro.label}</span>
+              <span
+                className={`font-bold tabular-nums ${kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
+                  }`}
+              >
+                {kpi.micro.value}
+              </span>
+            </span>
+          )}
+          {kpi.flow && <FlowCompareBar flow={kpi.flow} />}
+          {!kpi.flow && kpi.progress && (
+            <>
+              <ProgressBar ratio={kpi.progress.ratio} tone={kpi.progress.tone} />
+              {kpi.progress.label && (
+                <span className="mt-1 block text-[0.65rem] font-semibold text-muted">
+                  {kpi.progress.label}
+                </span>
+              )}
+            </>
+          )}
           <HoverPreviewBanner preview={kpi.hoverPreview} />
         </span>
       ) : (
@@ -428,7 +431,22 @@ function CompactModuleCard({ module }: { module: HomeModuleView }) {
                 </span>
               </span>
             )}
-            {kpi.progress && <ProgressBar ratio={kpi.progress.ratio} tone={kpi.progress.tone} />}
+            {kpi.micro && (
+              <span className="mt-1 flex items-center justify-between gap-2 text-[0.66rem]">
+                <span className="text-muted">{kpi.micro.label}</span>
+                <span
+                  className={`font-bold tabular-nums ${kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
+                    }`}
+                >
+                  {kpi.micro.value}
+                </span>
+              </span>
+            )}
+            {kpi.progress && (
+              <span className="mt-1 block">
+                <ProgressBar ratio={kpi.progress.ratio} tone={kpi.progress.tone} />
+              </span>
+            )}
             <HoverPreviewBanner preview={kpi.hoverPreview} />
           </>
         ) : (
@@ -460,9 +478,14 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
           {module.status === 'soon' && <SoonBadge />}
         </span>
         <span className="mt-0.5 block truncate text-xs text-muted">
-          {kpi?.secondary[0]
-            ? `${module.description} · ${kpi.secondary[0].label}: ${kpi.secondary[0].value}`
-            : module.description}
+          {[
+            module.description,
+            kpi?.secondary[0] ? `${kpi.secondary[0].label}: ${kpi.secondary[0].value}` : null,
+            kpi?.micro ? `${kpi.micro.label}: ${kpi.micro.value}` : null,
+            kpi?.progress?.label ?? null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         {kpi?.hoverPreview && (
           <span className="mt-1 hidden truncate text-[0.66rem] font-medium text-accent-ink opacity-0 transition-opacity duration-200 group-hover:block group-hover:opacity-100">
@@ -504,16 +527,18 @@ export function Home() {
   const { showToast } = useToast();
   const { routines, sessions } = useWorkout();
   const [notes, setNotes] = useState<Note[]>([]);
-  const [lastBackupTs, setLastBackupTs] = useState<number | null>(readInitialLastBackupTs);
+  const lastBackupAt = data.lastBackupAt;
 
   // Estado de accesos rápidos
   const [quickModal, setQuickModal] = useState<QuickActionKind>(null);
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseAccountId, setExpenseAccountId] = useState('');
+  const [expenseCategory, setExpenseCategory] = useState('');
   const [expenseNote, setExpenseNote] = useState('');
   const [purchaseName, setPurchaseName] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
   const [purchaseCategory, setPurchaseCategory] = useState('');
+  const [purchasePriority, setPurchasePriority] = useState<Priority>('media');
 
   useEffect(() => {
     let active = true;
@@ -542,9 +567,10 @@ export function Home() {
       accounts.find((a) => a.type !== 'tarjeta')?.id ?? accounts[0]?.id ?? '';
     setExpenseAmount('');
     setExpenseAccountId(defaultAccount);
+    setExpenseCategory(data.categories[0] ?? 'General');
     setExpenseNote('');
     setQuickModal('expense');
-  }, [accounts]);
+  }, [accounts, data.categories]);
 
   const openQuickPurchase = useCallback(() => {
     const firstCat =
@@ -554,39 +580,47 @@ export function Home() {
     setPurchaseName('');
     setPurchasePrice('');
     setPurchaseCategory(firstCat);
+    setPurchasePriority('media');
     setQuickModal('purchase');
   }, [data.categories]);
 
   const handleSaveQuickExpense = (event: React.FormEvent) => {
     event.preventDefault();
+    if (accounts.length === 0) return;
+
     const parsedAmount = parsePrice(expenseAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       showToast('Ingresá un monto válido mayor a 0');
       return;
     }
 
-    if (typeof finance.addTransaction === 'function') {
-      const accountId = expenseAccountId || accounts[0]?.id;
-      if (!accountId) {
-        showToast('No hay cuentas disponibles');
-        return;
-      }
-      finance.addTransaction({
+    const account =
+      accounts.find((a) => a.id === expenseAccountId) ??
+      accounts.find((a) => a.type !== 'tarjeta') ??
+      accounts[0];
+    if (!account) return;
+
+    const displayCurrency = prefs.currency ?? 'ARS';
+    const accountCurrency = account.currency ?? 'ARS';
+    const saved = finance.addTransaction(
+      {
         type: 'gasto',
         amount: parsedAmount,
-        accountId,
-        category: 'Gasto rápido',
+        accountId: account.id,
+        category: expenseCategory.trim() || 'Gasto rápido',
         notes: expenseNote.trim() || 'Gasto rápido desde Inicio',
         date: Date.now(),
-      });
-      showToast('Gasto rápido registrado');
-      setQuickModal(null);
+      },
+      displayCurrency !== accountCurrency ? { currency: displayCurrency } : undefined,
+    );
+
+    if (!saved) {
+      showToast('No pudimos registrar el gasto');
       return;
     }
 
+    showToast('Gasto rápido registrado');
     setQuickModal(null);
-    setView('finance');
-    showToast('Abrí Finanzas para completar el movimiento');
   };
 
   const handleSaveQuickPurchase = (event: React.FormEvent) => {
@@ -602,31 +636,30 @@ export function Home() {
       return;
     }
 
-    if (typeof data.addItem === 'function') {
-      data.addItem({
-        name: cleanName,
-        price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
-        category: purchaseCategory || 'General',
-        priority: 'media',
-        purchaseUrl: '',
-        quantity: 1,
-        shippingCost: 0,
-        notes: '',
-        wishlist: false,
-        installments: null,
-        dimensions: null,
-        orderNumber: '',
-        options: [],
-        selectedOptionId: null,
-      });
-      showToast(`"${cleanName}" agregado a Compras`);
-      setQuickModal(null);
+    const saved = data.addItem({
+      name: cleanName,
+      price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
+      category: purchaseCategory.trim() || 'General',
+      priority: purchasePriority,
+      purchaseUrl: '',
+      quantity: 1,
+      shippingCost: 0,
+      notes: '',
+      wishlist: false,
+      installments: null,
+      dimensions: null,
+      orderNumber: '',
+      options: [],
+      selectedOptionId: null,
+    });
+
+    if (!saved) {
+      showToast('No pudimos agregar el artículo');
       return;
     }
 
+    showToast(`"${cleanName}" agregado a Compras`);
     setQuickModal(null);
-    setView('list');
-    showToast('Abrí Compras para agregar el artículo');
   };
 
   const fmt = useMemo(
@@ -638,52 +671,66 @@ export function Home() {
   const summary = useMemo(() => {
     const now = new Date();
     const nowMs = now.getTime();
-    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const todayIso = now.toISOString().slice(0, 10);
+    const monthKey = currentMonthKey(now);
+    const todayIso = currentDateKey(now);
+    const usdRate = prefs.usdRate ?? undefined;
 
+    const purchases = summarizePurchases(data.items, monthKey, usdRate);
+    const cuotasMes = purchases.monthlyAmount;
+
+    const accountsById = new Map(accounts.map((account) => [account.id, account] as const));
     const liquidAccounts = accounts.filter((a) => a.type !== 'tarjeta');
-    const liquidBalance = liquidAccounts.reduce((acc, a) => acc + a.balance, 0);
-    const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
+    const liquidBalance = liquidAccounts.reduce(
+      (acc, a) => acc + toArs(a.balance, a.currency ?? 'ARS', usdRate),
+      0,
+    );
+    const totalBalance = accounts.reduce(
+      (acc, a) => acc + toArs(a.balance, a.currency ?? 'ARS', usdRate),
+      0,
+    );
+    const realLiquidity = liquidBalance - cuotasMes;
 
     const savedTotal = savingsGoals.reduce((acc, g) => acc + (g.currentAmount ?? 0), 0);
 
-    const currentMonthTx = transactions.filter((t) => {
-      const date = new Date(t.date);
-      return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-    });
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+    const currentMonthTx = transactions.filter(
+      (t) => t.date >= monthStart && t.date < monthEnd,
+    );
+    const txInArs = (t: (typeof transactions)[number]) =>
+      toArs(t.amount, accountsById.get(t.accountId)?.currency ?? 'ARS', usdRate);
 
     const monthlyIncome = currentMonthTx
       .filter((t) => t.type === 'ingreso')
-      .reduce((acc, t) => acc + t.amount, 0);
+      .reduce((acc, t) => acc + txInArs(t), 0);
     const monthlyExpenses = currentMonthTx
       .filter((t) => t.type === 'gasto')
-      .reduce((acc, t) => acc + t.amount, 0);
+      .reduce((acc, t) => acc + txInArs(t), 0);
 
-    const sortedTx = [...transactions].sort(
-      (a, b) => Date.parse(String(b.date)) - Date.parse(String(a.date)),
-    );
+    const sortedTx = [...transactions].sort((a, b) => b.date - a.date);
     const latestTx = sortedTx[0] ?? null;
 
-    let activeInstallmentItemsCount = 0;
-    let monthlyInstallments = 0;
-
-    for (const item of data.items) {
-      if (!item.bought) continue;
-      const info = extractInstallmentInfo(item.installments, item.price);
-      if (info.count > 1 && info.monthlyAmount > 0) {
-        activeInstallmentItemsCount += 1;
-        monthlyInstallments += info.monthlyAmount;
-      }
-    }
-
-    const realLiquidity = liquidBalance - monthlyInstallments;
+    const activeInstallmentItems = data.items.filter((item) => {
+      if (!item.bought || item.wishlist) return false;
+      const status = getInstallmentStatus(item.installments, monthKey);
+      return Boolean(status?.active && status.monthlyAmount > 0);
+    });
+    const linkedExpenseIds = new Set(
+      currentMonthTx
+        .filter((t) => t.type === 'gasto' && t.linkedItemId)
+        .map((t) => t.linkedItemId as string),
+    );
+    const pendingInstallmentItems = activeInstallmentItems.filter(
+      (item) => !linkedExpenseIds.has(item.id),
+    );
+    const pendingInstallmentsAmount = pendingInstallmentItems.reduce((acc, item) => {
+      const status = getInstallmentStatus(item.installments, monthKey);
+      return acc + toArs(status?.monthlyAmount ?? 0, item.currency ?? 'ARS', usdRate);
+    }, 0);
 
     const pendingItems = data.items.filter((i) => !i.bought && !i.wishlist);
-    const totalPendingValue = pendingItems.reduce((acc, i) => acc + i.price, 0);
-
-    const boughtTotal = data.items
-      .filter((i) => Boolean(i.bought))
-      .reduce((acc, i) => acc + i.price, 0);
+    const totalPendingValue = purchases.pendingTotal;
+    const boughtTotal = purchases.boughtTotal;
 
     const pantryAnalysis = analyzePantryCart(pantryItems ?? []);
     const pantryNeededCount = pantryAnalysis.missingCount + pantryAnalysis.cartCount;
@@ -708,41 +755,26 @@ export function Home() {
     ).length;
     const bestStreak = 0;
 
-    const urgentPendingItem =
-      pendingItems.find((i) => String(i.priority).toLowerCase() === 'urgente') ??
-      pendingItems[0] ??
-      null;
-
-    const hasRecordedInstallmentThisMonth = currentMonthTx.some(
-      (t) => t.type === 'gasto' && /cuota/i.test(t.category || t.notes || ''),
-    );
+    const sortedPending = [...pendingItems].sort((a, b) => {
+      const rankDiff = PRIORITY[a.priority].rank - PRIORITY[b.priority].rank;
+      if (rankDiff !== 0) return rankDiff;
+      return (a.purchaseMonth ?? '9999-99').localeCompare(b.purchaseMonth ?? '9999-99');
+    });
+    const urgentPendingItem = sortedPending[0] ?? null;
 
     const alerts: RadarAlert[] = [];
 
-    if (lastBackupTs !== null && nowMs - lastBackupTs > FOURTEEN_DAYS_MS) {
-      const daysAgo = Math.floor((nowMs - lastBackupTs) / (24 * 60 * 60 * 1000));
+    if (lastBackupAt !== null && nowMs - lastBackupAt > FOURTEEN_DAYS_MS) {
+      const daysAgo = Math.floor((nowMs - lastBackupAt) / DAY_MS);
       alerts.push({
         id: 'backup-stale',
         title: `Respaldo hace ${daysAgo} días`,
         detail: 'Exportá un JSON para mantener tu copia local actualizada.',
         tone: 'medium',
-        actionLabel: 'Respaldar',
-        onAction: () => {
-          if (data.exportData) {
-            data.exportData();
-            const nowTs = Date.now();
-            setLastBackupTs(nowTs);
-            try {
-              localStorage.setItem(LAST_BACKUP_KEY, String(nowTs));
-            } catch {
-              // Ignorar si no hay localStorage
-            }
-          } else {
-            setSettingsOpen(true);
-          }
-        },
+        actionLabel: 'Exportar respaldo',
+        onAction: () => data.exportData(),
       });
-    } else if (lastBackupTs === null && data.items.length > 0) {
+    } else if (lastBackupAt === null && data.items.length > 0) {
       alerts.push({
         id: 'backup-never',
         title: 'Sin copia de seguridad exportada',
@@ -767,37 +799,50 @@ export function Home() {
       }
     }
 
-    const soonDeadlineGoal = savingsGoals.find((g) => {
+    const goalDeadlineMs = (g: (typeof savingsGoals)[number]): number | null => {
       const rawGoal = g as typeof g & { deadline?: string | number | null };
-      if (!rawGoal.deadline) return false;
+      if (!rawGoal.deadline) return null;
       const targetMs =
         typeof rawGoal.deadline === 'number'
           ? rawGoal.deadline
           : Date.parse(rawGoal.deadline);
-      if (!Number.isFinite(targetMs)) return false;
-      const diffDays = (targetMs - nowMs) / (24 * 60 * 60 * 1000);
-      return diffDays >= 0 && diffDays <= 14 && (g.currentAmount ?? 0) < g.targetAmount;
-    });
+      return Number.isFinite(targetMs) ? targetMs : null;
+    };
 
-    if (soonDeadlineGoal) {
+    const dueSavingsGoal = savingsGoals
+      .filter((g) => (g.currentAmount ?? 0) < g.targetAmount)
+      .map((g) => ({ goal: g, targetMs: goalDeadlineMs(g) }))
+      .filter((entry): entry is { goal: (typeof savingsGoals)[number]; targetMs: number } =>
+        entry.targetMs !== null && entry.targetMs - nowMs <= SEVEN_DAYS_MS,
+      )
+      .sort((a, b) => a.targetMs - b.targetMs)[0];
+
+    if (dueSavingsGoal) {
+      const diffDays = Math.ceil((dueSavingsGoal.targetMs - nowMs) / DAY_MS);
+      const overdue = diffDays < 0;
       alerts.push({
-        id: `goal-${soonDeadlineGoal.id}`,
-        title: `Meta próxima: ${soonDeadlineGoal.name}`,
-        detail: `${fmt(soonDeadlineGoal.currentAmount ?? 0)} de ${fmt(soonDeadlineGoal.targetAmount)}.`,
-        tone: 'accent',
+        id: `goal-${dueSavingsGoal.goal.id}`,
+        title: overdue
+          ? `Meta vencida: ${dueSavingsGoal.goal.name}`
+          : `Meta por vencer: ${dueSavingsGoal.goal.name}`,
+        detail: `${fmt(dueSavingsGoal.goal.currentAmount ?? 0)} de ${fmt(
+          dueSavingsGoal.goal.targetAmount,
+        )}${overdue ? ' · plazo cumplido' : ` · ${diffDays} día${diffDays === 1 ? '' : 's'}`}.`,
+        tone: overdue ? 'urgent' : 'medium',
         actionLabel: 'Ver metas',
         onAction: () => setView('finance'),
       });
     }
 
-    if (monthlyInstallments > 0 && !hasRecordedInstallmentThisMonth) {
+    if (activeInstallmentItems.length > 0 && pendingInstallmentItems.length > 0) {
       alerts.push({
         id: 'installments-pending-month',
-        title: `Cuotas del mes (${monthKey}) sin registrar`,
-        detail: `${activeInstallmentItemsCount} compra${activeInstallmentItemsCount === 1 ? '' : 's'
-          } en cuotas por ${fmt(monthlyInstallments)}.`,
+        title: `Cuotas del mes sin registrar`,
+        detail: `${pendingInstallmentItems.length} compra${
+          pendingInstallmentItems.length === 1 ? '' : 's'
+        } en cuotas por ${fmt(pendingInstallmentsAmount)}.`,
         tone: 'medium',
-        actionLabel: 'Abrir finanzas',
+        actionLabel: 'Registrar en Finanzas',
         onAction: () => setView('finance'),
       });
     }
@@ -812,7 +857,7 @@ export function Home() {
         detail: `${openTasks.length} pendiente${openTasks.length === 1 ? '' : 's'} en total.`,
         tone: 'urgent',
         actionLabel: 'Ver tareas',
-        onAction: () => showToast('Módulo de Tareas en preparación'),
+        onAction: () => setView('tareas'),
       });
     }
 
@@ -826,9 +871,18 @@ export function Home() {
             : 'Completá tus rutinas de hoy.',
         tone: 'accent',
         actionLabel: 'Ver hábitos',
-        onAction: () => showToast('Módulo de Hábitos en preparación'),
+        onAction: () => setView('habitos'),
       });
     }
+
+    const toneRank: Record<RadarAlert['tone'], number> = {
+      urgent: 0,
+      medium: 1,
+      accent: 2,
+    };
+    const prioritizedAlerts = [...alerts]
+      .sort((a, b) => toneRank[a.tone] - toneRank[b.tone])
+      .slice(0, 4);
 
     return {
       totalBalance,
@@ -841,7 +895,7 @@ export function Home() {
       pendingCount: pendingItems.length,
       totalPendingValue,
       boughtTotal,
-      monthlyInstallments,
+      monthlyInstallments: cuotasMes,
       pantryNeededCount,
       activeNotesCount: activeNotes.length,
       pinnedNotesCount,
@@ -851,7 +905,7 @@ export function Home() {
       habitsCompletedToday,
       bestStreak,
       urgentPendingItem,
-      alerts,
+      alerts: prioritizedAlerts,
     };
   }, [
     accounts,
@@ -863,11 +917,11 @@ export function Home() {
     tasks,
     habits,
     prefs.budget,
-    lastBackupTs,
+    prefs.usdRate,
+    lastBackupAt,
     fmt,
     setSettingsOpen,
     setView,
-    showToast,
   ]);
 
   const hour = new Date().getHours();
@@ -895,12 +949,13 @@ export function Home() {
     const latestTxPreview: ModuleKpi['hoverPreview'] = summary.latestTx
       ? {
         label: 'Último movimiento',
-        value: `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(
-          summary.latestTx.amount,
-        )}${summary.latestTx.notes || summary.latestTx.category
-            ? ` · ${summary.latestTx.notes || summary.latestTx.category}`
-            : ''
-          }`,
+        value: [
+          summary.latestTx.notes || summary.latestTx.category || 'Movimiento',
+          `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}`,
+          new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short' }).format(
+            new Date(summary.latestTx.date),
+          ),
+        ].join(' · '),
         tone: summary.latestTx.type === 'ingreso' ? 'low' : 'danger',
       }
       : undefined;
@@ -924,33 +979,45 @@ export function Home() {
         label: 'Saldo total',
         value: fmt(summary.totalBalance),
         danger: summary.totalBalance < 0,
-        secondary: [
-          { label: 'Ingresos', value: fmt(summary.monthlyIncome), tone: 'low' },
-          { label: 'Gastos', value: fmt(summary.monthlyExpenses), tone: 'danger' },
-          ...(summary.savingsGoalsCount > 0
-            ? [
-              {
-                label: `Ahorro (${summary.savingsGoalsCount} metas)`,
-                value: `+${fmt(summary.savedTotal)}`,
-                tone: 'low' as const,
-              },
-            ]
-            : []),
-        ],
-        progress: { ratio: incomeRatio, tone: 'accent' },
+        secondary: [],
+        micro:
+          summary.savingsGoalsCount > 0
+            ? {
+              label: 'Ahorro separado',
+              value: `+${fmt(summary.savedTotal)} en ${summary.savingsGoalsCount} meta${
+                summary.savingsGoalsCount === 1 ? '' : 's'
+              }`,
+              tone: 'low',
+            }
+            : undefined,
+        flow: {
+          incomeLabel: fmt(summary.monthlyIncome),
+          expensesLabel: fmt(summary.monthlyExpenses),
+          ratio: incomeRatio,
+        },
         hoverPreview: latestTxPreview,
       },
       compras: {
         label: 'Pendientes',
         value: `${summary.pendingCount} ${summary.pendingCount === 1 ? 'artículo' : 'artículos'
           }`,
-        secondary: [
-          { label: 'Valor estimado', value: fmt(summary.totalPendingValue) },
-          ...(summary.monthlyInstallments > 0
-            ? [{ label: 'Cuotas del mes', value: fmt(summary.monthlyInstallments) }]
-            : []),
-        ],
-        progress: budgetProgress,
+        secondary: [{ label: 'Valor estimado', value: fmt(summary.totalPendingValue) }],
+        micro:
+          summary.monthlyInstallments > 0
+            ? {
+              label: 'Cuotas del mes',
+              value: fmt(summary.monthlyInstallments),
+              tone: 'danger',
+            }
+            : undefined,
+        progress: budgetProgress
+          ? {
+            ...budgetProgress,
+            label: `Presupuesto: ${Math.round(budgetProgress.ratio * 100)}% de ${fmt(
+              prefs.budget ?? 0,
+            )}`,
+          }
+          : undefined,
         hoverPreview: nextPurchasePreview,
       },
       hogar: {
@@ -1087,6 +1154,8 @@ export function Home() {
     if (id === 'finanzas') setView('finance');
     else if (id === 'compras') setView('list');
     else if (id === 'notas') setView('notes');
+    else if (id === 'tareas') setView('tareas');
+    else if (id === 'habitos') setView('habitos');
     else if (id === 'entrenamiento') setView('entrenamiento');
     else if (id === 'estudios') setView('estudios');
     else if (id === 'proyectos') setView('proyectos');
@@ -1156,7 +1225,12 @@ export function Home() {
               className={`mt-0.5 text-xl font-extrabold tabular-nums ${summary.realLiquidity < 0 ? 'text-danger' : 'text-accent-ink'
                 }`}
             >
-              {fmt(summary.realLiquidity)}
+              {accounts.length === 0 ? '—' : fmt(summary.realLiquidity)}
+            </p>
+            <p className="text-[0.62rem] font-medium text-muted">
+              {accounts.length === 0
+                ? 'Agregá una cuenta para calcularla'
+                : 'Saldo líquido menos cuotas activas del mes'}
             </p>
           </div>
         </div>
@@ -1168,7 +1242,7 @@ export function Home() {
       >
         <button
           type="button"
-          onClick={() => showToast('Módulo de Tareas en preparación')}
+          onClick={() => setView('tareas')}
           className="flex cursor-pointer items-center justify-between rounded-2xl border border-line bg-surface-2/40 px-4 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface"
         >
           <span className="text-xs font-semibold text-muted">Tareas hoy / vencidas</span>
@@ -1182,7 +1256,7 @@ export function Home() {
 
         <button
           type="button"
-          onClick={() => showToast('Módulo de Hábitos en preparación')}
+          onClick={() => setView('habitos')}
           className="flex cursor-pointer items-center justify-between rounded-2xl border border-line bg-surface-2/40 px-4 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface"
         >
           <span className="text-xs font-semibold text-muted">Hábitos completados hoy</span>
@@ -1279,8 +1353,16 @@ export function Home() {
             )})`
             : 'Sin compras marcadas como urgentes pendientes'}
         </span>
-        <span className="font-mono text-[0.68rem]">
-          Ctrl + K Buscar · Alt + ← Volver
+        <span className="flex flex-wrap items-center gap-2 font-mono text-[0.68rem]">
+          <span>Ctrl + K Buscar · Alt + ← Volver</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="cursor-pointer font-sans font-semibold text-muted underline-offset-2 hover:text-ink hover:underline"
+          >
+            Configuración
+          </button>
         </span>
       </footer>
 
@@ -1340,6 +1422,43 @@ export function Home() {
                   </select>
                 </div>
               )}
+
+              {accounts.length === 0 && (
+                <div className="rounded-xl border border-medium/40 bg-medium-soft/40 px-3.5 py-3">
+                  <p className="text-xs font-semibold text-ink">
+                    Necesitás al menos una cuenta para registrar gastos.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickModal(null);
+                      setView('finance');
+                    }}
+                    className="mt-2 cursor-pointer rounded-lg border border-medium/40 bg-surface px-3 py-1.5 text-[0.7rem] font-bold text-ink hover:bg-medium-soft"
+                  >
+                    Crear cuenta en Finanzas
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-muted">
+                  Categoría
+                </label>
+                <input
+                  type="text"
+                  list="quick-expense-categories"
+                  placeholder="Ej. Comida, Servicios..."
+                  value={expenseCategory}
+                  onChange={(e) => setExpenseCategory(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
+                />
+                <datalist id="quick-expense-categories">
+                  {data.categories.map((category) => (
+                    <option key={category} value={category} />
+                  ))}
+                </datalist>
+              </div>
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-muted">
@@ -1428,15 +1547,38 @@ export function Home() {
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-muted">
-                    Categoría
+                    Prioridad
                   </label>
-                  <input
-                    type="text"
-                    value={purchaseCategory}
-                    onChange={(e) => setPurchaseCategory(e.target.value)}
-                    className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
-                  />
+                  <select
+                    value={purchasePriority}
+                    onChange={(e) => setPurchasePriority(e.target.value as Priority)}
+                    className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm font-semibold text-ink outline-none focus:border-accent"
+                  >
+                    {PRIORITY_LIST.map((priority) => (
+                      <option key={priority.id} value={priority.id}>
+                        {priority.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-muted">
+                  Categoría
+                </label>
+                <input
+                  type="text"
+                  list="quick-purchase-categories"
+                  value={purchaseCategory}
+                  onChange={(e) => setPurchaseCategory(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
+                />
+                <datalist id="quick-purchase-categories">
+                  {data.categories.map((category) => (
+                    <option key={category} value={category} />
+                  ))}
+                </datalist>
               </div>
             </div>
 

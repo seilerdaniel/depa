@@ -59,6 +59,8 @@ import {
   normalizeUsdRate,
   normalizeDebt,
   normalizeCategoryNames,
+  readLastBackupAt,
+  writeLastBackupAt,
 } from '@/lib/utils';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
 import type {
@@ -632,6 +634,7 @@ export interface DataValue {
   items: Item[];
   categories: string[];
   ready: boolean;
+  lastBackupAt: number | null;
   addItem: (draft: Omit<Item, 'id' | 'createdAt' | 'bought'>) => boolean;
   updateItem: (item: Item) => void;
   removeItem: (id: string) => void;
@@ -1995,6 +1998,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('system');
   const [isCategoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
+  const [lastBackupAt, setLastBackupAt] = useState<number | null>(null);
 
   const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -2018,6 +2022,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
+  }, []);
+
+  // Lectura post-mount para no romper la hidratación.
+  useEffect(() => {
+    setLastBackupAt(readLastBackupAt());
+  }, []);
+
+  const markBackupDone = useCallback(() => {
+    setLastBackupAt(writeLastBackupAt());
   }, []);
 
   const toastTimer = useRef<number | null>(null);
@@ -3434,9 +3447,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       a.download = `depa-backup-${new Date().toISOString().split('T')[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
+      markBackupDone();
       showToast('Copia de seguridad descargada');
     })();
-  }, [buildBackupPayload, showToast]);
+  }, [buildBackupPayload, markBackupDone, showToast]);
 
   const importPayload = useCallback(
     async (raw: unknown): Promise<boolean> => {
@@ -3641,7 +3655,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         void (async () => {
           try {
             const content = e.target?.result as string;
-            await importPayload(JSON.parse(content));
+            const imported = await importPayload(JSON.parse(content));
+            if (imported) markBackupDone();
           } catch {
             showToast('Error al leer el archivo. Asegúrate de que sea un backup válido.');
           }
@@ -3649,7 +3664,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       };
       reader.readAsText(file);
     },
-    [importPayload, showToast],
+    [importPayload, markBackupDone, showToast],
   );
 
   const triggerManualLocalBackup = useCallback<
@@ -3759,6 +3774,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       items: state.items,
       categories: state.categories,
       ready: state.ready,
+      lastBackupAt,
       addItem,
       updateItem,
       removeItem,
@@ -3785,6 +3801,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       state.items,
       state.categories,
       state.ready,
+      lastBackupAt,
       addItem,
       updateItem,
       removeItem,

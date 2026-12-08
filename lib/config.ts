@@ -37,6 +37,7 @@ export const STORAGE_KEYS = {
   STATE: 'depa.state.v1',
   PREFS: 'depa.prefs.v1',
   THEME: 'depa.theme',
+  LAST_BACKUP_AT: 'depa.lastBackupAt',
 } as const;
 
 export const PRIORITY: Record<Priority, { label: string; rank: number }> = {
