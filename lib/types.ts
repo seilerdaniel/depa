@@ -17,6 +17,7 @@ export type View =
   | 'entrenamiento'
   | 'estudios'
   | 'proyectos'
+  | 'salud'
   | 'history';
 
 export type ViewMode = 'grid' | 'table' | 'list';
@@ -36,7 +37,8 @@ export type HomeModuleId =
   | 'habitos'
   | 'entrenamiento'
   | 'estudios'
-  | 'proyectos';
+  | 'proyectos'
+  | 'salud';
 
 export type CardAccentColor = 'accent' | 'high' | 'medium' | 'low' | 'urgent' | 'neutral';
 export type CardSurfaceStyle = 'default' | 'bordered' | 'tinted' | 'outlined' | 'elevated' | 'minimal';
@@ -451,6 +453,46 @@ export interface PersonalProject {
   notes: string;
   createdAt: number;
   updatedAt: number;
+}
+
+export type HealthMealType = 'desayuno' | 'almuerzo' | 'merienda' | 'cena' | 'snack';
+
+export interface HealthMeal {
+  id: string;
+  title: string;
+  mealType: HealthMealType;
+  isFavoriteRecipe: boolean;
+  isHealthy: boolean;
+  ingredients: string[];
+  prepMinutes: number;
+  date: string;
+  notes: string;
+  createdAt: number;
+}
+
+export interface HealthLog {
+  id: string;
+  date: string;
+  waterGlasses: number;
+  sleepHours: number;
+  energyLevel: number;
+  weightKg: number | null;
+  notes: string;
+  createdAt: number;
+}
+
+export type HealthRecordKind = 'turno' | 'control' | 'medicacion';
+export type HealthRecordStatus = 'pendiente' | 'activo' | 'realizado' | 'cancelado';
+
+export interface HealthRecord {
+  id: string;
+  kind: HealthRecordKind;
+  title: string;
+  specialtyOrSchedule: string;
+  date: string;
+  status: HealthRecordStatus;
+  notes: string;
+  createdAt: number;
 }
 
 export type WorkoutFocus = 'fuerza' | 'movilidad' | 'cardio' | 'full_body';

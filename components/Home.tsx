@@ -1,21 +1,44 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useData, useFinance, usePrefs, useUI, useToast, useWorkout, useTasks, useHabits, useGrocery, useStudies, useProjects } from '@/state/AppProvider';
+import {
+  useData,
+  useFinance,
+  usePrefs,
+  useUI,
+  useToast,
+  useWorkout,
+  useTasks,
+  useHabits,
+  useGrocery,
+  useStudies,
+  useProjects,
+  useHealth,
+} from '@/state/AppProvider';
 import { HOME_MODULES } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
-import { parsePrice } from '@/lib/utils';
+import { parsePrice, currentDateKey } from '@/lib/utils';
 import {
-  ACCENT_HOVER_BORDER, ACCENT_THEMES, LAYOUT_GRID, SURFACE_THEMES, accentSurfaceClass,
+  ACCENT_HOVER_BORDER,
+  ACCENT_THEMES,
+  LAYOUT_GRID,
+  SURFACE_THEMES,
+  accentSurfaceClass,
 } from './homeCardTheme';
 import type {
-  Currency, HomeCardConfig, HomeModuleId, Note,
+  Currency,
+  HomeCardConfig,
+  HomeModuleId,
+  Note,
 } from '@/lib/types';
 import { Icon } from './Icon';
 
 const LAST_BACKUP_KEY = 'depa.lastBackupAt';
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+
+type AccentKey = keyof typeof ACCENT_THEMES;
+type SurfaceKey = keyof typeof SURFACE_THEMES;
 
 function readInitialLastBackupTs(): number | null {
   if (typeof window === 'undefined') return null;
@@ -34,6 +57,58 @@ function readInitialLastBackupTs(): number | null {
   } catch {
     return null;
   }
+}
+
+function resolveAccentKey(color: unknown): AccentKey {
+  if (
+    typeof color === 'string' &&
+    color in ACCENT_THEMES &&
+    color in ACCENT_HOVER_BORDER
+  ) {
+    return color as AccentKey;
+  }
+  if ('emerald' in ACCENT_THEMES && 'emerald' in ACCENT_HOVER_BORDER) {
+    return 'emerald' as AccentKey;
+  }
+  return Object.keys(ACCENT_THEMES)[0] as AccentKey;
+}
+
+function resolveSurfaceKey(surface: unknown): SurfaceKey {
+  if (typeof surface === 'string' && surface in SURFACE_THEMES) {
+    return surface as SurfaceKey;
+  }
+  if ('tinted' in SURFACE_THEMES) {
+    return 'tinted' as SurfaceKey;
+  }
+  return Object.keys(SURFACE_THEMES)[0] as SurfaceKey;
+}
+
+function normalizeCardConfig(
+  rawConfig: Partial<HomeCardConfig> | undefined,
+  fallbackModule?: (typeof HOME_MODULES)[number],
+): HomeCardConfig {
+  const raw = (rawConfig ?? {}) as Record<string, unknown>;
+  const color = resolveAccentKey(
+    raw.color ?? fallbackModule?.defaultColor,
+  );
+  const surface = resolveSurfaceKey(
+    raw.surface ?? fallbackModule?.defaultSurface,
+  );
+  const rawIcon = raw.icon ?? fallbackModule?.defaultIcon ?? 'grid';
+  const icon = (
+    typeof rawIcon === 'string' && rawIcon.trim() ? rawIcon : 'grid'
+  ) as HomeCardConfig['icon'];
+
+  return {
+    ...(raw as unknown as HomeCardConfig),
+    color,
+    surface,
+    icon,
+    visible:
+      typeof raw.visible === 'boolean'
+        ? raw.visible
+        : (fallbackModule?.defaultVisible ?? true),
+  };
 }
 
 interface ModuleKpi {
@@ -102,7 +177,11 @@ const ALERT_STYLES: Record<
   },
 };
 
-function formatCurrencyValue(amount: number, currency: Currency, usdRate?: number | null): string {
+function formatCurrencyValue(
+  amount: number,
+  currency: Currency,
+  usdRate?: number | null,
+): string {
   const rate = usdRate && usdRate > 0 ? usdRate : 1200;
   const converted = currency === 'USD' ? amount / rate : amount;
   const formatted = new Intl.NumberFormat('es-AR', {
@@ -112,14 +191,18 @@ function formatCurrencyValue(amount: number, currency: Currency, usdRate?: numbe
   return currency === 'USD' ? `US$ ${formatted}` : `$ ${formatted}`;
 }
 
-function extractInstallmentInfo(rawInstallments: unknown, fallbackPrice: number): {
+function extractInstallmentInfo(
+  rawInstallments: unknown,
+  fallbackPrice: number,
+): {
   count: number;
   monthlyAmount: number;
 } {
   if (!rawInstallments) return { count: 0, monthlyAmount: 0 };
 
   if (typeof rawInstallments === 'number') {
-    const count = Number.isFinite(rawInstallments) && rawInstallments > 1 ? rawInstallments : 0;
+    const count =
+      Number.isFinite(rawInstallments) && rawInstallments > 1 ? rawInstallments : 0;
     return {
       count,
       monthlyAmount: count > 0 && fallbackPrice > 0 ? fallbackPrice / count : 0,
@@ -129,8 +212,11 @@ function extractInstallmentInfo(rawInstallments: unknown, fallbackPrice: number)
   if (typeof rawInstallments === 'object') {
     const obj = rawInstallments as Record<string, unknown>;
     const countCandidate = Number(obj.count ?? obj.months ?? obj.total ?? 0);
-    const count = Number.isFinite(countCandidate) && countCandidate > 1 ? countCandidate : 0;
-    const directMonthly = Number(obj.monthlyAmount ?? obj.installmentAmount ?? obj.amount ?? 0);
+    const count =
+      Number.isFinite(countCandidate) && countCandidate > 1 ? countCandidate : 0;
+    const directMonthly = Number(
+      obj.monthlyAmount ?? obj.installmentAmount ?? obj.amount ?? 0,
+    );
     if (Number.isFinite(directMonthly) && directMonthly > 0) {
       return { count: Math.max(count, 2), monthlyAmount: directMonthly };
     }
@@ -146,9 +232,7 @@ function HoverPreviewBanner({ preview }: { preview?: ModuleKpi['hoverPreview'] }
   if (!preview) return null;
 
   return (
-    <span
-      className="mt-2.5 flex max-h-0 items-center justify-between gap-2 overflow-hidden border-t border-transparent pt-0 text-[0.68rem] opacity-0 transition-all duration-200 group-hover:max-h-12 group-hover:border-line/70 group-hover:pt-2 group-hover:opacity-100 group-focus-visible:max-h-12 group-focus-visible:border-line/70 group-focus-visible:pt-2 group-focus-visible:opacity-100"
-    >
+    <span className="mt-2.5 flex max-h-0 items-center justify-between gap-2 overflow-hidden border-t border-transparent pt-0 text-[0.68rem] opacity-0 transition-all duration-200 group-hover:max-h-12 group-hover:border-line/70 group-hover:pt-2 group-hover:opacity-100 group-focus-visible:max-h-12 group-focus-visible:border-line/70 group-focus-visible:pt-2 group-focus-visible:opacity-100">
       <span className="truncate font-semibold uppercase tracking-wide text-muted">
         {preview.label}
       </span>
@@ -171,25 +255,41 @@ function SoonBadge() {
 }
 
 function CardIcon({ config, large }: { config: HomeCardConfig; large?: boolean }) {
-  const accent = ACCENT_THEMES[config.color];
+  const safeColor = resolveAccentKey(config?.color);
+  const accent = ACCENT_THEMES[safeColor];
 
   return (
     <span
       aria-hidden="true"
       className={`grid shrink-0 place-items-center rounded-2xl shadow-sm transition-transform duration-300 ${large ? 'h-14 w-14' : 'h-11 w-11'
-        } ${accent.tile}`}
+        } ${accent?.tile ?? ''}`}
     >
-      <Icon name={config.icon} size={large ? 28 : 20} />
+      <Icon name={config?.icon ?? 'grid'} size={large ? 28 : 20} />
     </span>
   );
 }
 
 function cardClasses(config: HomeCardConfig, extra = ''): string {
-  const accent = ACCENT_THEMES[config.color];
-  return `${SURFACE_THEMES[config.surface]} ${accentSurfaceClass(config.surface, accent)} ${ACCENT_HOVER_BORDER[config.color]} ${extra}`;
+  const safeColor = resolveAccentKey(config?.color);
+  const safeSurface = resolveSurfaceKey(config?.surface);
+  const accent = ACCENT_THEMES[safeColor];
+  const surfaceClass = SURFACE_THEMES[safeSurface] ?? '';
+  const accentSurface =
+    accent && typeof accentSurfaceClass === 'function'
+      ? accentSurfaceClass(safeSurface, accent)
+      : '';
+  const hoverClass = ACCENT_HOVER_BORDER[safeColor] ?? '';
+
+  return [surfaceClass, accentSurface, hoverClass, extra].filter(Boolean).join(' ');
 }
 
-function ProgressBar({ ratio, tone = 'accent' }: { ratio: number; tone?: 'accent' | 'medium' | 'danger' }) {
+function ProgressBar({
+  ratio,
+  tone = 'accent',
+}: {
+  ratio: number;
+  tone?: 'accent' | 'medium' | 'danger';
+}) {
   const clamped = Math.max(0, Math.min(100, ratio * 100));
   const fill =
     tone === 'danger' ? 'bg-danger' : tone === 'medium' ? 'bg-medium' : 'bg-accent';
@@ -208,7 +308,8 @@ function ProgressBar({ ratio, tone = 'accent' }: { ratio: number; tone?: 'accent
 }
 
 function LargeModuleCard({ module }: { module: HomeModuleView }) {
-  const accent = ACCENT_THEMES[module.config.color];
+  const safeColor = resolveAccentKey(module.config?.color);
+  const accent = ACCENT_THEMES[safeColor];
   const { kpi } = module;
 
   return (
@@ -221,7 +322,8 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
     >
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute -right-10 -top-10 h-48 w-48 rounded-full opacity-40 blur-3xl transition-opacity duration-500 group-hover:opacity-70 ${accent.glow}`}
+        className={`pointer-events-none absolute -right-10 -top-10 h-48 w-48 rounded-full opacity-40 blur-3xl transition-opacity duration-500 group-hover:opacity-70 ${accent?.glow ?? ''
+          }`}
       />
 
       <CardIcon config={module.config} large />
@@ -390,11 +492,12 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
 export function Home() {
   const data = useData();
   const finance = useFinance();
-  const { tasks, taskLists } = useTasks();
+  const { tasks } = useTasks();
   const { habits } = useHabits();
-  const { pantryItems, groceryReceipts } = useGrocery();
+  const { pantryItems } = useGrocery();
   const { studies } = useStudies();
   const { projects } = useProjects();
+  const { meals, logs, records } = useHealth();
   const { accounts, transactions, savingsGoals } = finance;
   const { prefs } = usePrefs();
   const { setView, setSettingsOpen } = useUI();
@@ -600,10 +703,9 @@ export function Home() {
     });
 
     const habitsList = habits ?? [];
-    const habitsCompletedToday = habitsList.filter((h) =>
-      Array.isArray(h.completedDates) && h.completedDates.includes(todayIso),
+    const habitsCompletedToday = habitsList.filter(
+      (h) => Array.isArray(h.completedDates) && h.completedDates.includes(todayIso),
     ).length;
-    // streak no está en HabitItem (se calcula en HabitStats), usamos 0 como fallback
     const bestStreak = 0;
 
     const urgentPendingItem =
@@ -692,7 +794,8 @@ export function Home() {
       alerts.push({
         id: 'installments-pending-month',
         title: `Cuotas del mes (${monthKey}) sin registrar`,
-        detail: `${activeInstallmentItemsCount} compra${activeInstallmentItemsCount === 1 ? '' : 's'} en cuotas por ${fmt(monthlyInstallments)}.`,
+        detail: `${activeInstallmentItemsCount} compra${activeInstallmentItemsCount === 1 ? '' : 's'
+          } en cuotas por ${fmt(monthlyInstallments)}.`,
         tone: 'medium',
         actionLabel: 'Abrir finanzas',
         onAction: () => setView('finance'),
@@ -702,7 +805,10 @@ export function Home() {
     if (dueTodayOrOverdueTasks.length > 0) {
       alerts.push({
         id: 'tasks-due',
-        title: `${dueTodayOrOverdueTasks.length} ${dueTodayOrOverdueTasks.length === 1 ? 'tarea vence hoy o está atrasada' : 'tareas vencen hoy o están atrasadas'}`,
+        title: `${dueTodayOrOverdueTasks.length} ${dueTodayOrOverdueTasks.length === 1
+            ? 'tarea vence hoy o está atrasada'
+            : 'tareas vencen hoy o están atrasadas'
+          }`,
         detail: `${openTasks.length} pendiente${openTasks.length === 1 ? '' : 's'} en total.`,
         tone: 'urgent',
         actionLabel: 'Ver tareas',
@@ -714,7 +820,10 @@ export function Home() {
       alerts.push({
         id: 'habits-today',
         title: `Hábitos del día: ${habitsCompletedToday}/${habitsList.length}`,
-        detail: bestStreak > 0 ? `Mejor racha activa: ${bestStreak} días.` : 'Completá tus rutinas de hoy.',
+        detail:
+          bestStreak > 0
+            ? `Mejor racha activa: ${bestStreak} días.`
+            : 'Completá tus rutinas de hoy.',
         tone: 'accent',
         actionLabel: 'Ver hábitos',
         onAction: () => showToast('Módulo de Hábitos en preparación'),
@@ -750,6 +859,9 @@ export function Home() {
     savingsGoals,
     data,
     notes,
+    pantryItems,
+    tasks,
+    habits,
     prefs.budget,
     lastBackupTs,
     fmt,
@@ -759,7 +871,8 @@ export function Home() {
   ]);
 
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
+  const greeting =
+    hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
 
   const kpis: Record<HomeModuleId, ModuleKpi | null> = useMemo(() => {
     const flowTotal = summary.monthlyIncome + summary.monthlyExpenses;
@@ -782,9 +895,11 @@ export function Home() {
     const latestTxPreview: ModuleKpi['hoverPreview'] = summary.latestTx
       ? {
         label: 'Último movimiento',
-        value: `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}${summary.latestTx.notes || summary.latestTx.category
-          ? ` · ${summary.latestTx.notes || summary.latestTx.category}`
-          : ''
+        value: `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(
+          summary.latestTx.amount,
+        )}${summary.latestTx.notes || summary.latestTx.category
+            ? ` · ${summary.latestTx.notes || summary.latestTx.category}`
+            : ''
           }`,
         tone: summary.latestTx.type === 'ingreso' ? 'low' : 'danger',
       }
@@ -827,7 +942,8 @@ export function Home() {
       },
       compras: {
         label: 'Pendientes',
-        value: `${summary.pendingCount} ${summary.pendingCount === 1 ? 'artículo' : 'artículos'}`,
+        value: `${summary.pendingCount} ${summary.pendingCount === 1 ? 'artículo' : 'artículos'
+          }`,
         secondary: [
           { label: 'Valor estimado', value: fmt(summary.totalPendingValue) },
           ...(summary.monthlyInstallments > 0
@@ -839,12 +955,14 @@ export function Home() {
       },
       hogar: {
         label: 'Súper por reponer',
-        value: `${summary.pantryNeededCount} ${summary.pantryNeededCount === 1 ? 'producto' : 'productos'}`,
+        value: `${summary.pantryNeededCount} ${summary.pantryNeededCount === 1 ? 'producto' : 'productos'
+          }`,
         secondary: [{ label: 'Despensa', value: 'Lista y tickets' }],
       },
       notas: {
         label: 'Activas',
-        value: `${summary.activeNotesCount} ${summary.activeNotesCount === 1 ? 'nota' : 'notas'}`,
+        value: `${summary.activeNotesCount} ${summary.activeNotesCount === 1 ? 'nota' : 'notas'
+          }`,
         secondary: [
           {
             label: 'Fijadas',
@@ -878,7 +996,11 @@ export function Home() {
       },
       entrenamiento: (() => {
         const now = new Date();
-        const sevenDaysAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+        const sevenDaysAgo = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() - 6,
+        )
           .toISOString()
           .slice(0, 10);
         const weekCount = sessions.filter((s) => s.date >= sevenDaysAgo).length;
@@ -898,9 +1020,7 @@ export function Home() {
         const completed = studies.filter((s) => s.status === 'completado').length;
         const avgProgress =
           studies.length > 0
-            ? Math.round(
-              studies.reduce((acc, s) => acc + s.progress, 0) / studies.length,
-            )
+            ? Math.round(studies.reduce((acc, s) => acc + s.progress, 0) / studies.length)
             : 0;
         return {
           label: 'En curso',
@@ -941,8 +1061,27 @@ export function Home() {
           ],
         };
       })(),
+      salud: (() => {
+        const today = currentDateKey();
+        const todayLog = logs.find((log) => log.date === today);
+        const todayMeals = meals.filter((meal) => meal.date === today).length;
+        const nextAppointment = records
+          .filter((record) => record.kind === 'turno' && record.status === 'pendiente')
+          .sort((a, b) => a.date.localeCompare(b.date))[0];
+        return {
+          label: 'Hoy',
+          value: `${todayLog?.waterGlasses ?? 0}/8 vasos`,
+          secondary: [
+            { label: 'Comidas', value: String(todayMeals) },
+            {
+              label: 'Próximo turno',
+              value: nextAppointment ? nextAppointment.date.slice(5) : 'Sin turnos',
+            },
+          ],
+        };
+      })(),
     };
-  }, [summary, prefs.budget, fmt, routines, sessions, studies, projects]);
+  }, [summary, prefs.budget, fmt, routines, sessions, studies, projects, meals, logs, records]);
 
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');
@@ -951,20 +1090,21 @@ export function Home() {
     else if (id === 'entrenamiento') setView('entrenamiento');
     else if (id === 'estudios') setView('estudios');
     else if (id === 'proyectos') setView('proyectos');
+    else if (id === 'salud') setView('salud');
     else showToast('Módulo en desarrollo — disponible en próximas etapas');
   };
 
-  const visibleModules: HomeModuleView[] = HOME_MODULES
-    .filter((module) => prefs.homeCards?.[module.id]?.visible ?? module.defaultVisible)
-    .map((module) => ({
-      id: module.id,
-      title: module.title,
-      description: module.description,
-      status: module.status,
-      config: prefs.homeCards[module.id],
-      kpi: kpis[module.id],
-      onOpen: () => openModule(module.id),
-    }));
+  const visibleModules: HomeModuleView[] = HOME_MODULES.filter(
+    (module) => prefs.homeCards?.[module.id]?.visible ?? module.defaultVisible,
+  ).map((module) => ({
+    id: module.id,
+    title: module.title,
+    description: module.description,
+    status: module.status,
+    config: normalizeCardConfig(prefs.homeCards?.[module.id], module),
+    kpi: kpis[module.id],
+    onOpen: () => openModule(module.id),
+  }));
 
   const gridSpacing =
     prefs.homeLayout === 'cards-lg' ? 'gap-6 sm:gap-8' : 'gap-4 sm:gap-5';
@@ -1022,7 +1162,10 @@ export function Home() {
         </div>
       </header>
 
-      <section aria-label="Resumen rápido del día" className="mb-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <section
+        aria-label="Resumen rápido del día"
+        className="mb-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+      >
         <button
           type="button"
           onClick={() => showToast('Módulo de Tareas en preparación')}
@@ -1131,7 +1274,9 @@ export function Home() {
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-4 text-xs text-muted">
         <span>
           {summary.urgentPendingItem
-            ? `Próximo artículo en Compras: ${summary.urgentPendingItem.name} (${fmt(summary.urgentPendingItem.price)})`
+            ? `Próximo artículo en Compras: ${summary.urgentPendingItem.name} (${fmt(
+              summary.urgentPendingItem.price,
+            )})`
             : 'Sin compras marcadas como urgentes pendientes'}
         </span>
         <span className="font-mono text-[0.68rem]">

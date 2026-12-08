@@ -3,6 +3,9 @@ import type {
   CardAccentColor,
   CardSurfaceStyle,
   Currency,
+  HealthMealType,
+  HealthRecordKind,
+  HealthRecordStatus,
   HomeCardConfig,
   HomeLayout,
   HomeModuleId,
@@ -182,6 +185,10 @@ export const HOME_ICONS: ReadonlySet<string> = new Set([
   'grid',
   'settings',
   'sparkles',
+  'list',
+  'globe',
+  'chart',
+  'user',
 ]);
 
 export const HOME_ICON_NAMES: readonly string[] = Array.from(HOME_ICONS);
@@ -353,7 +360,7 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
   },
   {
     id: 'entrenamiento',
-    title: 'Entrenamiento en Casa',
+    title: 'Mi Entrenamiento',
     description: 'Rutinas, sesiones, series, cargas y constancia física.',
     status: 'active',
     defaultVisible: false,
@@ -367,7 +374,7 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     description: 'Cursos online, materias de la universidad y apuntes.',
     status: 'active',
     defaultVisible: true,
-    defaultIcon: 'notes',
+    defaultIcon: 'list',
     defaultColor: 'medium',
     defaultSurface: 'default',
   },
@@ -379,6 +386,16 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     defaultVisible: true,
     defaultIcon: 'grid',
     defaultColor: 'accent',
+    defaultSurface: 'default',
+  },
+  {
+    id: 'salud',
+    title: 'Salud y Bienestar',
+    description: 'Alimentación, agua, sueño, energía, turnos médicos y suplementos.',
+    status: 'active',
+    defaultVisible: true,
+    defaultIcon: 'chart',
+    defaultColor: 'low',
     defaultSurface: 'default',
   },
 ];
@@ -427,6 +444,44 @@ export const PROJECT_PRIORITY_LABELS: Record<ProjectPriority, string> = {
   alta: 'Alta',
   media: 'Media',
   baja: 'Baja',
+};
+
+export const HEALTH_MEAL_TYPES: readonly HealthMealType[] = [
+  'desayuno',
+  'almuerzo',
+  'merienda',
+  'cena',
+  'snack',
+];
+
+export const HEALTH_MEAL_TYPE_LABELS: Record<HealthMealType, string> = {
+  desayuno: 'Desayuno',
+  almuerzo: 'Almuerzo',
+  merienda: 'Merienda',
+  cena: 'Cena',
+  snack: 'Snack',
+};
+
+export const HEALTH_RECORD_KINDS: readonly HealthRecordKind[] = ['turno', 'control', 'medicacion'];
+
+export const HEALTH_RECORD_KIND_LABELS: Record<HealthRecordKind, string> = {
+  turno: 'Turno médico',
+  control: 'Control',
+  medicacion: 'Medicación / suplemento',
+};
+
+export const HEALTH_RECORD_STATUSES: readonly HealthRecordStatus[] = [
+  'pendiente',
+  'activo',
+  'realizado',
+  'cancelado',
+];
+
+export const HEALTH_RECORD_STATUS_LABELS: Record<HealthRecordStatus, string> = {
+  pendiente: 'Pendiente',
+  activo: 'Activo',
+  realizado: 'Realizado',
+  cancelado: 'Cancelado',
 };
 
 export const DEFAULT_ITEM_FIELDS: ItemFieldVisibility = {

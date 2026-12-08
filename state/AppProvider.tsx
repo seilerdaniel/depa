@@ -51,6 +51,7 @@ import {
   sameText,
   normalizeMonth,
   currentMonthKey,
+  currentDateKey,
   normalizePrefs,
   normalizeBillingDay,
   normalizeRecurringExpense,
@@ -67,6 +68,12 @@ import type {
   EffortLevel,
   GroceryReceipt,
   HabitItem,
+  HealthLog,
+  HealthMeal,
+  HealthMealType,
+  HealthRecord,
+  HealthRecordKind,
+  HealthRecordStatus,
   Installments,
   Item,
   PantryItem,
@@ -100,6 +107,7 @@ import {
 } from '@/lib/autoBackup';
 import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
 import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
+import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -585,6 +593,11 @@ export interface BackupModulesData {
     routines?: WorkoutRoutine[];
     sessions?: WorkoutSession[];
   };
+  health?: {
+    meals?: HealthMeal[];
+    logs?: HealthLog[];
+    records?: HealthRecord[];
+  };
   notes?: unknown;
 }
 
@@ -759,6 +772,22 @@ export interface ProjectsContextValue {
   deleteProjectChecklistItem: (projectId: string, itemId: string) => void;
 }
 
+export interface HealthContextValue {
+  meals: HealthMeal[];
+  logs: HealthLog[];
+  records: HealthRecord[];
+  isLoading: boolean;
+  addMeal: (input: Partial<HealthMeal> & { title: string; mealType: HealthMealType }) => HealthMeal;
+  updateMeal: (id: string, patch: Partial<HealthMeal>) => void;
+  deleteMeal: (id: string) => void;
+  upsertLog: (input: Partial<HealthLog> & { date: string }) => HealthLog;
+  incrementWater: (date: string, delta: number) => void;
+  addRecord: (input: Partial<HealthRecord> & { title: string; kind: HealthRecordKind }) => HealthRecord;
+  updateRecord: (id: string, patch: Partial<HealthRecord>) => void;
+  deleteRecord: (id: string) => void;
+  setRecordStatus: (id: string, status: HealthRecordStatus) => void;
+}
+
 export interface GroceryCheckoutInput {
   store: string;
   date?: number;
@@ -786,6 +815,7 @@ const EXTRA_KEYS = {
   GROCERY: 'depa.grocery.v1',
   STUDIES: LS_STUDIES_KEY,
   PROJECTS: LS_PROJECTS_KEY,
+  HEALTH: LS_HEALTH_KEY,
 } as const;
 
 const DEFAULT_TASK_LISTS: TaskList[] = [
@@ -819,6 +849,7 @@ const HabitsContext = createContext<HabitsContextValue | null>(null);
 const GroceryContext = createContext<GroceryContextValue | null>(null);
 const StudiesContext = createContext<StudiesContextValue | null>(null);
 const ProjectsContext = createContext<ProjectsContextValue | null>(null);
+const HealthContext = createContext<HealthContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
   // --- TAREAS ---
@@ -1159,6 +1190,18 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       const savedProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
       setProjects(Array.isArray(savedProjects) ? savedProjects : []);
       projectsHydrated.current = true;
+
+      const savedHealth = readJson<HealthData>(EXTRA_KEYS.HEALTH, {
+        meals: [],
+        logs: [],
+        records: [],
+      });
+      setHealthData({
+        meals: Array.isArray(savedHealth.meals) ? savedHealth.meals : [],
+        logs: Array.isArray(savedHealth.logs) ? savedHealth.logs : [],
+        records: Array.isArray(savedHealth.records) ? savedHealth.records : [],
+      });
+      healthHydrated.current = true;
     };
 
     window.addEventListener(LIFESTYLE_RESTORE_EVENT, onRestore);
@@ -1599,12 +1642,209 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     ],
   );
 
+  // --- SALUD Y BIENESTAR ---
+  const [healthData, setHealthData] = useState<HealthData>(() => {
+    const saved = readJson<HealthData>(EXTRA_KEYS.HEALTH, { meals: [], logs: [], records: [] });
+    return {
+      meals: Array.isArray(saved.meals) ? saved.meals : [],
+      logs: Array.isArray(saved.logs) ? saved.logs : [],
+      records: Array.isArray(saved.records) ? saved.records : [],
+    };
+  });
+  const [isHealthLoading, setIsHealthLoading] = useState(true);
+  const healthHydrated = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadHealth().then((loaded) => {
+      if (!alive) return;
+      setHealthData(loaded);
+      healthHydrated.current = true;
+      setIsHealthLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!healthHydrated.current) return;
+    void saveHealth(healthData);
+  }, [healthData]);
+
+  const addMeal = useCallback(
+    (input: Partial<HealthMeal> & { title: string; mealType: HealthMealType }): HealthMeal => {
+      const created: HealthMeal = {
+        id: createId(),
+        title: normalizeLabel(input.title, 160) || 'Comida',
+        mealType: input.mealType,
+        isFavoriteRecipe: input.isFavoriteRecipe === true,
+        isHealthy: input.isHealthy !== false,
+        ingredients: Array.isArray(input.ingredients)
+          ? input.ingredients.map((entry) => normalizeLabel(entry, 80)).filter(Boolean).slice(0, 40)
+          : [],
+        prepMinutes: Math.max(0, Math.min(1440, Math.round(Number(input.prepMinutes) || 0))),
+        date: normalizeLabel(input.date, 10) || currentDateKey(),
+        notes: typeof input.notes === 'string' ? input.notes.slice(0, 2000) : '',
+        createdAt: Date.now(),
+      };
+      setHealthData((prev) => ({ ...prev, meals: [created, ...prev.meals] }));
+      return created;
+    },
+    [],
+  );
+
+  const updateMeal = useCallback((id: string, patch: Partial<HealthMeal>) => {
+    setHealthData((prev) => ({
+      ...prev,
+      meals: prev.meals.map((meal) => (meal.id === id ? { ...meal, ...patch, id: meal.id } : meal)),
+    }));
+  }, []);
+
+  const deleteMeal = useCallback((id: string) => {
+    setHealthData((prev) => ({ ...prev, meals: prev.meals.filter((meal) => meal.id !== id) }));
+  }, []);
+
+  const upsertLog = useCallback(
+    (input: Partial<HealthLog> & { date: string }): HealthLog => {
+      const existing = healthData.logs.find((log) => log.date === input.date);
+      if (existing) {
+        const updated: HealthLog = { ...existing, ...input, id: existing.id, date: input.date };
+        setHealthData((prev) => ({
+          ...prev,
+          logs: prev.logs.map((log) => (log.id === existing.id ? updated : log)),
+        }));
+        return updated;
+      }
+
+      const created: HealthLog = {
+        id: createId(),
+        date: input.date,
+        waterGlasses: Math.max(0, Math.min(30, Math.round(Number(input.waterGlasses) || 0))),
+        sleepHours: Math.max(0, Math.min(24, Number(input.sleepHours) || 0)),
+        energyLevel: Math.max(1, Math.min(5, Math.round(Number(input.energyLevel) || 3))),
+        weightKg:
+          typeof input.weightKg === 'number' && Number.isFinite(input.weightKg) && input.weightKg > 0
+            ? input.weightKg
+            : null,
+        notes: typeof input.notes === 'string' ? input.notes.slice(0, 2000) : '',
+        createdAt: Date.now(),
+      };
+      setHealthData((prev) => ({ ...prev, logs: [created, ...prev.logs] }));
+      return created;
+    },
+    [healthData.logs],
+  );
+
+  const incrementWater = useCallback((date: string, delta: number) => {
+    setHealthData((prev) => {
+      const existing = prev.logs.find((log) => log.date === date);
+      if (existing) {
+        return {
+          ...prev,
+          logs: prev.logs.map((log) =>
+            log.id === existing.id
+              ? { ...log, waterGlasses: Math.max(0, Math.min(30, log.waterGlasses + delta)) }
+              : log,
+          ),
+        };
+      }
+      const created: HealthLog = {
+        id: createId(),
+        date,
+        waterGlasses: Math.max(0, Math.min(30, delta)),
+        sleepHours: 0,
+        energyLevel: 3,
+        weightKg: null,
+        notes: '',
+        createdAt: Date.now(),
+      };
+      return { ...prev, logs: [created, ...prev.logs] };
+    });
+  }, []);
+
+  const addRecord = useCallback(
+    (input: Partial<HealthRecord> & { title: string; kind: HealthRecordKind }): HealthRecord => {
+      const created: HealthRecord = {
+        id: createId(),
+        kind: input.kind,
+        title: normalizeLabel(input.title, 160) || 'Registro de salud',
+        specialtyOrSchedule: normalizeLabel(input.specialtyOrSchedule, 160),
+        date: normalizeLabel(input.date, 10) || currentDateKey(),
+        status: input.status ?? (input.kind === 'medicacion' ? 'activo' : 'pendiente'),
+        notes: typeof input.notes === 'string' ? input.notes.slice(0, 2000) : '',
+        createdAt: Date.now(),
+      };
+      setHealthData((prev) => ({ ...prev, records: [created, ...prev.records] }));
+      return created;
+    },
+    [],
+  );
+
+  const updateRecord = useCallback((id: string, patch: Partial<HealthRecord>) => {
+    setHealthData((prev) => ({
+      ...prev,
+      records: prev.records.map((record) =>
+        record.id === id ? { ...record, ...patch, id: record.id } : record,
+      ),
+    }));
+  }, []);
+
+  const deleteRecord = useCallback((id: string) => {
+    setHealthData((prev) => ({
+      ...prev,
+      records: prev.records.filter((record) => record.id !== id),
+    }));
+  }, []);
+
+  const setRecordStatus = useCallback((id: string, status: HealthRecordStatus) => {
+    setHealthData((prev) => ({
+      ...prev,
+      records: prev.records.map((record) =>
+        record.id === id ? { ...record, status } : record,
+      ),
+    }));
+  }, []);
+
+  const healthValue = useMemo<HealthContextValue>(
+    () => ({
+      meals: healthData.meals,
+      logs: healthData.logs,
+      records: healthData.records,
+      isLoading: isHealthLoading,
+      addMeal,
+      updateMeal,
+      deleteMeal,
+      upsertLog,
+      incrementWater,
+      addRecord,
+      updateRecord,
+      deleteRecord,
+      setRecordStatus,
+    }),
+    [
+      healthData,
+      isHealthLoading,
+      addMeal,
+      updateMeal,
+      deleteMeal,
+      upsertLog,
+      incrementWater,
+      addRecord,
+      updateRecord,
+      deleteRecord,
+      setRecordStatus,
+    ],
+  );
+
   return (
     <TasksContext.Provider value={tasksValue}>
       <HabitsContext.Provider value={habitsValue}>
         <GroceryContext.Provider value={groceryValue}>
           <StudiesContext.Provider value={studiesValue}>
-            <ProjectsContext.Provider value={projectsValue}>{children}</ProjectsContext.Provider>
+            <ProjectsContext.Provider value={projectsValue}>
+              <HealthContext.Provider value={healthValue}>{children}</HealthContext.Provider>
+            </ProjectsContext.Provider>
           </StudiesContext.Provider>
         </GroceryContext.Provider>
       </HabitsContext.Provider>
@@ -1639,6 +1879,12 @@ export function useStudies(): StudiesContextValue {
 export function useProjects(): ProjectsContextValue {
   const ctx = useContext(ProjectsContext);
   if (!ctx) throw new Error('useProjects debe usarse dentro de LifestyleModulesProvider / AppProvider');
+  return ctx;
+}
+
+export function useHealth(): HealthContextValue {
+  const ctx = useContext(HealthContext);
+  if (!ctx) throw new Error('useHealth debe usarse dentro de LifestyleModulesProvider / AppProvider');
   return ctx;
 }
 
@@ -1853,6 +2099,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }>(EXTRA_KEYS.GROCERY, {});
     const studies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
     const personalProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
+    const healthData = readJson<HealthData>(EXTRA_KEYS.HEALTH, {
+      meals: [],
+      logs: [],
+      records: [],
+    });
 
     const notesData = await loadNotes();
 
@@ -1883,7 +2134,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ...(notesData.length > 0 ? { notes: notesData } : {}),
       studies: Array.isArray(studies) ? studies : [],
       personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
-      version: 7,
+      health: {
+        meals: Array.isArray(healthData.meals) ? healthData.meals : [],
+        logs: Array.isArray(healthData.logs) ? healthData.logs : [],
+        records: Array.isArray(healthData.records) ? healthData.records : [],
+      },
+      version: 8,
     };
   }, [routines, sessions]);
 
@@ -3247,6 +3503,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         const safeCategories =
           parsedCategories.length > 0 ? parsedCategories : [...DEFAULT_CATEGORIES];
+        mergeItemCategories(importedItems, safeCategories);
 
         let restoredLifestyle = false;
         if (
@@ -3292,6 +3549,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         if (Array.isArray(parsed.personalProjects)) {
           writeJson(EXTRA_KEYS.PROJECTS, parsed.personalProjects);
+          restoredLifestyle = true;
+        }
+
+        if (parsed.health && typeof parsed.health === 'object') {
+          const health = parsed.health as { meals?: unknown; logs?: unknown; records?: unknown };
+          writeJson(EXTRA_KEYS.HEALTH, {
+            meals: Array.isArray(health.meals) ? health.meals : [],
+            logs: Array.isArray(health.logs) ? health.logs : [],
+            records: Array.isArray(health.records) ? health.records : [],
+          });
           restoredLifestyle = true;
         }
 

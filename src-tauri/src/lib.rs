@@ -318,6 +318,50 @@ fn migrations() -> Vec<Migration> {
             ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 15,
+            description: "create_health_tables",
+            sql: "
+              CREATE TABLE IF NOT EXISTS health_meals (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                mealType TEXT NOT NULL DEFAULT 'almuerzo',
+                isFavoriteRecipe INTEGER NOT NULL DEFAULT 0,
+                isHealthy INTEGER NOT NULL DEFAULT 1,
+                ingredientsJson TEXT NOT NULL DEFAULT '[]',
+                prepMinutes INTEGER NOT NULL DEFAULT 0,
+                date TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                createdAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_health_meals_date ON health_meals(date);
+
+              CREATE TABLE IF NOT EXISTS health_logs (
+                id TEXT PRIMARY KEY,
+                date TEXT NOT NULL,
+                waterGlasses INTEGER NOT NULL DEFAULT 0,
+                sleepHours REAL NOT NULL DEFAULT 0,
+                energyLevel INTEGER NOT NULL DEFAULT 3,
+                weightKg REAL,
+                notes TEXT NOT NULL DEFAULT '',
+                createdAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_health_logs_date ON health_logs(date);
+
+              CREATE TABLE IF NOT EXISTS health_records (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL DEFAULT 'turno',
+                title TEXT NOT NULL,
+                specialtyOrSchedule TEXT NOT NULL DEFAULT '',
+                date TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pendiente',
+                notes TEXT NOT NULL DEFAULT '',
+                createdAt INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS idx_health_records_status ON health_records(status);
+            ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

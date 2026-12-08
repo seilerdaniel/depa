@@ -56,7 +56,7 @@ const WorkoutSection = dynamic(
   {
     loading: () => (
       <p className="animate-pulse p-4 text-center text-sm text-muted">
-        Cargando Entrenamiento en Casa...
+        Cargando Mi Entrenamiento...
       </p>
     ),
     ssr: false,
@@ -79,6 +79,18 @@ const ProjectsSection = dynamic(
     loading: () => (
       <p className="animate-pulse p-4 text-center text-sm text-muted">
         Cargando Mis Proyectos Personales...
+      </p>
+    ),
+    ssr: false,
+  },
+);
+
+const HealthSection = dynamic(
+  () => import('./HealthSection').then((mod) => mod.HealthSection),
+  {
+    loading: () => (
+      <p className="animate-pulse p-4 text-center text-sm text-muted">
+        Cargando Salud y Bienestar...
       </p>
     ),
     ssr: false,
@@ -379,7 +391,7 @@ function Shell() {
         {view === 'entrenamiento' && (
           <ErrorBoundary key="entrenamiento" label="Mi Entrenamiento">
             <ModuleHeader
-              title="Entrenamiento en Casa"
+              title="Mi Entrenamiento"
               subtitle="Rutinas personalizadas, registro de sesiones y constancia semanal."
               onBack={() => setView('home')}
             />
@@ -406,6 +418,17 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <ProjectsSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'salud' && (
+          <ErrorBoundary key="salud" label="Salud y Bienestar">
+            <ModuleHeader
+              title="Salud y Bienestar"
+              subtitle="Alimentación, agua, sueño, energía, turnos médicos y suplementos."
+              onBack={() => setView('home')}
+            />
+            <HealthSection />
           </ErrorBoundary>
         )}
       </main>
