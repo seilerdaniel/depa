@@ -523,7 +523,7 @@ export function Home() {
   const { meals, logs, records } = useHealth();
   const { accounts, transactions, savingsGoals } = finance;
   const { prefs } = usePrefs();
-  const { setView, setSettingsOpen } = useUI();
+  const { setView, setSettingsOpen, quickAction, clearQuickAction } = useUI();
   const { showToast } = useToast();
   const { routines, sessions } = useWorkout();
   const [notes, setNotes] = useState<Note[]>([]);
@@ -583,6 +583,17 @@ export function Home() {
     setPurchasePriority('media');
     setQuickModal('purchase');
   }, [data.categories]);
+
+  // Acción rápida solicitada desde la Paleta de Comandos Global.
+  useEffect(() => {
+    if (!quickAction) return;
+    const timer = window.setTimeout(() => {
+      if (quickAction === 'expense') openQuickExpense();
+      else openQuickPurchase();
+      clearQuickAction();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [quickAction, openQuickExpense, openQuickPurchase, clearQuickAction]);
 
   const handleSaveQuickExpense = (event: React.FormEvent) => {
     event.preventDefault();
@@ -1153,6 +1164,7 @@ export function Home() {
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');
     else if (id === 'compras') setView('list');
+    else if (id === 'hogar') setView('hogar');
     else if (id === 'notas') setView('notes');
     else if (id === 'tareas') setView('tareas');
     else if (id === 'habitos') setView('habitos');

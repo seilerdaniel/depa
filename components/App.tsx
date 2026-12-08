@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { AppProvider, useData, useUI } from '@/state/AppProvider';
 import type { View } from '@/lib/types';
@@ -17,6 +17,7 @@ import { BuyItemModal } from './BuyItemModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { TasksSection } from './TasksSection';
 import { HabitsSection } from './HabitsSection';
+import { CommandPalette } from './CommandPalette';
 import { Icon } from './Icon';
 
 const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
@@ -162,6 +163,23 @@ function Shell() {
 
   const isPurchaseView = PURCHASE_VIEWS.includes(view);
   const movementFocusTimer = useRef<number | null>(null);
+  const [isPaletteOpen, setPaletteOpen] = useState(false);
+
+  // Paleta de Comandos Global: intercepta SIEMPRE Ctrl/Cmd + K en fase de captura
+  // para que el WebView/navegador no abra su propia barra de búsqueda.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isPaletteShortcut =
+        (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+      if (!isPaletteShortcut) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPaletteOpen(true);
+    };
+
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, []);
 
   useEffect(() => {
     setEditingItem(null);
@@ -199,6 +217,7 @@ function Shell() {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isPaletteOpen) return;
       if (isTyping(event.target)) return;
       if (selectedItem || buyPromptItemId || isCategoryManagerOpen || isSettingsOpen) return;
 
@@ -209,10 +228,9 @@ function Shell() {
         return;
       }
 
-      const ctrlK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
       const slash = event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey;
 
-      if (ctrlK || slash) {
+      if (slash) {
         if (!isPurchaseView && view !== 'finance' && view !== 'notes') return;
         event.preventDefault();
         focusSearch();
@@ -229,6 +247,7 @@ function Shell() {
     buyPromptItemId,
     isCategoryManagerOpen,
     isSettingsOpen,
+    isPaletteOpen,
   ]);
 
   const jumpToNewMovement = useCallback(() => {
@@ -446,6 +465,11 @@ function Shell() {
       <ErrorBoundary key="buy-item-modal" label="la confirmación de compra">
         <BuyItemModal />
       </ErrorBoundary>
+      {isPaletteOpen && (
+        <ErrorBoundary key="command-palette" label="la paleta de comandos">
+          <CommandPalette open onClose={() => setPaletteOpen(false)} />
+        </ErrorBoundary>
+      )}
     </div>
   );
 }

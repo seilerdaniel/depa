@@ -717,9 +717,15 @@ export interface UIValue {
   setCategoryManagerOpen: (open: boolean) => void;
   isSettingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  /** Acción rápida solicitada desde fuera de Inicio (ej. la Paleta de Comandos). */
+  quickAction: QuickAction | null;
+  requestQuickAction: (action: QuickAction) => void;
+  clearQuickAction: () => void;
   theme: Theme;
   setTheme: (t: Theme) => void;
 }
+
+export type QuickAction = 'expense' | 'purchase';
 
 export interface ToastValue {
   toast: ToastState | null;
@@ -855,6 +861,9 @@ const ProjectsContext = createContext<ProjectsContextValue | null>(null);
 const HealthContext = createContext<HealthContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
+  // Finanzas disponibles porque este provider se monta dentro de FinanceContext.
+  const { addTransaction } = useFinance();
+
   // --- TAREAS ---
   const [tasksState, setTasksState] = useState<{
     taskLists: TaskList[];
@@ -1314,13 +1323,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       const totalSaved = roundMoney(Math.max(0, subtotalRegular - totalPaid));
 
       let transactionId: string | null = null;
-      if (
-        input.createExpenseTransaction &&
-        input.accountId &&
-        totalPaid > 0 &&
-        input.onCreateTransaction
-      ) {
-        const createdTxId = input.onCreateTransaction({
+      const shouldCreateExpense =
+        input.createExpenseTransaction !== false &&
+        Boolean(input.accountId) &&
+        totalPaid > 0;
+
+      if (shouldCreateExpense && input.accountId) {
+        const draft: Omit<Transaction, 'id'> = {
           accountId: input.accountId,
           destinationAccountId: null,
           type: 'gasto',
@@ -1331,8 +1340,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
           linkedItemId: null,
           recurringExpenseId: null,
           createdAt: now,
-        });
-        transactionId = createdTxId ?? null;
+        };
+
+        if (input.onCreateTransaction) {
+          transactionId = input.onCreateTransaction(draft) ?? null;
+        } else {
+          addTransaction(draft);
+        }
       }
 
       const receipt: GroceryReceipt = {
@@ -1382,7 +1396,7 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
       return receipt;
     },
-    [groceryState.pantryItems],
+    [groceryState.pantryItems, addTransaction],
   );
 
   const deleteGroceryReceipt = useCallback((id: string) => {
@@ -1998,6 +2012,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('system');
   const [isCategoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
+  const [quickAction, setQuickAction] = useState<QuickAction | null>(null);
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(null);
 
   const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
@@ -2621,6 +2636,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setView = useCallback<UIValue['setView']>((view) => {
     dispatch({ type: 'set-view', view });
+  }, []);
+
+  const requestQuickAction = useCallback<UIValue['requestQuickAction']>((action) => {
+    dispatch({ type: 'set-view', view: 'home' });
+    setQuickAction(action);
+  }, []);
+
+  const clearQuickAction = useCallback<UIValue['clearQuickAction']>(() => {
+    setQuickAction(null);
   }, []);
 
   const setEditingItem = useCallback<UIValue['setEditingItem']>((item) => {
@@ -3832,6 +3856,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCategoryManagerOpen,
       isSettingsOpen,
       setSettingsOpen,
+      quickAction,
+      requestQuickAction,
+      clearQuickAction,
       theme,
       setTheme,
     }),
@@ -3846,6 +3873,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setBuyPromptItemId,
       isCategoryManagerOpen,
       isSettingsOpen,
+      quickAction,
+      requestQuickAction,
+      clearQuickAction,
       theme,
       setTheme,
     ],

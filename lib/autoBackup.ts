@@ -25,7 +25,7 @@ export const BACKUP_DIR = 'backups';
 export const BACKUP_PREFIX = 'depa-auto-';
 export const MAX_AUTO_BACKUPS = 5;
 /** Frecuencia mínima entre respaldos automáticos (los manuales la ignoran). */
-export const MIN_BACKUP_INTERVAL_MS = 30 * 60 * 1000;
+export const MIN_BACKUP_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 export interface AutoBackupEntry {
   fileName: string;
