@@ -33,7 +33,7 @@ export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 export const STORAGE_KEYS = {
   STATE: 'depa.state.v1',
   PREFS: 'depa.prefs.v1',
-  THEME: 'depa.theme.v1',
+  THEME: 'depa.theme',
 } as const;
 
 export const PRIORITY: Record<Priority, { label: string; rank: number }> = {

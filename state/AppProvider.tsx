@@ -33,7 +33,12 @@ import {
   saveWorkoutRoutines,
   saveWorkoutSessions,
 } from '@/lib/workoutStorage';
-import { DEFAULT_CATEGORIES, DEFAULT_PREFS, CATEGORY_MAX_LENGTH } from '@/lib/config';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_PREFS,
+  CATEGORY_MAX_LENGTH,
+  STORAGE_KEYS,
+} from '@/lib/config';
 import {
   createId,
   normalizeLabel,
@@ -98,7 +103,7 @@ import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStora
 
 export type Theme = 'light' | 'dark' | 'system';
 
-const THEME_STORAGE_KEY = 'depa.theme';
+const THEME_STORAGE_KEY = STORAGE_KEYS.THEME;
 const LIFESTYLE_RESTORE_EVENT = 'depa:restore-lifestyle-modules';
 
 // ==========================================
@@ -696,8 +701,6 @@ export interface UIValue {
   setCategoryManagerOpen: (open: boolean) => void;
   isSettingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
-  itemFormOpen: boolean;
-  setItemFormOpen: (open: boolean) => void;
   theme: Theme;
   setTheme: (t: Theme) => void;
 }
@@ -1746,7 +1749,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('system');
   const [isCategoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
-  const [itemFormOpen, setItemFormOpen] = useState(true);
 
   const [routines, setRoutines] = useState<WorkoutRoutine[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -3546,8 +3548,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCategoryManagerOpen,
       isSettingsOpen,
       setSettingsOpen,
-      itemFormOpen,
-      setItemFormOpen,
       theme,
       setTheme,
     }),
@@ -3562,7 +3562,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setBuyPromptItemId,
       isCategoryManagerOpen,
       isSettingsOpen,
-      itemFormOpen,
       theme,
       setTheme,
     ],

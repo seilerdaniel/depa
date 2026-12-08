@@ -17,8 +17,7 @@ export type View =
   | 'entrenamiento'
   | 'estudios'
   | 'proyectos'
-  | 'history'
-  | 'settings';
+  | 'history';
 
 export type ViewMode = 'grid' | 'table' | 'list';
 export type StartView = 'home' | 'list' | 'finance';

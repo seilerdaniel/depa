@@ -12,7 +12,7 @@ const formatBudget = (value: number) => budgetFormatter.format(value);
 export function PurchasesPanel() {
   const { items } = useData();
   const { prefs, setPrefs } = usePrefs();
-  const { setView, setItemFormOpen } = useUI();
+  const { setView } = useUI();
 
   const budget = prefs.budget;
 
@@ -63,7 +63,6 @@ export function PurchasesPanel() {
 
   const startNewPurchase = () => {
     setView('list');
-    setItemFormOpen(true);
     window.setTimeout(() => {
       document.getElementById('item-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       document.querySelector<HTMLInputElement>('[data-item-form-name]')?.focus();

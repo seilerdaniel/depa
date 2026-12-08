@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { STORAGE_KEYS } from '@/lib/config';
 import './globals.css';
 
 // 1. Metadatos para SEO y PWA
@@ -44,7 +45,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{
             __html: `
               try {
-                const theme = localStorage.getItem('depa.theme');
+                const theme = localStorage.getItem('${STORAGE_KEYS.THEME}');
                 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
                 const isDark = theme === 'dark' || ((theme === 'system' || !theme) && prefersDark);
                 document.documentElement.classList.toggle('dark', isDark);

@@ -13,7 +13,6 @@ import { Toast } from './Toast';
 import { ItemModal } from './ItemModal';
 import { CategoryManager } from './CategoryManager';
 import { SettingsModal } from './SettingsModal';
-import { SettingsView } from './SettingsView';
 import { BuyItemModal } from './BuyItemModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { TasksSection } from './TasksSection';
@@ -146,7 +145,6 @@ function Shell() {
     selectedItem,
     buyPromptItemId,
     isCategoryManagerOpen,
-    itemFormOpen,
     isSettingsOpen,
   } = useUI();
 
@@ -273,13 +271,7 @@ function Shell() {
             </ErrorBoundary>
 
             <ErrorBoundary key={`purchase-subview-${view}`} label="esta vista de Mis Compras">
-              <div
-                className={`grid items-start gap-6 pt-6 ${
-                  view === 'list' && !itemFormOpen
-                    ? 'grid-cols-1'
-                    : 'lg:grid-cols-[370px_minmax(0,1fr)]'
-                }`}
-              >
+              <div className="grid items-start gap-6 pt-6 lg:grid-cols-[370px_minmax(0,1fr)]">
                 {view === 'list' && (
                   <>
                     <aside className="min-w-0 lg:sticky lg:top-4">
@@ -316,12 +308,6 @@ function Shell() {
                 )}
               </div>
             </ErrorBoundary>
-          </ErrorBoundary>
-        )}
-
-        {view === 'settings' && (
-          <ErrorBoundary key="settings">
-            <SettingsView />
           </ErrorBoundary>
         )}
 
