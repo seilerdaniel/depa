@@ -6,6 +6,8 @@ import { Icon } from './Icon';
 
 interface Props {
   children: ReactNode;
+  /** Nombre de la sección protegida, usado en el fallback. */
+  label?: string;
 }
 
 interface State {
@@ -24,26 +26,49 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('Error capturado por ErrorBoundary:', error, errorInfo);
   }
 
+  private handleReset = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
   private handleReload = () => {
     window.location.reload();
   };
 
   render() {
     if (this.state.hasError) {
+      const label = this.props.label ?? 'esta sección';
+
       return (
-        <div role="alert" className="p-8 border border-danger rounded-2xl bg-surface text-center">
-          <Icon name="cancel" size={32} className="mx-auto text-danger mb-4" />
-          <h3 className="text-lg font-bold text-ink">Algo salió mal</h3>
-          <p className="text-sm text-muted mt-2 mb-4 break-words">
-            {this.state.error?.message ?? 'Error desconocido.'}
+        <div
+          role="alert"
+          className="rounded-2xl border border-danger/40 bg-surface p-6 text-center shadow-soft"
+        >
+          <Icon name="cancel" size={28} className="mx-auto mb-3 text-danger" />
+          <h3 className="text-base font-bold text-ink">No pudimos mostrar {label}</h3>
+          <p className="mx-auto mt-1 max-w-md break-words text-xs text-muted">
+            El resto de la aplicación sigue funcionando. Podés reintentar o recargar la página.
           </p>
-          <button
-            type="button"
-            onClick={this.handleReload}
-            className="px-4 py-2 bg-accent text-accent-on rounded-lg text-sm font-semibold hover:bg-accent-ink transition-colors"
-          >
-            Recargar página
-          </button>
+          {this.state.error?.message && (
+            <p className="mx-auto mt-2 max-w-md break-words rounded-lg bg-surface-2 px-3 py-2 font-mono text-[0.68rem] text-muted">
+              {this.state.error.message}
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={this.handleReset}
+              className="min-h-[38px] cursor-pointer rounded-xl bg-accent px-4 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="min-h-[38px] cursor-pointer rounded-xl border border-line bg-surface-2 px-4 text-xs font-bold text-muted transition-colors hover:text-ink"
+            >
+              Recargar página
+            </button>
+          </div>
         </div>
       );
     }

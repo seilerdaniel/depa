@@ -161,6 +161,34 @@ export const sameText = (a?: string, b?: string) =>
 export const normalizeLabel = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
 
+/** Sanea una lista de categorías: solo strings, sin controles, sin duplicados y con tope. */
+export const normalizeCategoryNames = (
+  value: unknown,
+  maxLength: number,
+  limit = 200,
+): string[] => {
+  if (!Array.isArray(value)) return [];
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const entry of value) {
+    const clean = normalizeLabel(entry, maxLength)
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim();
+    if (!clean) continue;
+
+    const dedupeKey = clean.toLocaleLowerCase('es');
+    if (seen.has(dedupeKey)) continue;
+
+    seen.add(dedupeKey);
+    result.push(clean);
+    if (result.length >= limit) break;
+  }
+
+  return result;
+};
+
 export const foldText = (value: unknown): string =>
   stripDiacritics(String(value ?? '').toLocaleLowerCase('es'));
 

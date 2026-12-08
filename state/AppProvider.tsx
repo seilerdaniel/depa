@@ -52,7 +52,9 @@ import {
   convertCurrency,
   normalizeUsdRate,
   normalizeDebt,
+  normalizeCategoryNames,
 } from '@/lib/utils';
+import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
 import type {
   Account,
   Currency,
@@ -1850,20 +1852,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const studies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
     const personalProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
 
-    let notesData: unknown = undefined;
-    if (typeof window !== 'undefined') {
-      try {
-        for (let i = 0; i < window.localStorage.length; i += 1) {
-          const key = window.localStorage.key(i);
-          if (key && key.startsWith('depa.notes')) {
-            notesData = readJson<unknown>(key, undefined);
-            break;
-          }
-        }
-      } catch {
-        // Ignorar errores de acceso a localStorage
-      }
-    }
+    const notesData = await loadNotes();
 
     return {
       items,
@@ -1889,7 +1878,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         routines,
         sessions,
       },
-      ...(notesData !== undefined ? { notes: notesData } : {}),
+      ...(notesData.length > 0 ? { notes: notesData } : {}),
       studies: Array.isArray(studies) ? studies : [],
       personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
       version: 7,
@@ -3250,15 +3239,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         const nextPrefs = normalizePrefs(parsed.prefs);
 
-        const rawCategories = Array.isArray(parsed.categories)
-          ? parsed.categories
-            .map((entry) =>
-              typeof entry === 'string' ? normalizeLabel(entry, CATEGORY_MAX_LENGTH) : '',
-            )
-            .filter((c): c is string => Boolean(c))
-          : [];
+        const parsedCategories = normalizeCategoryNames(
+          parsed.categories,
+          CATEGORY_MAX_LENGTH,
+        );
         const safeCategories =
-          rawCategories.length > 0 ? Array.from(new Set(rawCategories)) : [...DEFAULT_CATEGORIES];
+          parsedCategories.length > 0 ? parsedCategories : [...DEFAULT_CATEGORIES];
 
         let restoredLifestyle = false;
         if (
@@ -3316,20 +3302,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        if (parsed.notes !== undefined && typeof window !== 'undefined') {
-          try {
-            let notesKey = 'depa.notes.v1';
-            for (let i = 0; i < window.localStorage.length; i += 1) {
-              const key = window.localStorage.key(i);
-              if (key && key.startsWith('depa.notes')) {
-                notesKey = key;
-                break;
-              }
-            }
-            writeJson(notesKey, parsed.notes);
-          } catch {
-            // Ignorar errores de escritura en localStorage
-          }
+        if (parsed.notes !== undefined) {
+          const importedNotes = (Array.isArray(parsed.notes) ? parsed.notes : [])
+            .map((entry: unknown) => normalizeNote(entry))
+            .filter(
+              (note): note is NonNullable<ReturnType<typeof normalizeNote>> => note !== null,
+            );
+          await saveNotes(importedNotes);
         }
 
         if (restoredLifestyle && typeof window !== 'undefined') {

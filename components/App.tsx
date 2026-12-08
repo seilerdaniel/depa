@@ -253,7 +253,7 @@ function Shell() {
         style={{ outline: 'none' }}
       >
         {view === 'home' && (
-          <ErrorBoundary key="home">
+          <ErrorBoundary key="home" label="el Inicio">
             <div className="animate-in fade-in duration-300">
               <Home />
             </div>
@@ -261,18 +261,18 @@ function Shell() {
         )}
 
         {isPurchaseView && (
-          <ErrorBoundary key="purchases-shell">
+          <ErrorBoundary key="purchases-shell" label="Mis Compras">
             <ModuleHeader
               title="Mis Compras"
               subtitle="Equipamiento, presupuestos, wishlist y seguimiento de cuotas."
               onBack={() => setView('home')}
             />
 
-            <ErrorBoundary key="purchases-panel">
+            <ErrorBoundary key="purchases-panel" label="el panel de Mis Compras">
               <PurchasesPanel />
             </ErrorBoundary>
 
-            <ErrorBoundary key={`purchase-subview-${view}`}>
+            <ErrorBoundary key={`purchase-subview-${view}`} label="esta vista de Mis Compras">
               <div
                 className={`grid items-start gap-6 pt-6 ${
                   view === 'list' && !itemFormOpen
@@ -326,7 +326,7 @@ function Shell() {
         )}
 
         {view === 'finance' && (
-          <ErrorBoundary key="finance">
+          <ErrorBoundary key="finance" label="Mis Finanzas">
             <ModuleHeader
               title="Mis Finanzas"
               subtitle="Cuentas, billeteras, metas de ahorro y movimientos."
@@ -347,7 +347,7 @@ function Shell() {
         )}
 
         {view === 'notes' && (
-          <ErrorBoundary key="notes">
+          <ErrorBoundary key="notes" label="Mis Notas">
             <ModuleHeader
               title="Mis Notas"
               subtitle="Ideas rápidas, checklists y recordatorios personales."
@@ -358,7 +358,7 @@ function Shell() {
         )}
 
         {view === 'hogar' && (
-          <ErrorBoundary key="hogar">
+          <ErrorBoundary key="hogar" label="Mi Hogar">
             <ModuleHeader
               title="Mi Hogar"
               subtitle="Lista de súper, despensa, ahorro en ofertas y control saludable."
@@ -369,7 +369,7 @@ function Shell() {
         )}
 
         {view === 'tareas' && (
-          <ErrorBoundary key="tareas">
+          <ErrorBoundary key="tareas" label="Mis Tareas">
             <ModuleHeader
               title="Mis Tareas"
               subtitle="Listas, vencimientos, subtareas y pendientes diarios."
@@ -380,7 +380,7 @@ function Shell() {
         )}
 
         {view === 'habitos' && (
-          <ErrorBoundary key="habitos">
+          <ErrorBoundary key="habitos" label="Mis Hábitos">
             <ModuleHeader
               title="Mis Hábitos"
               subtitle="Rutinas diarias o semanales, rachas y mapa de constancia."
@@ -391,7 +391,7 @@ function Shell() {
         )}
 
         {view === 'entrenamiento' && (
-          <ErrorBoundary key="entrenamiento">
+          <ErrorBoundary key="entrenamiento" label="Mi Entrenamiento">
             <ModuleHeader
               title="Entrenamiento en Casa"
               subtitle="Rutinas personalizadas, registro de sesiones y constancia semanal."
@@ -402,7 +402,7 @@ function Shell() {
         )}
 
         {view === 'estudios' && (
-          <ErrorBoundary key="estudios">
+          <ErrorBoundary key="estudios" label="Mis Estudios">
             <ModuleHeader
               title="Mis Estudios"
               subtitle="Cursos online, materias de la universidad y apuntes personales."
@@ -413,7 +413,7 @@ function Shell() {
         )}
 
         {view === 'proyectos' && (
-          <ErrorBoundary key="proyectos">
+          <ErrorBoundary key="proyectos" label="Mis Proyectos Personales">
             <ModuleHeader
               title="Mis Proyectos Personales"
               subtitle="Proyectos propios, stack técnico, checklist y próxima acción."
@@ -425,16 +425,16 @@ function Shell() {
       </main>
 
       <Toast />
-      <ErrorBoundary key="item-modal">
+      <ErrorBoundary key="item-modal" label="el formulario de artículo">
         <ItemModal />
       </ErrorBoundary>
-      <ErrorBoundary key="category-manager-modal">
+      <ErrorBoundary key="category-manager-modal" label="la gestión de categorías">
         <CategoryManager />
       </ErrorBoundary>
-      <ErrorBoundary key="settings-modal">
+      <ErrorBoundary key="settings-modal" label="los ajustes">
         <SettingsModal />
       </ErrorBoundary>
-      <ErrorBoundary key="buy-item-modal">
+      <ErrorBoundary key="buy-item-modal" label="la confirmación de compra">
         <BuyItemModal />
       </ErrorBoundary>
     </div>

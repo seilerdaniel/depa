@@ -34,6 +34,20 @@ const STATUS_STYLES: Record<StudyStatus, string> = {
 
 const KIND_TABS: StudyKind[] = ['course', 'university', 'note'];
 
+function toSafeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function emptyForm(status: StudyStatus = 'pendiente'): StudyFormState {
   return {
     title: '',
@@ -159,11 +173,13 @@ export function StudiesSection() {
       ? Math.max(0, Math.min(100, Math.round(parsedProgress)))
       : 0;
 
-    const parsedGrade = Number(form.grade);
-    const grade =
-      form.grade.trim() && Number.isFinite(parsedGrade) && parsedGrade >= 0
-        ? parsedGrade
-        : null;
+    const rawGradeTrimmed = form.grade.trim();
+    const parsedGrade = Number(rawGradeTrimmed);
+    if (rawGradeTrimmed && (!Number.isFinite(parsedGrade) || parsedGrade < 0)) {
+      setError('Ingresá una nota válida mayor o igual a 0.');
+      return;
+    }
+    const grade = rawGradeTrimmed ? parsedGrade : null;
 
     const payload = {
       title,
@@ -205,6 +221,7 @@ export function StudiesSection() {
                 onClick={() => {
                   setTab(kind);
                   setConfirmDeleteId(null);
+                  closeForm();
                 }}
                 className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors ${
                   active
@@ -212,7 +229,10 @@ export function StudiesSection() {
                     : 'bg-surface-2 text-muted hover:text-ink'
                 }`}
               >
-                <Icon name={kind === 'note' ? 'notes' : kind === 'course' ? 'globe' : 'calendar'} size={14} />
+                <Icon
+                  name={kind === 'note' ? 'notes' : kind === 'course' ? 'globe' : 'calendar'}
+                  size={14}
+                />
                 {STUDY_KIND_LABELS[kind]}
                 <span
                   className={`rounded-full px-1.5 py-0.5 text-[0.62rem] tabular-nums ${
@@ -403,6 +423,18 @@ export function StudiesSection() {
                     className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20"
                   />
                 </label>
+                <label>
+                  <span className="mb-1 block text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+                    Enlace (campus / programa)
+                  </span>
+                  <input
+                    value={form.url}
+                    onChange={(event) => patchForm('url', event.target.value)}
+                    maxLength={2048}
+                    placeholder="https://..."
+                    className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20"
+                  />
+                </label>
               </>
             )}
 
@@ -492,135 +524,138 @@ export function StudiesSection() {
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
-          {filtered.map((study) => (
-            <article
-              key={study.id}
-              className="flex flex-col rounded-2xl border border-line bg-surface p-4 shadow-soft"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-bold text-ink">{study.title}</h3>
-                  <p className="mt-0.5 text-[0.7rem] text-muted">
-                    {study.kind === 'course' &&
-                      [study.platform, study.instructor].filter(Boolean).join(' · ')}
-                    {study.kind === 'university' &&
-                      [study.institution, study.period].filter(Boolean).join(' · ')}
-                    {study.kind === 'note' &&
-                      (study.tags.length > 0
-                        ? study.tags.map((tag) => `#${tag}`).join(' ')
-                        : 'Apunte')}
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${STATUS_STYLES[study.status]}`}
-                >
-                  {STUDY_STATUS_LABELS[study.status]}
-                </span>
-              </div>
-
-              {study.description && (
-                <p className="mt-2 line-clamp-2 text-xs text-muted">{study.description}</p>
-              )}
-
-              {study.kind === 'note' && study.content && (
-                <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs text-ink/80">
-                  {study.content}
-                </p>
-              )}
-
-              {study.kind === 'course' && (
-                <div className="mt-3">
-                  <div className="flex items-center justify-between text-[0.65rem] font-bold text-muted">
-                    <span>Progreso</span>
-                    <span className="tabular-nums">{study.progress}%</span>
+          {filtered.map((study) => {
+            const safeHref = toSafeExternalUrl(study.url);
+            return (
+              <article
+                key={study.id}
+                className="flex flex-col rounded-2xl border border-line bg-surface p-4 shadow-soft"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-bold text-ink">{study.title}</h3>
+                    <p className="mt-0.5 text-[0.7rem] text-muted">
+                      {study.kind === 'course' &&
+                        [study.platform, study.instructor].filter(Boolean).join(' · ')}
+                      {study.kind === 'university' &&
+                        [study.institution, study.period].filter(Boolean).join(' · ')}
+                      {study.kind === 'note' &&
+                        (study.tags.length > 0
+                          ? study.tags.map((tag) => `#${tag}`).join(' ')
+                          : 'Apunte')}
+                    </p>
                   </div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-3">
-                    <div
-                      className="h-full rounded-full bg-accent transition-all"
-                      style={{ width: `${study.progress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {study.kind === 'university' && study.grade != null && (
-                <p className="mt-3 text-xs font-bold text-ink">
-                  Nota final: <span className="tabular-nums">{study.grade}</span>
-                </p>
-              )}
-
-              {study.tags.length > 0 && study.kind !== 'note' && (
-                <div className="mt-3 flex flex-wrap gap-1">
-                  {study.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-surface-2 px-2 py-0.5 text-[0.6rem] font-semibold text-muted"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                {study.url ? (
-                  <a
-                    href={study.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="truncate text-[0.7rem] font-bold text-accent-ink hover:underline"
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${STATUS_STYLES[study.status]}`}
                   >
-                    Abrir enlace
-                  </a>
-                ) : (
-                  <span />
+                    {STUDY_STATUS_LABELS[study.status]}
+                  </span>
+                </div>
+
+                {study.description && (
+                  <p className="mt-2 line-clamp-2 text-xs text-muted">{study.description}</p>
                 )}
 
-                <div className="flex items-center gap-1">
-                  {confirmDeleteId === study.id ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          deleteStudy(study.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="min-h-[30px] cursor-pointer rounded-lg bg-danger px-2.5 text-[0.65rem] font-bold text-white"
+                {study.kind === 'note' && study.content && (
+                  <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs text-ink/80">
+                    {study.content}
+                  </p>
+                )}
+
+                {study.kind === 'course' && (
+                  <div className="mt-3">
+                    <div className="flex items-center justify-between text-[0.65rem] font-bold text-muted">
+                      <span>Progreso</span>
+                      <span className="tabular-nums">{study.progress}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-3">
+                      <div
+                        className="h-full rounded-full bg-accent transition-all"
+                        style={{ width: `${study.progress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {study.kind === 'university' && study.grade != null && (
+                  <p className="mt-3 text-xs font-bold text-ink">
+                    Nota final: <span className="tabular-nums">{study.grade}</span>
+                  </p>
+                )}
+
+                {study.tags.length > 0 && study.kind !== 'note' && (
+                  <div className="mt-3 flex flex-wrap gap-1">
+                    {study.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full bg-surface-2 px-2 py-0.5 text-[0.6rem] font-semibold text-muted"
                       >
-                        Eliminar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[30px] cursor-pointer rounded-lg px-2 text-[0.65rem] font-bold text-muted hover:bg-surface-2"
-                      >
-                        No
-                      </button>
-                    </>
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                  {safeHref ? (
+                    <a
+                      href={safeHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate text-[0.7rem] font-bold text-accent-ink hover:underline"
+                    >
+                      Abrir enlace
+                    </a>
                   ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(study)}
-                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                        aria-label={`Editar ${study.title}`}
-                      >
-                        <Icon name="edit" size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(study.id)}
-                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-danger"
-                        aria-label={`Eliminar ${study.title}`}
-                      >
-                        <Icon name="delete" size={14} />
-                      </button>
-                    </>
+                    <span />
                   )}
+
+                  <div className="flex items-center gap-1">
+                    {confirmDeleteId === study.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteStudy(study.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="min-h-[30px] cursor-pointer rounded-lg bg-danger px-2.5 text-[0.65rem] font-bold text-white"
+                        >
+                          Eliminar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[30px] cursor-pointer rounded-lg px-2 text-[0.65rem] font-bold text-muted hover:bg-surface-2"
+                        >
+                          No
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(study)}
+                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                          aria-label={`Editar ${study.title}`}
+                        >
+                          <Icon name="edit" size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(study.id)}
+                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-danger"
+                          aria-label={`Eliminar ${study.title}`}
+                        >
+                          <Icon name="delete" size={14} />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

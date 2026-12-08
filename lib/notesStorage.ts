@@ -2,7 +2,7 @@ import type { Note, NoteChecklistItem, NoteColorId } from './types';
 import { getDb } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
 
 const VALID_COLORS: NoteColorId[] = ['default', 'mint', 'amber', 'coral', 'sky', 'lavender'];
-const LS_NOTES_KEY = 'depa_notes_v1';
+export const LS_NOTES_KEY = 'depa_notes_v1';
 
 function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
