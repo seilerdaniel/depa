@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useState, type SubmitEvent } from 'react';
 import { useFinance, usePrefs, useToast } from '@/state/AppProvider';
-import { money, moneyWithCurrency, parsePrice, toArs, normalizeLabel } from '@/lib/utils';
+import {
+  analyzeCreditCardStatement,
+  money,
+  moneyWithCurrency,
+  parsePrice,
+  toArs,
+  normalizeLabel,
+} from '@/lib/utils';
 import { CURRENCY_OPTIONS, ACCOUNT_SORT_OPTIONS } from '@/lib/config';
 import type { Account, AccountSortMode, AccountType, Currency, TransactionType } from '@/lib/types';
 import { Icon } from './Icon';
@@ -66,6 +73,16 @@ const TX_LABEL: Record<TransactionType, string> = {
   ingreso: 'Ingreso',
   gasto: 'Gasto',
   transferencia: 'Transferencia',
+};
+
+const shortDayFormatter = new Intl.DateTimeFormat('es-AR', {
+  day: '2-digit',
+  month: 'short',
+});
+
+const todayInputValue = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 type BalanceFilter = 'all' | 'positive' | 'negative';
@@ -233,18 +250,39 @@ export function FinanceSection() {
   const [txAccountId, setTxAccountId] = useState('');
   const [txDestinationId, setTxDestinationId] = useState('');
   const [txCategory, setTxCategory] = useState('');
-  const [txDate, setTxDate] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
+  const [txDate, setTxDate] = useState(todayInputValue);
   const [txNotes, setTxNotes] = useState('');
   const [txError, setTxError] = useState('');
   const [isImporterOpen, setIsImporterOpen] = useState(false);
+
+  // --- PAGO DE RESUMEN DE TARJETA ---
+  const [statementCardId, setStatementCardId] = useState<string | null>(null);
+  const [statementSourceId, setStatementSourceId] = useState('');
+  const [statementAmount, setStatementAmount] = useState('');
+  const [statementError, setStatementError] = useState('');
 
   const effectiveTxAccountId = useMemo(() => {
     if (txAccountId && accounts.some((a) => a.id === txAccountId)) return txAccountId;
     return accounts[0]?.id ?? '';
   }, [accounts, txAccountId]);
+
+  const txAccountCurrency: Currency = useMemo(
+    () => accounts.find((a) => a.id === effectiveTxAccountId)?.currency ?? 'ARS',
+    [accounts, effectiveTxAccountId],
+  );
+
+  const cardStatements = useMemo(
+    () =>
+      new Map(
+        accounts
+          .filter((account) => account.type === 'tarjeta')
+          .map(
+            (account) =>
+              [account.id, analyzeCreditCardStatement(account, transactions)] as const,
+          ),
+      ),
+    [accounts, transactions],
+  );
 
   // Abrir formulario al disparar "+ Nuevo movimiento" desde el header de Mis Finanzas
   useEffect(() => {
@@ -254,6 +292,93 @@ export function FinanceSection() {
     window.addEventListener('depa:open-new-movement', onOpenNewTx);
     return () => window.removeEventListener('depa:open-new-movement', onOpenNewTx);
   }, []);
+
+  const openTxForAccount = (account: Account, type: TransactionType) => {
+    setTxType(type);
+    setTxAccountId(account.id);
+    setTxDestinationId('');
+    setTxAmount('');
+    setTxCategory('');
+    setTxNotes('');
+    setTxDate(todayInputValue());
+    setTxError('');
+    setIsTxFormOpen(true);
+    window.setTimeout(() => {
+      document
+        .getElementById('finance-movement-form')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const statementCard = statementCardId
+    ? accounts.find((account) => account.id === statementCardId) ?? null
+    : null;
+  const statementAnalysis = statementCard
+    ? cardStatements.get(statementCard.id) ?? null
+    : null;
+  const statementSources = statementCard
+    ? accounts.filter(
+        (account) =>
+          account.id !== statementCard.id &&
+          (account.currency ?? 'ARS') === (statementCard.currency ?? 'ARS'),
+      )
+    : [];
+
+  const openStatementPayment = (card: Account) => {
+    const analysis = analyzeCreditCardStatement(card, transactions);
+    const currency = card.currency ?? 'ARS';
+    const source = accounts.find(
+      (account) =>
+        account.id !== card.id && (account.currency ?? 'ARS') === currency,
+    );
+    setStatementCardId(card.id);
+    setStatementSourceId(source?.id ?? '');
+    setStatementAmount(analysis.statementToPay > 0 ? String(analysis.statementToPay) : '');
+    setStatementError('');
+  };
+
+  const handleStatementSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!statementCard) return;
+
+    const amount = parsePrice(statementAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setStatementError('Ingresá un monto mayor a 0.');
+      return;
+    }
+
+    const source = accounts.find((account) => account.id === statementSourceId);
+    if (!source) {
+      setStatementError('Elegí la cuenta de origen.');
+      return;
+    }
+    if ((source.currency ?? 'ARS') !== (statementCard.currency ?? 'ARS')) {
+      setStatementError('La cuenta de origen debe tener la misma moneda que la tarjeta.');
+      return;
+    }
+
+    // Una sola transacción de transferencia: el reducer mueve ambas cuentas
+    // de forma atómica (origen resta, tarjeta suma y cancela el resumen).
+    const success = addTransaction({
+      accountId: source.id,
+      destinationAccountId: statementCard.id,
+      type: 'transferencia',
+      amount,
+      date: new Date().getTime(),
+      category: 'Pago resumen tarjeta',
+      notes: `Pago de resumen · ${statementCard.name}`,
+      linkedItemId: null,
+    });
+
+    if (success) {
+      setStatementCardId(null);
+      setStatementSourceId('');
+      setStatementAmount('');
+      showToast('Resumen de tarjeta pagado');
+    } else {
+      setStatementError('No se pudo pagar el resumen. Verificá las cuentas y el monto.');
+    }
+  };
 
   const handleTxSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -510,6 +635,62 @@ export function FinanceSection() {
                         ≈ {moneyWithCurrency(toArs(account.balance, 'USD', prefs.usdRate ?? undefined), 'ARS')}
                       </p>
                     )}
+
+                    {account.type === 'tarjeta' && (() => {
+                      const statement = cardStatements.get(account.id);
+                      if (!statement) return null;
+                      return (
+                        <div className="mt-3 space-y-1 border-t border-line/60 pt-2.5">
+                          <p className="text-[0.7rem] text-muted">
+                            Resumen:{' '}
+                            <strong className="tabular-nums text-ink">
+                              {moneyWithCurrency(
+                                statement.statementToPay,
+                                account.currency ?? 'ARS',
+                              )}
+                            </strong>
+                          </p>
+                          <p className="text-[0.65rem] text-muted">
+                            {statement.nextDueDate
+                              ? `Vence ${shortDayFormatter.format(statement.nextDueDate)}`
+                              : 'Configurá el día de vencimiento'}
+                            {statement.currentCycleSpend > 0 &&
+                              ` · Ciclo: ${moneyWithCurrency(
+                                statement.currentCycleSpend,
+                                account.currency ?? 'ARS',
+                              )}`}
+                          </p>
+                          {statement.statementToPay > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openStatementPayment(account)}
+                              className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-accent-soft px-2.5 text-[0.7rem] font-bold text-accent-ink transition-colors hover:bg-accent hover:text-accent-on"
+                            >
+                              <Icon name="check" size={12} /> Pagar resumen
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 pl-2">
+                    <button
+                      type="button"
+                      onClick={() => openTxForAccount(account, 'gasto')}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[0.7rem] font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
+                      title="Registrar un movimiento en esta cuenta"
+                    >
+                      <Icon name="arrow-down" size={12} /> Movimiento
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openTxForAccount(account, 'transferencia')}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[0.7rem] font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
+                      title="Transferir desde esta cuenta"
+                    >
+                      <Icon name="arrow-up" size={12} /> Transferir
+                    </button>
                   </div>
                 </div>
               ))}
@@ -868,7 +1049,11 @@ export function FinanceSection() {
                     >
                       <option value="">Elegí una cuenta</option>
                       {accounts
-                        .filter((a) => a.id !== effectiveTxAccountId)
+                        .filter(
+                          (a) =>
+                            a.id !== effectiveTxAccountId &&
+                            (a.currency ?? 'ARS') === txAccountCurrency,
+                        )
                         .map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.name}
@@ -1008,6 +1193,138 @@ export function FinanceSection() {
           </div>
         </div>
       </section>
+
+      {statementCard && statementAnalysis && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="statement-pay-title"
+          onClick={() => setStatementCardId(null)}
+        >
+          <form
+            onSubmit={handleStatementSubmit}
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-line bg-surface p-5 shadow-xl animate-in fade-in duration-200"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="statement-pay-title" className="text-base font-bold text-ink">
+                  Pagar resumen
+                </h3>
+                <p className="mt-0.5 text-xs text-muted">
+                  {statementCard.name} ·{' '}
+                  {moneyWithCurrency(
+                    statementAnalysis.statementToPay,
+                    statementCard.currency ?? 'ARS',
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatementCardId(null)}
+                className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                aria-label="Cerrar"
+              >
+                <Icon name="cancel" size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-3">
+              <div className="grid gap-1.5">
+                <label htmlFor="statement-source" className={LABEL_CLASS}>
+                  Cuenta de origen
+                </label>
+                <select
+                  id="statement-source"
+                  value={statementSourceId}
+                  onChange={(event) => {
+                    setStatementSourceId(event.target.value);
+                    setStatementError('');
+                  }}
+                  disabled={statementSources.length === 0}
+                  className={`${INPUT_CLASS} appearance-none cursor-pointer disabled:opacity-60`}
+                >
+                  {statementSources.length === 0 ? (
+                    <option value="">Sin cuentas disponibles</option>
+                  ) : (
+                    <>
+                      <option value="">Elegí una cuenta</option>
+                      {statementSources.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.name} —{' '}
+                          {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div className="grid gap-1.5">
+                <label htmlFor="statement-amount" className={LABEL_CLASS}>
+                  Monto a transferir
+                </label>
+                <input
+                  id="statement-amount"
+                  type="text"
+                  inputMode="decimal"
+                  value={statementAmount}
+                  onChange={(event) => {
+                    setStatementAmount(event.target.value);
+                    setStatementError('');
+                  }}
+                  placeholder="0"
+                  className={INPUT_CLASS}
+                  required
+                />
+                <p className="text-[0.7rem] text-muted">
+                  Se transfiere a la tarjeta y el resumen queda saldado.
+                </p>
+              </div>
+
+              {statementAnalysis.nextDueDate && (
+                <p className="text-[0.7rem] text-muted">
+                  Vencimiento: {shortDayFormatter.format(statementAnalysis.nextDueDate)}
+                </p>
+              )}
+
+              {statementSources.length === 0 && (
+                <p className="rounded-xl bg-medium-soft px-3 py-2 text-xs font-semibold text-medium">
+                  Necesitás una cuenta en {statementCard.currency ?? 'ARS'} para pagar este
+                  resumen.
+                </p>
+              )}
+
+              {statementError && (
+                <p
+                  role="alert"
+                  className="rounded-xl bg-danger-soft px-3 py-2.5 text-sm font-medium text-danger"
+                >
+                  {statementError}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-line pt-3">
+              <button
+                type="button"
+                onClick={() => setStatementCardId(null)}
+                className="min-h-[42px] rounded-xl px-4 text-sm font-semibold text-muted transition-colors hover:bg-surface-3 hover:text-ink"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={statementSources.length === 0}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-accent px-5 text-sm font-bold text-accent-on shadow-sm transition-colors hover:bg-accent-ink disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Icon name="check" size={16} /> Pagar resumen
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <StatementImporterModal
         open={isImporterOpen}
