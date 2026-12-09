@@ -571,6 +571,10 @@ export function buildStatementPreview(
       // Los duplicados nacen desmarcados: el usuario decide.
       selected: !isDuplicate,
     });
+
+    // También comparamos contra las filas ya vistas del mismo archivo: dos
+    // movimientos idénticos en el extracto no deberían importarse dos veces.
+    existing.add(duplicateKey({ type, amount: normalizedAmount, date: date.getTime() }));
   });
 
   return preview;
