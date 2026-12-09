@@ -1,14 +1,18 @@
 'use client';
 
 import { useMemo, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
+import { QuickCategoryAdd } from './QuickCategoryAdd';
 import { useData, usePrefs, useUI, useToast } from '@/state/AppProvider';
 import {
+  CURRENCY_OPTIONS,
   DEFAULT_ITEM_FIELDS,
   NOTES_MAX_LENGTH,
   PRIORITY_LIST,
 } from '@/lib/config';
 import {
+  convertCurrency,
   createId,
+  moneyWithCurrency,
   normalizeLabel,
   normalizeProductUrl,
   optimizePhoto,
@@ -16,7 +20,7 @@ import {
   roundMoney,
 } from '@/lib/utils';
 import { persistImageToDisk, useResolvedImageSrc } from '@/lib/nativeImages';
-import type { Dimensions, Installments, Item, Priority } from '@/lib/types';
+import type { Currency, Dimensions, Installments, Item, Priority } from '@/lib/types';
 import { Icon } from './Icon';
 
 type FormTab = 'basic' | 'details' | 'extra';
@@ -25,6 +29,9 @@ interface FormState {
   name: string;
   category: string;
   subcategory: string;
+  person: string;
+  environment: string;
+  currency: Currency;
   price: string;
   quantity: string;
   shippingCost: string;
@@ -55,12 +62,18 @@ function buildInitialState(
   item: Item | null,
   categories: string[],
   defaultWishlist: boolean,
+  defaultCurrency: Currency,
 ): FormState {
   if (item) {
     return {
       name: item.name,
       category: item.category || categories[0] || 'Otros',
       subcategory: item.subcategory || '',
+      person: item.person ?? '',
+      environment: item.environment ?? '',
+      // Los ítems legacy sin moneda se guardaron en pesos; no heredan el
+      // default actual de preferencias para no reinterpretar su precio.
+      currency: item.currency ?? 'ARS',
       price: item.price > 0 ? String(item.price) : '',
       quantity: item.quantity && item.quantity > 1 ? String(item.quantity) : '1',
       shippingCost: (item.shippingCost ?? 0) > 0 ? String(item.shippingCost) : '',
@@ -92,6 +105,9 @@ function buildInitialState(
     name: '',
     category: categories[0] || 'Otros',
     subcategory: '',
+    person: '',
+    environment: '',
+    currency: defaultCurrency,
     price: '',
     quantity: '1',
     shippingCost: '',
@@ -128,7 +144,7 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
   const fields = prefs.itemFields ?? DEFAULT_ITEM_FIELDS;
 
   const [form, setForm] = useState<FormState>(() =>
-    buildInitialState(editingItem, categories, wishlistMode),
+    buildInitialState(editingItem, categories, wishlistMode, prefs.currency ?? 'ARS'),
   );
   const [activeTab, setActiveTab] = useState<FormTab>('basic');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -148,6 +164,45 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
             .filter((s): s is string => Boolean(s));
     return Array.from(new Set(source)).sort((a, b) => a.localeCompare(b, 'es'));
   }, [items, form.category]);
+
+  const personSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          items
+            .map((it) => it.person?.trim())
+            .filter((p): p is string => Boolean(p)),
+        ),
+      ).sort((a, b) => a.localeCompare(b, 'es')),
+    [items],
+  );
+
+  const environmentSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          items
+            .map((it) => it.environment?.trim())
+            .filter((e): e is string => Boolean(e)),
+        ),
+      ).sort((a, b) => a.localeCompare(b, 'es')),
+    [items],
+  );
+
+  const pricePreview = useMemo(() => {
+    const value = parsePriceInput(form.price);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const other: Currency = form.currency === 'ARS' ? 'USD' : 'ARS';
+    return {
+      other,
+      value: convertCurrency(
+        value,
+        form.currency,
+        other,
+        prefs.usdRate ?? undefined,
+      ),
+    };
+  }, [form.price, form.currency, prefs.usdRate]);
 
   const hasDetailsTab =
     fields.purchaseUrl || fields.store || fields.specs || fields.warranty || fields.orderNumber;
@@ -198,6 +253,23 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  /** Cambia la moneda conservando el valor económico del precio cargado. */
+  const changeCurrency = (next: Currency) => {
+    if (next === form.currency) return;
+    const numeric = parsePriceInput(form.price);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      const converted = convertCurrency(
+        numeric,
+        form.currency,
+        next,
+        prefs.usdRate ?? undefined,
+      );
+      setForm((prev) => ({ ...prev, currency: next, price: String(converted) }));
+    } else {
+      setField('currency', next);
+    }
   };
 
   const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -270,6 +342,9 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
     const subcategory = fields.subcategory
       ? normalizeLabel(form.subcategory, 60)
       : (editingItem?.subcategory ?? '');
+
+    const person = normalizeLabel(form.person, 80);
+    const environment = normalizeLabel(form.environment, 80);
 
     const purchaseMonth = fields.purchaseMonth
       ? form.purchaseMonth.trim() || null
@@ -350,6 +425,9 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
       name: cleanName,
       category: form.category || categories[0] || 'Otros',
       subcategory,
+      person,
+      environment,
+      currency: form.currency,
       price,
       quantity,
       shippingCost,
@@ -384,7 +462,7 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
         options: [],
         selectedOptionId: null,
       });
-      setForm(buildInitialState(null, categories, wishlistMode));
+      setForm(buildInitialState(null, categories, wishlistMode, prefs.currency ?? 'ARS'));
       setActiveTab('basic');
       showToast(form.wishlist ? 'Guardado en Wishlist' : 'Artículo agregado');
     }
@@ -461,19 +539,25 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
             />
           </div>
 
-          <div>
+          <div className="flex flex-col gap-1.5">
             <label className="block text-xs font-semibold text-ink mb-1">Categoría</label>
-            <select
-              value={form.category}
-              onChange={(e) => setField('category', e.target.value)}
-              className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
-            >
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                value={form.category}
+                onChange={(e) => setField('category', e.target.value)}
+                className="flex-1 w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <QuickCategoryAdd
+                variant="icon"
+                onCreated={(name) => setField('category', name)}
+              />
+            </div>
           </div>
 
           {fields.subcategory && (
@@ -496,9 +580,49 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
           )}
 
           <div>
+            <label className="block text-xs font-semibold text-ink mb-1">
+              Persona (opcional)
+            </label>
+            <input
+              type="text"
+              list="person-suggestions"
+              value={form.person}
+              onChange={(e) => setField('person', e.target.value)}
+              placeholder="Ej. Ana, Mateo..."
+              className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+            />
+            <datalist id="person-suggestions">
+              {personSuggestions.map((person) => (
+                <option key={person} value={person} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-ink mb-1">
+              Ambiente (opcional)
+            </label>
+            <input
+              type="text"
+              list="environment-suggestions"
+              value={form.environment}
+              onChange={(e) => setField('environment', e.target.value)}
+              placeholder="Ej. Cocina, Living..."
+              className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+            />
+            <datalist id="environment-suggestions">
+              {environmentSuggestions.map((environment) => (
+                <option key={environment} value={environment} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <label className="block text-xs font-semibold text-ink mb-1">Precio total</label>
             <div className="flex items-center rounded-xl border border-line bg-surface-2/50 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20 transition">
-              <span className="pl-3.5 pr-1 text-sm font-bold text-muted select-none">$</span>
+              <span className="pl-3.5 pr-1 text-sm font-bold text-muted select-none">
+                {form.currency === 'USD' ? 'US$' : '$'}
+              </span>
               <input
                 type="text"
                 inputMode="decimal"
@@ -507,10 +631,25 @@ function ItemFormInner({ wishlistMode = false }: { wishlistMode?: boolean }) {
                 placeholder="0"
                 className="w-full min-w-0 bg-transparent px-2 py-2.5 text-sm font-semibold tabular-nums text-ink focus:outline-none"
               />
-              <span className="px-3 py-2.5 text-xs font-bold text-muted bg-surface-2 border-l border-line rounded-r-xl select-none">
-                {prefs.currency}
-              </span>
+              <select
+                value={form.currency}
+                onChange={(e) => changeCurrency(e.target.value as Currency)}
+                aria-label="Moneda del precio"
+                title="Moneda del precio"
+                className="mr-1.5 cursor-pointer rounded-lg border border-line bg-surface px-2 py-1 text-xs font-bold text-ink focus:border-accent focus:outline-none"
+              >
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.id}
+                  </option>
+                ))}
+              </select>
             </div>
+            {pricePreview && (
+              <p className="text-[0.68rem] text-muted">
+                ≈ {moneyWithCurrency(pricePreview.value, pricePreview.other)}
+              </p>
+            )}
           </div>
 
           {fields.priority && (

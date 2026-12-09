@@ -208,6 +208,8 @@ export interface Item {
   options: ItemOption[];
   selectedOptionId: string | null;
   createdAt: number;
+  person?: string;
+  environment?: string;
 }
 
 export interface Account {

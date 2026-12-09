@@ -2167,7 +2167,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         logs: Array.isArray(healthData.logs) ? healthData.logs : [],
         records: Array.isArray(healthData.records) ? healthData.records : [],
       },
-      version: 8,
+      version: 9,
     };
   }, [routines, sessions]);
 

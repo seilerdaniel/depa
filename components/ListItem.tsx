@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useData, usePurchasePayment, useUI } from '@/state/AppProvider';
-import { money, formatMonth, getInstallmentStatus, formatInstallmentProgress, currentMonthKey } from '@/lib/utils';
+import { moneyWithCurrency, formatMonth, getInstallmentStatus, formatInstallmentProgress, currentMonthKey } from '@/lib/utils';
 import { useResolvedImageSrc } from '@/lib/nativeImages';
 import { PRIORITY } from '@/lib/config';
 import type { Item } from '@/lib/types';
@@ -103,7 +103,7 @@ export function ListItem({ item, wishlistMode, isDraggable = false }: Props) {
         </h3>
         {identity && <p className="text-[0.7rem] text-muted truncate" title={identity}>{identity}</p>}
         <p className={`text-sm font-bold mt-0.5 ${item.bought && !wishlistMode ? 'text-muted' : 'text-ink'}`}>
-          {money(item.price)}
+          {moneyWithCurrency(item.price, item.currency ?? 'ARS')}
         </p>
 
         {(progress || payment) && (

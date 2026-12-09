@@ -473,6 +473,8 @@ export function normalizeItem(raw: unknown): Item | null {
     options: normalizeItemOptions(r.options),
     selectedOptionId:
       typeof r.selectedOptionId === 'string' && r.selectedOptionId ? r.selectedOptionId : null,
+    person: normalizeLabel(r.person, 80),
+    environment: normalizeLabel(r.environment, 80),
   };
 }
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useData, useFinance, useUI } from '@/state/AppProvider';
-import { money } from '@/lib/utils';
+import { moneyWithCurrency } from '@/lib/utils';
 import type { Account, AccountType, Item } from '@/lib/types';
 import { Icon } from './Icon';
 
@@ -74,7 +74,7 @@ function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProp
               ¿Con qué medio de pago lo compraste?
             </h2>
             <p className="mt-1 truncate text-sm text-muted">
-              {item.name} · <span className="font-semibold text-ink">{money(item.price)}</span>
+              {item.name} · <span className="font-semibold text-ink">{moneyWithCurrency(item.price, item.currency ?? 'ARS')}</span>
             </p>
           </div>
           <button
@@ -123,7 +123,7 @@ function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProp
                       account.balance < 0 ? 'text-danger' : 'text-ink'
                     }`}
                   >
-                    {money(account.balance)}
+                    {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
                   </span>
                   {selected && <Icon name="check" size={16} className="shrink-0 text-accent" />}
                 </button>
@@ -156,8 +156,10 @@ function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProp
           {selectedAccountId && installmentAmount !== null && (
             <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-xs text-muted">
               Se registrará la cuota mensual de{' '}
-              <span className="font-bold text-ink">{money(installmentAmount)}</span>, no el precio
-              total.
+              <span className="font-bold text-ink">
+                {moneyWithCurrency(installmentAmount, item.currency ?? 'ARS')}
+              </span>
+              , no el precio total.
             </p>
           )}
 
@@ -165,7 +167,7 @@ function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProp
             <p className="text-xs text-muted">
               Se descontará{' '}
               <span className="font-bold text-ink">
-                {money(installmentAmount ?? item.price)}
+                {moneyWithCurrency(installmentAmount ?? item.price, item.currency ?? 'ARS')}
               </span>{' '}
               del saldo y se creará un gasto vinculado a este artículo.
             </p>

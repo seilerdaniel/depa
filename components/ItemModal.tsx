@@ -6,7 +6,7 @@ import { PRIORITY_MAP } from '@/lib/config';
 import {
   createId,
   formatMonth,
-  money,
+  moneyWithCurrency,
   normalizeProductUrl,
   parsePriceInput,
   roundMoney,
@@ -241,7 +241,7 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
                 Precio unitario
               </p>
               <p className="mt-1 text-base font-bold tabular-nums text-ink">
-                {money(effectivePrice)}
+                {moneyWithCurrency(effectivePrice, item.currency ?? 'ARS')}
               </p>
               {selectedOption && (
                 <p className="mt-0.5 truncate text-[0.68rem] text-accent-ink">
@@ -262,7 +262,9 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
                 Envío
               </p>
               <p className="mt-1 text-base font-bold tabular-nums text-ink">
-                {effectiveShipping > 0 ? money(effectiveShipping) : 'Gratis / s/d'}
+                {effectiveShipping > 0
+                  ? moneyWithCurrency(effectiveShipping, item.currency ?? 'ARS')
+                  : 'Gratis / s/d'}
               </p>
             </div>
 
@@ -271,7 +273,7 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
                 Total estimado
               </p>
               <p className="mt-1 text-base font-extrabold tabular-nums text-accent-ink">
-                {money(lineTotal)}
+                {moneyWithCurrency(lineTotal, item.currency ?? 'ARS')}
               </p>
             </div>
           </div>
@@ -284,7 +286,7 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
                   <span>
                     <strong className="text-ink">{item.installments.count} cuotas</strong> de{' '}
                     <strong className="tabular-nums text-ink">
-                      {money(item.installments.amount)}
+                      {moneyWithCurrency(item.installments.amount, item.currency ?? 'ARS')}
                     </strong>
                   </span>
                 )}
@@ -325,8 +327,26 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
             item.color ||
             item.dimensions ||
             item.warranty ||
-            item.orderNumber) && (
+            item.orderNumber ||
+            item.person ||
+            item.environment) && (
             <div className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-surface p-4 text-xs sm:grid-cols-3">
+              {item.person && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Persona
+                  </span>
+                  <span className="font-semibold text-ink">{item.person}</span>
+                </div>
+              )}
+              {item.environment && (
+                <div>
+                  <span className="block text-[0.65rem] font-bold uppercase text-muted">
+                    Ambiente
+                  </span>
+                  <span className="font-semibold text-ink">{item.environment}</span>
+                </div>
+              )}
               {item.storeName && (
                 <div>
                   <span className="block text-[0.65rem] font-bold uppercase text-muted">
@@ -464,7 +484,7 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
 
                       <div className="flex items-center gap-2">
                         <span className="font-bold tabular-nums text-ink">
-                          {money(opt.price)}
+                          {moneyWithCurrency(opt.price, item.currency ?? 'ARS')}
                         </span>
                         {optUrl && (
                           <a

@@ -362,6 +362,16 @@ fn migrations() -> Vec<Migration> {
             ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 16,
+            description: "add_person_environment_to_items",
+            // `transactions.category` ya existe desde la migración v1; no se repite.
+            sql: "
+      ALTER TABLE items ADD COLUMN person TEXT;
+      ALTER TABLE items ADD COLUMN environment TEXT;
+    ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

@@ -224,9 +224,9 @@ async function writeItemsDirect(items: Item[]) {
       id, name, category, subcategory, price, currency, priority, bought, wishlist, createdAt, 
       purchaseUrl, imageUrl, imageData, storeName, storeLocation, dimensions, 
       installments, purchaseMonth, notes, brand, model, color, warranty, orderNumber, options,
-      quantity, shippingCost
+      quantity, shippingCost, person, environment
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29
     )
     ON CONFLICT(id) DO UPDATE SET
       name=excluded.name, category=excluded.category, subcategory=excluded.subcategory, 
@@ -237,7 +237,8 @@ async function writeItemsDirect(items: Item[]) {
       dimensions=excluded.dimensions, installments=excluded.installments, purchaseMonth=excluded.purchaseMonth, 
       notes=excluded.notes, brand=excluded.brand, model=excluded.model, color=excluded.color, 
       warranty=excluded.warranty, orderNumber=excluded.orderNumber, options=excluded.options,
-      quantity=excluded.quantity, shippingCost=excluded.shippingCost
+      quantity=excluded.quantity, shippingCost=excluded.shippingCost,
+      person=excluded.person, environment=excluded.environment
   `;
 
   for (const i of items) {
@@ -274,6 +275,8 @@ async function writeItemsDirect(items: Item[]) {
       serializedOptions,
       i.quantity ?? 1,
       i.shippingCost ?? 0,
+      i.person ?? null,
+      i.environment ?? null,
     ]);
   }
 }

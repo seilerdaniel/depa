@@ -3,7 +3,7 @@
 import { memo, useMemo, useState } from 'react';
 import { useData, usePurchasePayment, useUI } from '@/state/AppProvider';
 import {
-  money,
+  moneyWithCurrency,
   formatDimensions,
   formatInstallments,
   formatMonth,
@@ -193,7 +193,7 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
                 item.bought && !wishlistMode ? 'text-muted' : 'text-ink'
               }`}
             >
-              {money(item.price)}
+              {moneyWithCurrency(item.price, item.currency ?? 'ARS')}
             </span>
 
             <div className="flex flex-wrap items-center gap-1">

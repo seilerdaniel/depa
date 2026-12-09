@@ -43,7 +43,7 @@ export async function getDb(): Promise<Database> {
         createdAt INTEGER, purchaseUrl TEXT, imageUrl TEXT, imageData TEXT, storeName TEXT,
         storeLocation TEXT, dimensions TEXT, installments TEXT, purchaseMonth TEXT,
         notes TEXT, brand TEXT, model TEXT, color TEXT, warranty TEXT, orderNumber TEXT,
-        options TEXT
+        options TEXT, person TEXT, environment TEXT
       );
     `);
 

@@ -41,6 +41,8 @@ export function ListView({ mode }: Props) {
   const { setCategoryManagerOpen } = useUI();
 
   const [search, setSearch] = useState('');
+  const [personFilter, setPersonFilter] = useState('todas');
+  const [environmentFilter, setEnvironmentFilter] = useState('todas');
   const deferredSearch = useDeferredValue(search);
   const needle = foldText(deferredSearch.trim());
 
@@ -88,6 +90,32 @@ export function ListView({ mode }: Props) {
     );
   }, [scopeItems, prefs, categoryKey]);
 
+  const personOptions = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const it of scopeItems) {
+      const person = it.person?.trim();
+      if (!person) continue;
+      const key = person.toLocaleLowerCase('es');
+      if (!names.has(key)) names.set(key, person);
+    }
+    return Array.from(names.values()).sort((a, b) =>
+      a.localeCompare(b, 'es', { sensitivity: 'base' }),
+    );
+  }, [scopeItems]);
+
+  const environmentOptions = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const it of scopeItems) {
+      const environment = it.environment?.trim();
+      if (!environment) continue;
+      const key = environment.toLocaleLowerCase('es');
+      if (!names.has(key)) names.set(key, environment);
+    }
+    return Array.from(names.values()).sort((a, b) =>
+      a.localeCompare(b, 'es', { sensitivity: 'base' }),
+    );
+  }, [scopeItems]);
+
   const visible = useMemo(() => {
     const currentCat = prefs[categoryKey];
     const currentSub = prefs[subcategoryKey];
@@ -102,6 +130,8 @@ export function ListView({ mode }: Props) {
           it.model,
           it.storeName,
           it.subcategory,
+          it.person,
+          it.environment,
         ]
           .map(foldText)
           .join(' ');
@@ -109,6 +139,10 @@ export function ListView({ mode }: Props) {
       }
       if (currentCat !== 'todas' && !sameText(it.category, currentCat)) return false;
       if (currentSub !== 'todas' && !sameText(it.subcategory, currentSub)) return false;
+      if (personFilter !== 'todas' && !sameText(it.person, personFilter)) return false;
+      if (environmentFilter !== 'todas' && !sameText(it.environment, environmentFilter)) {
+        return false;
+      }
       if (isActiveList && prefs.status === 'pendientes' && it.bought) return false;
       if (isActiveList && prefs.status === 'comprados' && !it.bought) return false;
       return true;
@@ -132,7 +166,17 @@ export function ListView({ mode }: Props) {
             : byPriority,
     );
     return list;
-  }, [scopeItems, prefs, isActiveList, categoryKey, subcategoryKey, sortKey, needle]);
+  }, [
+    scopeItems,
+    prefs,
+    isActiveList,
+    categoryKey,
+    subcategoryKey,
+    sortKey,
+    needle,
+    personFilter,
+    environmentFilter,
+  ]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -146,11 +190,15 @@ export function ListView({ mode }: Props) {
   const hasActiveFilters =
     prefs[categoryKey] !== 'todas' ||
     prefs[subcategoryKey] !== 'todas' ||
+    personFilter !== 'todas' ||
+    environmentFilter !== 'todas' ||
     (isActiveList && prefs.status !== 'todos') ||
     needle !== '';
 
   const resetFilters = () => {
     setSearch('');
+    setPersonFilter('todas');
+    setEnvironmentFilter('todas');
     if (isWish) {
       setPrefs({ wishlistCategory: 'todas', wishlistSubcategory: 'todas' });
     } else {
@@ -325,6 +373,65 @@ export function ListView({ mode }: Props) {
                 {subcategories.map((sub) => (
                   <option key={sub} value={sub}>
                     {sub}
+                  </option>
+                ))}
+              </select>
+              <Icon
+                name="chevron"
+                size={16}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+              />
+            </div>
+          </div>
+        )}
+
+        {(personOptions.length > 0 || personFilter !== 'todas') && (
+          <div className="flex-1 min-w-[140px] grid gap-1.5">
+            <label htmlFor={`person-${mode}`} className="text-xs font-semibold text-ink-soft">
+              Persona
+            </label>
+            <div className="relative">
+              <select
+                id={`person-${mode}`}
+                value={personFilter}
+                onChange={(e) => setPersonFilter(e.target.value)}
+                className={selectCls}
+              >
+                <option value="todas">Todas</option>
+                {personOptions.map((person) => (
+                  <option key={person} value={person}>
+                    {person}
+                  </option>
+                ))}
+              </select>
+              <Icon
+                name="chevron"
+                size={16}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+              />
+            </div>
+          </div>
+        )}
+
+        {(environmentOptions.length > 0 || environmentFilter !== 'todas') && (
+          <div className="flex-1 min-w-[140px] grid gap-1.5">
+            <label
+              htmlFor={`environment-${mode}`}
+              className="text-xs font-semibold text-ink-soft"
+            >
+              Ambiente
+            </label>
+            <div className="relative">
+              <select
+                id={`environment-${mode}`}
+                value={environmentFilter}
+                onChange={(e) => setEnvironmentFilter(e.target.value)}
+                className={selectCls}
+              >
+                <option value="todas">Todos</option>
+                {environmentOptions.map((environment) => (
+                  <option key={environment} value={environment}>
+                    {environment}
                   </option>
                 ))}
               </select>

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useData, useUI } from '@/state/AppProvider';
-import { money, formatMonth } from '@/lib/utils';
+import { moneyWithCurrency, formatMonth } from '@/lib/utils';
 import type { Item } from '@/lib/types';
 import { Icon } from './Icon';
 
@@ -330,7 +330,7 @@ export function TableView({ items, wishlistMode }: Props) {
                 {visibleCols.price && (
                   <td className="overflow-hidden whitespace-nowrap px-3 py-3 text-right">
                     <span className={`font-bold tabular-nums ${item.bought && !wishlistMode ? 'text-muted' : 'text-ink'}`}>
-                      {money(item.price)}
+                      {moneyWithCurrency(item.price, item.currency ?? 'ARS')}
                     </span>
                     {item.installments && (
                       <span className="mt-0.5 block text-[0.65rem] font-semibold text-medium">
