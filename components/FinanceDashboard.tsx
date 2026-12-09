@@ -18,6 +18,7 @@ import type { Currency, Transaction, TransactionType } from '@/lib/types';
 import { Icon } from './Icon';
 import { ExpenseChart } from './ExpenseChart';
 import { CashflowForecast } from './CashflowForecast';
+import { FinanceMonthClose } from './FinanceMonthClose';
 import { FinanceSection } from './FinanceSection';
 
 const dateFormatter = new Intl.DateTimeFormat('es-AR', {
@@ -321,6 +322,10 @@ export function FinanceDashboard() {
             <p className="mt-3 text-sm text-muted">Sin movimientos registrados.</p>
           )}
         </article>
+      </div>
+
+      <div className="mt-4">
+        <FinanceMonthClose />
       </div>
 
       <div className="mt-4">
