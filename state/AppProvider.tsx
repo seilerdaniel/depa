@@ -63,6 +63,16 @@ import {
   writeLastBackupAt,
 } from '@/lib/utils';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
+import {
+  loadHomeMaintenance,
+  loadHomeSpaces,
+  normalizeHomeSpace,
+  normalizeMaintenanceTask,
+  saveHomeMaintenance,
+  saveHomeSpaces,
+  type HomeMaintenanceTask,
+  type HomeSpace,
+} from '@/lib/homeCare';
 import type {
   Account,
   Currency,
@@ -605,6 +615,10 @@ export interface BackupModulesData {
     records?: HealthRecord[];
   };
   notes?: unknown;
+  homeCare?: {
+    spaces?: HomeSpace[];
+    maintenance?: HomeMaintenanceTask[];
+  };
 }
 
 export interface BackupExportData extends BackupModulesData {
@@ -2163,6 +2177,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         routines,
         sessions,
       },
+      homeCare: {
+        spaces: loadHomeSpaces(),
+        maintenance: loadHomeMaintenance(),
+      },
       ...(notesData.length > 0 ? { notes: notesData } : {}),
       studies: Array.isArray(studies) ? studies : [],
       personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
@@ -3602,6 +3620,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
             records: Array.isArray(health.records) ? health.records : [],
           });
           restoredLifestyle = true;
+        }
+
+        if (parsed.homeCare && typeof parsed.homeCare === 'object') {
+          const homeCare = parsed.homeCare as { spaces?: unknown; maintenance?: unknown };
+          if (Array.isArray(homeCare.spaces)) {
+            const spaces = homeCare.spaces
+              .map((entry: unknown) => normalizeHomeSpace(entry))
+              .filter((space): space is HomeSpace => space !== null);
+            saveHomeSpaces(spaces);
+            restoredLifestyle = true;
+          }
+          if (Array.isArray(homeCare.maintenance)) {
+            const maintenance = homeCare.maintenance
+              .map((entry: unknown) => normalizeMaintenanceTask(entry))
+              .filter((task): task is HomeMaintenanceTask => task !== null);
+            saveHomeMaintenance(maintenance);
+            restoredLifestyle = true;
+          }
         }
 
         if (parsed.workout && typeof parsed.workout === 'object') {

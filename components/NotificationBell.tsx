@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useData, useFinance, useToast, useUI } from '@/state/AppProvider';
+import { useData, useFinance, useTasks, useToast, useUI } from '@/state/AppProvider';
 import {
   analyzeRecurringExpenseStatus,
+  currentDateKey,
   currentMonthKey,
+  daysBetween,
   formatMonth,
   money,
   moneyWithCurrency,
@@ -22,6 +24,7 @@ function readNotificationPermission(): NotificationPermission {
 export function NotificationBell() {
   const { items } = useData();
   const { accounts, recurringExpenses, payRecurringExpense } = useFinance();
+  const { tasks } = useTasks();
   const { setSelectedItem, setView } = useUI();
   const { showToast } = useToast();
 
@@ -68,6 +71,20 @@ export function NotificationBell() {
     [dueRecurring],
   );
 
+  // Tareas vencidas, para hoy o que vencen en los próximos 7 días
+  const todayKey = currentDateKey();
+  const dueTasks = useMemo(() => {
+    const todayDate = new Date(`${todayKey}T12:00:00`);
+    return tasks
+      .filter((task) => !task.completed && task.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate))
+      .map((task) => ({
+        task,
+        daysUntil: daysBetween(new Date(`${task.dueDate}T12:00:00`), todayDate),
+      }))
+      .filter(({ daysUntil }) => daysUntil <= 7)
+      .sort((a, b) => a.daysUntil - b.daysUntil);
+  }, [tasks, todayKey]);
+
   useEffect(() => {
     if (!open) return;
 
@@ -90,22 +107,29 @@ export function NotificationBell() {
   }, [open]);
 
   const hasPending =
+    dueTasks.length > 0 ||
     pendingThisMonth.length > 0 ||
     pendingSubscriptions.length > 0 ||
     pendingServices.length > 0;
   const totalPending =
-    pendingThisMonth.length + pendingSubscriptions.length + pendingServices.length;
+    dueTasks.length +
+    pendingThisMonth.length +
+    pendingSubscriptions.length +
+    pendingServices.length;
 
   const sendSystemNotification = () => {
     if (!hasPending) {
       new Notification('Depa', {
-        body: 'No tenés compras planificadas, servicios ni suscripciones por debitar. ¡Todo al día!',
+        body: 'No tenés tareas por vencer, compras planificadas, servicios ni suscripciones por debitar. ¡Todo al día!',
         icon: '/favicon.svg',
       });
       return;
     }
 
     const parts: string[] = [];
+    if (dueTasks.length > 0) {
+      parts.push(`Tareas: ${dueTasks.map(({ task }) => task.title).join(', ')}`);
+    }
     if (pendingSubscriptions.length > 0) {
       parts.push(`Suscripciones: ${pendingSubscriptions.map(({ expense }) => expense.name).join(', ')}`);
     }
@@ -225,10 +249,10 @@ export function NotificationBell() {
         aria-haspopup="dialog"
         aria-label={
           hasPending
-            ? `Recordatorios: ${totalPending} pendientes entre compras, servicios y suscripciones`
+            ? `Recordatorios: ${totalPending} pendientes entre tareas, compras, servicios y suscripciones`
             : 'Recordatorios del mes'
         }
-        title="Recordatorios de compras, servicios y suscripciones"
+        title="Recordatorios de tareas, compras, servicios y suscripciones"
         className={`relative cursor-pointer rounded-full border p-2 transition-colors ${
           open
             ? 'border-accent bg-accent-soft text-accent-ink'
@@ -267,6 +291,49 @@ export function NotificationBell() {
           </div>
 
           <div className="max-h-80 divide-y divide-line/60 overflow-y-auto">
+            {dueTasks.length > 0 && (
+              <>
+                <div className="bg-surface-2/30 px-4 py-1.5">
+                  <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
+                    Tareas por vencer
+                  </p>
+                </div>
+                {dueTasks.map(({ task, daysUntil }) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      setView('tareas');
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-surface-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-ink">{task.title}</p>
+                      <p
+                        className={`text-[0.65rem] ${
+                          daysUntil < 0 ? 'font-semibold text-danger' : 'text-muted'
+                        }`}
+                      >
+                        {daysUntil < 0
+                          ? `Venció hace ${Math.abs(daysUntil)} d`
+                          : daysUntil === 0
+                            ? 'Vence hoy'
+                            : daysUntil === 1
+                              ? 'Vence mañana'
+                              : `En ${daysUntil} d`}
+                      </p>
+                    </div>
+                    {task.important && (
+                      <span className="shrink-0 rounded-full bg-high-soft px-2 py-0.5 text-[0.6rem] font-bold text-high">
+                        Importante
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </>
+            )}
+
             {pendingSubscriptions.length > 0 && (
               <>
                 <div className="bg-surface-2/30 px-4 py-1.5">
@@ -322,7 +389,7 @@ export function NotificationBell() {
               <div className="px-4 py-6 text-center">
                 <p className="text-xs font-semibold text-ink">¡Todo al día!</p>
                 <p className="mt-1 text-[0.7rem] text-muted">
-                  No tenés compras, servicios ni suscripciones por vencer este mes.
+                  No tenés tareas, compras, servicios ni suscripciones por vencer este mes.
                 </p>
               </div>
             )}

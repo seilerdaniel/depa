@@ -23,8 +23,9 @@ import type {
   PurchaseDealType,
 } from '@/lib/types';
 import { Icon } from './Icon';
+import { HomeCareSection } from './HomeCareSection';
 
-type GroceryTab = 'lista' | 'tickets' | 'analitica';
+type GroceryTab = 'lista' | 'cuidado' | 'tickets' | 'analitica';
 type StatusFilterTab = 'pendientes' | 'en_carrito' | 'en_stock' | 'todos';
 
 const dateFormatter = new Intl.DateTimeFormat('es-AR', {
@@ -541,6 +542,7 @@ export function GrocerySection() {
             },
             { id: 'tickets', label: 'Tickets cerrados', count: groceryReceipts.length },
             { id: 'analitica', label: 'Salud y Ahorro' },
+            { id: 'cuidado', label: 'Casa y garantías' },
           ].map((item) => {
             const active = tab === item.id;
             return (
@@ -1545,6 +1547,11 @@ export function GrocerySection() {
           </section>
         </div>
       )}
+
+      {/* ========================================== */}
+      {/* TAB 4: CASA, GARANTÍAS Y MANTENIMIENTO     */}
+      {/* ========================================== */}
+      {tab === 'cuidado' && <HomeCareSection />}
 
       {/* ========================================== */}
       {/* MODAL DE CIERRE DE TICKET -> FINANZAS      */}

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NOTE_COLOR, NOTE_COLORS } from '@/lib/config';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
+import { useData, useGrocery, useToast } from '@/state/AppProvider';
 import type { Note, NoteChecklistItem, NoteColorId } from '@/lib/types';
 
 function uid(prefix = 'note'): string {
@@ -14,6 +15,10 @@ function getCardSurfaceClass(colorId: NoteColorId): string {
 }
 
 export function NotesSection() {
+  const { addItem } = useData();
+  const { addPantryItem, pantryItems } = useGrocery();
+  const { showToast } = useToast();
+
   const [notes, setNotes] = useState<Note[]>([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -52,6 +57,15 @@ export function NotesSection() {
     return () => {
       active = false;
     };
+  }, []);
+
+  // Recargar notas cuando se restaura un respaldo
+  useEffect(() => {
+    const reload = () => {
+      void loadNotes().then((data) => setNotes(data));
+    };
+    window.addEventListener('depa:restore-lifestyle-modules', reload);
+    return () => window.removeEventListener('depa:restore-lifestyle-modules', reload);
   }, []);
 
   // Persistencia automática con debounce corto
@@ -251,6 +265,67 @@ export function NotesSection() {
     );
   };
 
+  const pendingChecklistItems = (note: Note) =>
+    note.checklist.filter((item) => !item.done && item.text.trim().length > 0);
+
+  const sendChecklistToPurchases = (note: Note, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const pending = pendingChecklistItems(note);
+    if (pending.length === 0) {
+      showToast('No hay ítems pendientes para enviar a Mis Compras.');
+      return;
+    }
+    pending.forEach((item) => {
+      addItem({
+        name: item.text.trim(),
+        price: 0,
+        category: 'General',
+        priority: 'media',
+        purchaseUrl: '',
+        quantity: 1,
+        shippingCost: 0,
+        notes: `Desde la nota: ${note.title.trim() || 'Sin título'}`,
+        wishlist: false,
+        installments: null,
+        dimensions: null,
+        orderNumber: '',
+        options: [],
+        selectedOptionId: null,
+      });
+    });
+    showToast(
+      `${pending.length} ${pending.length === 1 ? 'ítem enviado' : 'ítems enviados'} a Mis Compras`,
+    );
+  };
+
+  const sendChecklistToPantry = (note: Note, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const pending = pendingChecklistItems(note);
+    if (pending.length === 0) {
+      showToast('No hay ítems pendientes para enviar al súper.');
+      return;
+    }
+    const known = new Set(pantryItems.map((item) => item.name.trim().toLowerCase()));
+    let added = 0;
+    let skipped = 0;
+    pending.forEach((item) => {
+      const name = item.text.trim();
+      const key = name.toLowerCase();
+      if (known.has(key)) {
+        skipped += 1;
+        return;
+      }
+      known.add(key);
+      addPantryItem({ name });
+      added += 1;
+    });
+    showToast(
+      `${added} ${added === 1 ? 'ítem agregado' : 'ítems agregados'} a la lista del súper${
+        skipped > 0 ? ` · ${skipped} ya estaban` : ''
+      }`,
+    );
+  };
+
   const addDraftTag = () => {
     const clean = draftTagInput.trim().replace(/^#/, '').slice(0, 24);
     if (clean && !draftTags.includes(clean) && draftTags.length < 10) {
@@ -400,6 +475,26 @@ export function NotesSection() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {note.isChecklist && pendingChecklistItems(note).length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => sendChecklistToPurchases(note, e)}
+                  title="Enviar pendientes a Mis Compras"
+                  className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-ink"
+                >
+                  Compras
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => sendChecklistToPantry(note, e)}
+                  title="Enviar pendientes a la lista del súper"
+                  className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-ink"
+                >
+                  Súper
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={(e) => toggleArchive(note.id, e)}
@@ -872,6 +967,29 @@ export function NotesSection() {
                     className="text-xs font-medium text-muted hover:text-ink"
                   >
                     + Agregar elemento
+                  </button>
+                </div>
+              )}
+
+              {/* Conversión rápida a otros módulos */}
+              {editingNote.isChecklist && pendingChecklistItems(editingNote).length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line/50">
+                  <span className="text-[0.68rem] font-semibold uppercase tracking-wider text-muted">
+                    Enviar pendientes a
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => sendChecklistToPurchases(editingNote)}
+                    className="rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-xs font-semibold text-ink hover:border-line-strong"
+                  >
+                    Mis Compras
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendChecklistToPantry(editingNote)}
+                    className="rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-xs font-semibold text-ink hover:border-line-strong"
+                  >
+                    Lista del súper
                   </button>
                 </div>
               )}
