@@ -15,6 +15,7 @@ import type { Account, AccountSortMode, AccountType, Currency, TransactionType }
 import { Icon } from './Icon';
 import { SubscriptionsSection } from './SubscriptionsSection';
 import { RecurringExpensesSection } from './RecurringExpensesSection';
+import { DebtsSection } from './DebtsSection';
 import { StatementImporterModal } from './StatementImporterModal';
 
 // ==========================================
@@ -930,6 +931,9 @@ export function FinanceSection() {
 
       {/* ================= GASTOS RECURRENTES ================= */}
       <RecurringExpensesSection />
+
+      {/* ================= DEUDAS Y COMPROMISOS ================= */}
+      <DebtsSection />
 
       {/* ================= MOVIMIENTOS ================= */}
       <section className="rounded-3xl border border-line bg-surface shadow-soft">

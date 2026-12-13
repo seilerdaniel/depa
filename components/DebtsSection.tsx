@@ -2,7 +2,14 @@
 
 import { useMemo, useState, type FormEvent } from 'react';
 import { useFinance, usePrefs } from '@/state/AppProvider';
-import { money, moneyWithCurrency, parsePrice, roundMoney, toArs } from '@/lib/utils';
+import {
+  convertCurrency,
+  money,
+  moneyWithCurrency,
+  parsePrice,
+  roundMoney,
+  toArs,
+} from '@/lib/utils';
 import type { Currency, Debt, Priority } from '@/lib/types';
 import { CURRENCY_OPTIONS, PRIORITIES, PRIORITY } from '@/lib/config';
 import { Icon } from './Icon';
@@ -125,6 +132,21 @@ export function DebtsSection() {
       return b.createdAt - a.createdAt;
     });
   }, [debts, filter]);
+
+  const counts = useMemo(() => {
+    let pending = 0;
+    let settled = 0;
+    for (const debt of debts) {
+      if (isSettled(debt)) settled += 1;
+      else pending += 1;
+    }
+    return { pendientes: pending, saldadas: settled, todas: debts.length };
+  }, [debts]);
+
+  const payAccount = useMemo(
+    () => accounts.find((account) => account.id === payAccountId) ?? null,
+    [accounts, payAccountId],
+  );
 
   const resetForm = () => {
     setEditingId(null);
@@ -250,9 +272,13 @@ export function DebtsSection() {
     }
 
     const remaining = remainingOf(debt);
+    const sameCurrency =
+      accounts.find(
+        (account) => (account.currency ?? 'ARS') === (debt.currency ?? 'ARS'),
+      ) ?? accounts[0];
     setPayingId(debt.id);
     setPayAmount(remaining > 0 ? String(remaining) : '');
-    setPayAccountId(accounts[0]?.id ?? '');
+    setPayAccountId(sameCurrency?.id ?? '');
     setPayError('');
     setConfirmDeleteId(null);
   };
@@ -263,10 +289,27 @@ export function DebtsSection() {
     setPayError('');
   };
 
+  const fillRemaining = (debt: Debt) => {
+    const remaining = remainingOf(debt);
+    setPayAmount(remaining > 0 ? String(remaining) : '');
+    setPayError('');
+  };
+
   const handlePayment = (debt: Debt) => {
     const parsed = parsePrice(payAmount);
     if (!Number.isFinite(parsed) || parsed <= 0) {
       setPayError('Ingresá un monto mayor a cero.');
+      return;
+    }
+
+    const remaining = remainingOf(debt);
+    if (parsed > remaining) {
+      setPayError(
+        `El abono no puede superar el saldo restante (${moneyWithCurrency(
+          remaining,
+          debt.currency ?? 'ARS',
+        )}).`,
+      );
       return;
     }
 
@@ -361,6 +404,13 @@ export function DebtsSection() {
               }`}
             >
               {option.label}
+              <span
+                className={`ml-1 rounded-full px-1.5 text-[0.6rem] tabular-nums ${
+                  isActive ? 'bg-accent/20 text-accent-ink' : 'bg-surface-3 text-muted'
+                }`}
+              >
+                {counts[option.id]}
+              </span>
             </button>
           );
         })}
@@ -675,6 +725,15 @@ export function DebtsSection() {
                         onChange={(event) => setPayAmount(event.target.value)}
                         className={SMALL_INPUT_CLASS}
                       />
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[0.62rem] text-muted">
+                        <span>
+                          Saldo restante:{' '}
+                          <span className="font-bold tabular-nums text-ink">
+                            {moneyWithCurrency(remaining, debt.currency ?? 'ARS')}
+                          </span>
+                        </span>
+                        <span>Monto en {debt.currency === 'USD' ? 'US$' : '$'}</span>
+                      </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
@@ -683,13 +742,45 @@ export function DebtsSection() {
                         >
                           50% mitad
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => fillRemaining(debt)}
+                          className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full border border-line bg-surface-2 px-2.5 text-[0.65rem] font-bold text-ink transition-colors hover:border-accent hover:text-accent-ink"
+                        >
+                          Saldar resto
+                        </button>
                         <span className="text-[0.62rem] text-muted">
-                          Monto en {debt.currency === 'USD' ? 'US$' : '$'}.
                           {debt.currency === 'USD'
-                            ? ' Si la cuenta es en pesos, se convierte con la cotización.'
-                            : ' Se debita en la moneda de la cuenta.'}
+                            ? 'Si la cuenta es en pesos, se convierte con la cotización.'
+                            : 'Se debita en la moneda de la cuenta.'}
                         </span>
                       </div>
+                      {(() => {
+                        const parsedPreview = parsePrice(payAmount);
+                        const debtCurrency = debt.currency ?? 'ARS';
+                        const accountCurrency = payAccount?.currency ?? 'ARS';
+                        if (
+                          !payAccount ||
+                          debtCurrency === accountCurrency ||
+                          !Number.isFinite(parsedPreview) ||
+                          parsedPreview <= 0
+                        ) {
+                          return null;
+                        }
+                        const converted = convertCurrency(
+                          parsedPreview,
+                          debtCurrency,
+                          accountCurrency,
+                          usdRate ?? undefined,
+                        );
+                        if (!Number.isFinite(converted) || converted <= 0) return null;
+                        return (
+                          <p className="text-[0.62rem] font-semibold text-muted">
+                            ≈ {moneyWithCurrency(converted, accountCurrency)} en{' '}
+                            {payAccount.name}
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     <div className="grid gap-1">

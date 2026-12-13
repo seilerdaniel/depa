@@ -531,14 +531,18 @@ const reducer = (s: AppState, a: Action): AppState => {
       const paidSoFar = debt.paidAmount ?? 0;
       const next: AppState = {
         ...s,
-        debts: s.debts.map((d) =>
-          d.id === a.id
-            ? {
-              ...d,
-              paidAmount: Math.min(d.totalAmount, roundMoney((d.paidAmount ?? 0) + a.amount)),
-            }
-            : d,
-        ),
+        debts: s.debts.map((d) => {
+          if (d.id !== a.id) return d;
+          const paidAmount = Math.min(
+            d.totalAmount,
+            roundMoney((d.paidAmount ?? 0) + a.amount),
+          );
+          return {
+            ...d,
+            paidAmount,
+            remainingAmount: roundMoney(Math.max(0, d.totalAmount - paidAmount)),
+          };
+        }),
       };
       if (!a.transaction || paidSoFar < 0) return next;
       return {
