@@ -15,7 +15,7 @@ import {
   useProjects,
   useHealth,
 } from '@/state/AppProvider';
-import { HOME_MODULES, PRIORITY, PRIORITY_LIST } from '@/lib/config';
+import { HOME_MODULES, PRIORITY, PRIORITY_LIST, DEFAULT_PREFS } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
 import { loadCalendarEvents, toIsoDateLocal } from '@/lib/calendarAgenda';
@@ -24,6 +24,7 @@ import {
   currentMonthKey,
   getInstallmentStatus,
   parsePrice,
+  readLastBackupAt,
   summarizePurchases,
   toArs,
 } from '@/lib/utils';
@@ -35,11 +36,25 @@ import {
   accentSurfaceClass,
 } from './homeCardTheme';
 import type {
+  Account,
   Currency,
+  HealthLog,
+  HealthMeal,
+  HealthRecord,
+  HabitItem,
   HomeCardConfig,
   HomeModuleId,
+  Item,
   Note,
+  PantryItem,
+  PersonalProject,
   Priority,
+  SavingsGoal,
+  StudyItem,
+  TaskItem,
+  Transaction,
+  WorkoutRoutine,
+  WorkoutSession,
 } from '@/lib/types';
 import { Icon } from './Icon';
 
@@ -182,6 +197,11 @@ function formatCurrencyValue(
     maximumFractionDigits: currency === 'USD' ? 2 : 0,
   }).format(Math.round(converted * 100) / 100);
   return currency === 'USD' ? `US$ ${formatted}` : `$ ${formatted}`;
+}
+
+/** Devuelve una lista estable a partir de un valor opcional del contexto. */
+function useSafeList<T>(value: T[] | null | undefined): T[] {
+  return useMemo(() => (Array.isArray(value) ? value : []), [value]);
 }
 
 function HoverPreviewBanner({ preview }: { preview?: ModuleKpi['hoverPreview'] }) {
@@ -495,7 +515,7 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
             .join(' · ')}
         </span>
         {kpi?.hoverPreview && (
-          <span className="mt-1 hidden truncate text-[0.66rem] font-medium text-accent-ink opacity-0 transition-opacity duration-200 group-hover:block group-hover:opacity-100">
+          <span className="mt-1 hidden truncate text-[0.66rem] font-medium text-accent-ink opacity-0 transition-opacity duration-200 group-hover:block group-hover:opacity-100 group-focus-visible:block group-focus-visible:opacity-100">
             {kpi.hoverPreview.label}: {kpi.hoverPreview.value}
           </span>
         )}
@@ -523,19 +543,61 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
 export function Home() {
   const data = useData();
   const finance = useFinance();
-  const { tasks } = useTasks();
-  const { habits } = useHabits();
-  const { pantryItems } = useGrocery();
-  const { studies } = useStudies();
-  const { projects } = useProjects();
-  const { meals, logs, records } = useHealth();
-  const { accounts, transactions, savingsGoals } = finance;
-  const { prefs } = usePrefs();
-  const { setView, setSettingsOpen, quickAction, clearQuickAction } = useUI();
-  const { showToast } = useToast();
-  const { routines, sessions } = useWorkout();
+  const tasksState = useTasks();
+  const habitsState = useHabits();
+  const groceryState = useGrocery();
+  const studiesState = useStudies();
+  const projectsState = useProjects();
+  const healthState = useHealth();
+  const prefsState = usePrefs();
+  const ui = useUI();
+  const toast = useToast();
+  const workoutState = useWorkout();
+
+  const accounts = useSafeList<Account>(finance?.accounts);
+  const transactions = useSafeList<Transaction>(finance?.transactions);
+  const savingsGoals = useSafeList<SavingsGoal>(finance?.savingsGoals);
+  const addTransaction =
+    typeof finance?.addTransaction === 'function' ? finance.addTransaction : undefined;
+
+  const tasks = useSafeList<TaskItem>(tasksState?.tasks);
+  const habits = useSafeList<HabitItem>(habitsState?.habits);
+  const pantryItems = useSafeList<PantryItem>(groceryState?.pantryItems);
+  const studies = useSafeList<StudyItem>(studiesState?.studies);
+  const projects = useSafeList<PersonalProject>(projectsState?.projects);
+  const meals = useSafeList<HealthMeal>(healthState?.meals);
+  const logs = useSafeList<HealthLog>(healthState?.logs);
+  const records = useSafeList<HealthRecord>(healthState?.records);
+  const routines = useSafeList<WorkoutRoutine>(workoutState?.routines);
+  const sessions = useSafeList<WorkoutSession>(workoutState?.sessions);
+
+  const items = useSafeList<Item>(data?.items);
+  const categories = useSafeList<string>(data?.categories);
+  const exportData = typeof data?.exportData === 'function' ? data.exportData : undefined;
+  const addItem = typeof data?.addItem === 'function' ? data.addItem : undefined;
+
+  const prefs = prefsState?.prefs ?? DEFAULT_PREFS;
+  const homeLayout = prefs.homeLayout ?? 'cards-sm';
+
+  const setView = useMemo(() => ui?.setView ?? (() => undefined), [ui?.setView]);
+  const setSettingsOpen = useMemo(
+    () => ui?.setSettingsOpen ?? (() => undefined),
+    [ui?.setSettingsOpen],
+  );
+  const quickAction = ui?.quickAction ?? null;
+  const clearQuickAction = useMemo(
+    () => ui?.clearQuickAction ?? (() => undefined),
+    [ui?.clearQuickAction],
+  );
+  const showToast = toast?.showToast ?? (() => undefined);
+
   const [notes, setNotes] = useState<Note[]>([]);
-  const lastBackupAt = data.lastBackupAt;
+  const contextLastBackupAt =
+    typeof data?.lastBackupAt === 'number' && data.lastBackupAt > 0 ? data.lastBackupAt : null;
+  const [storedLastBackupAt] = useState<number | null>(() =>
+    typeof window === 'undefined' ? null : readLastBackupAt(),
+  );
+  const lastBackupAt = contextLastBackupAt ?? storedLastBackupAt;
 
   // Estado de accesos rápidos
   const [quickModal, setQuickModal] = useState<QuickActionKind>(null);
@@ -572,25 +634,25 @@ export function Home() {
 
   const openQuickExpense = useCallback(() => {
     const defaultAccount =
-      accounts.find((a) => a.type !== 'tarjeta')?.id ?? accounts[0]?.id ?? '';
+      accounts.find((a) => a?.type !== 'tarjeta')?.id ?? accounts[0]?.id ?? '';
     setExpenseAmount('');
     setExpenseAccountId(defaultAccount);
-    setExpenseCategory(data.categories[0] ?? 'General');
+    setExpenseCategory(categories[0] ?? 'General');
     setExpenseNote('');
     setQuickModal('expense');
-  }, [accounts, data.categories]);
+  }, [accounts, categories]);
 
   const openQuickPurchase = useCallback(() => {
     const firstCat =
-      typeof data.categories?.[0] === 'string'
-        ? data.categories[0]
-        : (data.categories?.[0] as { name?: string } | undefined)?.name ?? 'General';
+      typeof categories?.[0] === 'string'
+        ? categories[0]
+        : (categories?.[0] as { name?: string } | undefined)?.name ?? 'General';
     setPurchaseName('');
     setPurchasePrice('');
     setPurchaseCategory(firstCat);
     setPurchasePriority('media');
     setQuickModal('purchase');
-  }, [data.categories]);
+  }, [categories]);
 
   useEffect(() => {
     if (!quickAction) return;
@@ -604,7 +666,14 @@ export function Home() {
 
   const handleSaveQuickExpense = (event: React.FormEvent) => {
     event.preventDefault();
-    if (accounts.length === 0) return;
+    if (accounts.length === 0) {
+      showToast('Necesitás una cuenta para registrar el gasto');
+      return;
+    }
+    if (typeof addTransaction !== 'function') {
+      showToast('Las finanzas no están disponibles en este entorno');
+      return;
+    }
 
     const parsedAmount = parsePrice(expenseAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -613,14 +682,14 @@ export function Home() {
     }
 
     const account =
-      accounts.find((a) => a.id === expenseAccountId) ??
-      accounts.find((a) => a.type !== 'tarjeta') ??
+      accounts.find((a) => a?.id === expenseAccountId) ??
+      accounts.find((a) => a?.type !== 'tarjeta') ??
       accounts[0];
     if (!account) return;
 
     const displayCurrency = prefs.currency ?? 'ARS';
     const accountCurrency = account.currency ?? 'ARS';
-    const saved = finance.addTransaction(
+    const saved = addTransaction(
       {
         type: 'gasto',
         amount: parsedAmount,
@@ -643,6 +712,10 @@ export function Home() {
 
   const handleSaveQuickPurchase = (event: React.FormEvent) => {
     event.preventDefault();
+    if (typeof addItem !== 'function') {
+      showToast('La lista de compras no está disponible en este entorno');
+      return;
+    }
     const cleanName = purchaseName.trim();
     if (!cleanName) {
       showToast('Escribí el nombre del artículo');
@@ -654,7 +727,7 @@ export function Home() {
       return;
     }
 
-    const saved = data.addItem({
+    const saved = addItem({
       name: cleanName,
       price: Number.isFinite(parsedPrice) ? parsedPrice : 0,
       category: purchaseCategory.trim() || 'General',
@@ -693,7 +766,7 @@ export function Home() {
     const todayIso = currentDateKey(now);
     const usdRate = prefs.usdRate ?? undefined;
 
-    const purchases = summarizePurchases(data.items, monthKey, usdRate);
+    const purchases = summarizePurchases(items, monthKey, usdRate);
     const cuotasMes = purchases.monthlyAmount;
 
     const accountsById = new Map(accounts.map((account) => [account.id, account] as const));
@@ -727,8 +800,9 @@ export function Home() {
 
     const sortedTx = [...transactions].sort((a, b) => b.date - a.date);
     const latestTx = sortedTx[0] ?? null;
+    const latestTxAmount = latestTx ? txInArs(latestTx) : 0;
 
-    const activeInstallmentItems = data.items.filter((item) => {
+    const activeInstallmentItems = items.filter((item) => {
       if (!item.bought || item.wishlist) return false;
       const status = getInstallmentStatus(item.installments, monthKey);
       return Boolean(status?.active && status.monthlyAmount > 0);
@@ -746,7 +820,7 @@ export function Home() {
       return acc + toArs(status?.monthlyAmount ?? 0, item.currency ?? 'ARS', usdRate);
     }, 0);
 
-    const pendingItems = data.items.filter((i) => !i.bought && !i.wishlist);
+    const pendingItems = items.filter((i) => !i.bought && !i.wishlist);
     const totalPendingValue = purchases.pendingTotal;
     const boughtTotal = purchases.boughtTotal;
 
@@ -774,7 +848,7 @@ export function Home() {
     const bestStreak = 0;
 
     const sortedPending = [...pendingItems].sort((a, b) => {
-      const rankDiff = PRIORITY[a.priority].rank - PRIORITY[b.priority].rank;
+      const rankDiff = (PRIORITY[a.priority]?.rank ?? 99) - (PRIORITY[b.priority]?.rank ?? 99);
       if (rankDiff !== 0) return rankDiff;
       return (a.purchaseMonth ?? '9999-99').localeCompare(b.purchaseMonth ?? '9999-99');
     });
@@ -790,9 +864,9 @@ export function Home() {
         detail: 'Exportá un JSON para mantener tu copia local actualizada.',
         tone: 'medium',
         actionLabel: 'Exportar respaldo',
-        onAction: () => data.exportData(),
+        onAction: () => exportData?.(),
       });
-    } else if (lastBackupAt === null && data.items.length > 0) {
+    } else if (lastBackupAt === null && items.length > 0) {
       alerts.push({
         id: 'backup-never',
         title: 'Sin copia de seguridad exportada',
@@ -895,6 +969,36 @@ export function Home() {
       });
     }
 
+    const urgentPurchase =
+      urgentPendingItem &&
+      String(urgentPendingItem.priority ?? '').toLowerCase() === 'urgente'
+        ? urgentPendingItem
+        : null;
+
+    if (urgentPurchase) {
+      alerts.push({
+        id: `urgent-purchase-${urgentPurchase.id}`,
+        title: `Compra urgente: ${urgentPurchase.name}`,
+        detail: `Pendiente en Compras${urgentPurchase.price > 0 ? ` · ${fmt(urgentPurchase.price)}` : ''}.`,
+        tone: 'urgent',
+        actionLabel: 'Ver compras',
+        onAction: () => setView('list'),
+      });
+    }
+
+    if (pantryNeededCount > 0) {
+      alerts.push({
+        id: 'pantry-restock',
+        title: `Súper: ${pantryNeededCount} ${
+          pantryNeededCount === 1 ? 'producto por reponer' : 'productos por reponer'
+        }`,
+        detail: 'Hay faltantes o productos en el carrito de la despensa.',
+        tone: 'medium',
+        actionLabel: 'Ver despensa',
+        onAction: () => setView('hogar'),
+      });
+    }
+
     const toneRank: Record<RadarAlert['tone'], number> = {
       urgent: 0,
       medium: 1,
@@ -910,6 +1014,7 @@ export function Home() {
       monthlyIncome,
       monthlyExpenses,
       latestTx,
+      latestTxAmount,
       savedTotal,
       savingsGoalsCount: savingsGoals.length,
       pendingCount: pendingItems.length,
@@ -931,7 +1036,8 @@ export function Home() {
     accounts,
     transactions,
     savingsGoals,
-    data,
+    items,
+    exportData,
     notes,
     pantryItems,
     tasks,
@@ -971,7 +1077,7 @@ export function Home() {
           label: 'Último movimiento',
           value: [
             summary.latestTx.notes || summary.latestTx.category || 'Movimiento',
-            `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}`,
+            `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTxAmount)}`,
             new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short' }).format(
               new Date(summary.latestTx.date),
             ),
@@ -1211,7 +1317,7 @@ export function Home() {
   }));
 
   const gridSpacing =
-    prefs.homeLayout === 'cards-lg' ? 'gap-6 sm:gap-8' : 'gap-4 sm:gap-5';
+    homeLayout === 'cards-lg' ? 'gap-6 sm:gap-8' : 'gap-4 sm:gap-5';
 
   return (
     <div className="mx-auto w-full max-w-5xl px-1 pt-6 pb-12">
@@ -1387,12 +1493,12 @@ export function Home() {
           </button>
         </div>
       ) : (
-        <div className={`${LAYOUT_GRID[prefs.homeLayout]} ${gridSpacing}`}>
+        <div className={`${LAYOUT_GRID[homeLayout]} ${gridSpacing}`}>
           {visibleModules.map((module) => {
-            if (prefs.homeLayout === 'cards-lg') {
+            if (homeLayout === 'cards-lg') {
               return <LargeModuleCard key={module.id} module={module} />;
             }
-            if (prefs.homeLayout === 'cards-sm') {
+            if (homeLayout === 'cards-sm') {
               return <CompactModuleCard key={module.id} module={module} />;
             }
             return <ListModuleCard key={module.id} module={module} />;
@@ -1429,6 +1535,9 @@ export function Home() {
           <form
             onSubmit={handleSaveQuickExpense}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Gasto rápido"
             className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-3">
@@ -1509,7 +1618,7 @@ export function Home() {
                   className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
                 />
                 <datalist id="quick-expense-categories">
-                  {data.categories.map((category) => (
+                  {categories.map((category) => (
                     <option key={category} value={category} />
                   ))}
                 </datalist>
@@ -1556,6 +1665,9 @@ export function Home() {
           <form
             onSubmit={handleSaveQuickPurchase}
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Compra rápida"
             className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-3">
@@ -1630,7 +1742,7 @@ export function Home() {
                   className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm text-ink outline-none focus:border-accent"
                 />
                 <datalist id="quick-purchase-categories">
-                  {data.categories.map((category) => (
+                  {categories.map((category) => (
                     <option key={category} value={category} />
                   ))}
                 </datalist>

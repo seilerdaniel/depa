@@ -591,3 +591,11 @@ export type {
   WeeklyMealPlanSlot,
   MissingIngredientItem,
 } from './nutrition';
+
+export type {
+  DebtDirection,
+  DebtStatus,
+  DebtPayment,
+  DebtItem,
+  DebtCashflowMonth,
+} from './debts';

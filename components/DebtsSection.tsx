@@ -1,35 +1,72 @@
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
-import { useFinance, usePrefs } from '@/state/AppProvider';
+import { useFinance, useToast } from '@/state/AppProvider';
+import { createId, money, parsePrice } from '@/lib/utils';
 import {
-  convertCurrency,
-  money,
-  moneyWithCurrency,
-  parsePrice,
-  roundMoney,
-  toArs,
-} from '@/lib/utils';
-import type { Currency, Debt, Priority } from '@/lib/types';
-import { CURRENCY_OPTIONS, PRIORITIES, PRIORITY } from '@/lib/config';
+  addDebtPayment,
+  deriveDebtStatus,
+  getDebtPaidAmount,
+  getDebtRemainingAmount,
+  loadDebts,
+  projectDebtsCashflow,
+  saveDebts,
+} from '@/lib/debts';
+import type {
+  Account,
+  DebtCashflowMonth,
+  DebtDirection,
+  DebtItem,
+  DebtPayment,
+  DebtStatus,
+} from '@/lib/types';
 import { Icon } from './Icon';
 
 // ==========================================
-// DEUDAS Y COMPROMISOS CON PAGOS PARCIALES
+// DEUDAS Y COMPROMISOS
 // ==========================================
 
 const INPUT_CLASS =
-  'w-full min-h-[44px] px-3 rounded-xl border border-line-strong bg-surface text-[0.95rem] text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20 transition-colors';
+  'w-full min-h-[44px] rounded-xl border border-line-strong bg-surface px-3 text-[0.95rem] text-ink placeholder:text-muted transition-colors focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20';
 
 const TEXTAREA_CLASS =
-  'w-full min-h-[70px] px-3 py-2.5 rounded-xl border border-line-strong bg-surface text-[0.95rem] text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20 transition-colors resize-y';
+  'w-full min-h-[70px] resize-y rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-[0.95rem] text-ink placeholder:text-muted transition-colors focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20';
 
-const LABEL_CLASS = 'text-xs font-bold uppercase tracking-wider text-muted';
+const LABEL_CLASS = 'text-[0.68rem] font-bold uppercase tracking-wider text-muted';
 
-const SMALL_INPUT_CLASS =
-  'w-full min-h-[38px] px-2.5 rounded-lg border border-line-strong bg-surface text-sm text-ink focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20';
+const CHIP_CLASS = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.62rem] font-bold';
 
-type DebtFilter = 'pendientes' | 'saldadas' | 'todas';
+const EMPTY_ACCOUNTS: Account[] = [];
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+const DIRECTION_META: Record<
+  DebtDirection,
+  { label: string; short: string; chip: string; icon: string }
+> = {
+  owed_by_me: {
+    label: 'Deuda a pagar',
+    short: 'A pagar',
+    chip: 'bg-danger-soft text-danger',
+    icon: 'arrow-up',
+  },
+  owed_to_me: {
+    label: 'Dinero a cobrar',
+    short: 'A cobrar',
+    chip: 'bg-accent-soft text-accent-ink',
+    icon: 'arrow-down',
+  },
+};
+
+const STATUS_META: Record<DebtStatus, { label: string; chip: string }> = {
+  open: { label: 'Pendiente', chip: 'bg-surface-3 text-muted' },
+  partial: { label: 'Parcial', chip: 'bg-medium-soft text-medium' },
+  paid: { label: 'Saldada', chip: 'bg-accent-soft text-accent-ink' },
+};
+
+type DebtFilter = 'todas' | 'pendientes' | 'saldadas';
+type DirectionFilter = 'todas' | DebtDirection;
 
 const FILTER_OPTIONS: { id: DebtFilter; label: string }[] = [
   { id: 'pendientes', label: 'Pendientes' },
@@ -37,152 +74,177 @@ const FILTER_OPTIONS: { id: DebtFilter; label: string }[] = [
   { id: 'todas', label: 'Todas' },
 ];
 
-/** Strings completos: Tailwind no acepta clases interpoladas. */
-const PRIORITY_CHIP: Record<Priority, string> = {
-  urgente: 'bg-urgent-soft text-urgent',
-  alta: 'bg-high-soft text-high',
-  media: 'bg-medium-soft text-medium',
-  baja: 'bg-surface-3 text-muted',
-};
+function dayKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
-const remainingOf = (debt: Debt) => roundMoney(debt.totalAmount - debt.paidAmount);
+function monthKey(date: Date): string {
+  return dayKey(date).slice(0, 7);
+}
 
-const isSettled = (debt: Debt) => remainingOf(debt) <= 0;
+function formatMonthLabel(key: string): string {
+  const [year, month] = key.split('-');
+  if (!year || !month) return key;
+  return `${month}/${year}`;
+}
 
-/** 'YYYY-MM-DD' → 'DD/MM/YYYY'; 'YYYY-MM' → 'MM/YYYY'. */
-function formatDueDate(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const [year, month, day] = value.split('-');
-  if (!year || !month) return null;
-  return day ? `${day}/${month}/${year}` : `${month}/${year}`;
+function formatDateLabel(key: string): string {
+  const [year, month, day] = key.split('-');
+  if (!year || !month || !day) return key;
+  return `${day}/${month}/${year}`;
+}
+
+function dateToTimestamp(key: string): number {
+  const parsed = new Date(`${key}T12:00:00`);
+  return Number.isNaN(parsed.getTime()) ? Date.now() : parsed.getTime();
+}
+
+function progressPercent(paid: number, total: number): number {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  return Math.max(0, Math.min(100, (paid / total) * 100));
 }
 
 export function DebtsSection() {
-  const {
-    accounts,
-    debts,
-    addDebt,
-    updateDebt,
-    deleteDebt,
-    payDebtInstallment,
-  } = useFinance();
-  const { prefs } = usePrefs();
-  const usdRate = prefs.usdRate;
+  const finance = useFinance();
+  const toast = useToast();
 
-  // ----- FILTRO -----
+  const accounts = Array.isArray(finance?.accounts) ? finance.accounts : EMPTY_ACCOUNTS;
+  const addTransaction = finance?.addTransaction;
+
+  const notify = (message: string) => {
+    try {
+      toast?.showToast?.(message);
+    } catch {
+      // Sin sistema de toasts disponible: la acción igual se completa.
+    }
+  };
+
+  const monthNow = useMemo(() => monthKey(new Date()), []);
+  const today = useMemo(() => dayKey(new Date()), []);
+
+  const [debts, setDebts] = useState<DebtItem[]>(() =>
+    typeof window === 'undefined' ? [] : loadDebts(),
+  );
+
+  const commit = (next: DebtItem[]) => {
+    setDebts(next);
+    saveDebts(next);
+  };
+
+  // ----- FILTROS -----
   const [filter, setFilter] = useState<DebtFilter>('pendientes');
+  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('todas');
 
   // ----- FORMULARIO -----
-  const [isFormOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  const [creditor, setCreditor] = useState('');
-  const [currency, setCurrency] = useState<Currency>('ARS');
+  const [direction, setDirection] = useState<DebtDirection>('owed_by_me');
   const [totalAmount, setTotalAmount] = useState('');
-  const [paidAmount, setPaidAmount] = useState('');
-  const [dueMonth, setDueMonth] = useState('');
-  const [dueDay, setDueDay] = useState('');
-  const [priority, setPriority] = useState<Priority>('media');
+  const [targetMonth, setTargetMonth] = useState('');
+  const [monthlyInstallment, setMonthlyInstallment] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState('');
 
-  // ----- ABONO -----
+  // ----- PAGOS PARCIALES -----
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState('');
   const [payAccountId, setPayAccountId] = useState('');
+  const [payNote, setPayNote] = useState('');
   const [payError, setPayError] = useState('');
 
-  // ----- ELIMINACIÓN EN 2 PASOS -----
+  // ----- HISTORIAL / ELIMINACIÓN -----
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const totals = useMemo(() => {
-    let pending = 0;
+    let payable = 0;
+    let receivable = 0;
     let paid = 0;
-    let active = 0;
-
     for (const debt of debts) {
-      const remaining = remainingOf(debt);
-      paid += toArs(debt.paidAmount, debt.currency ?? 'ARS', usdRate ?? undefined);
-      if (remaining > 0) {
-        pending += toArs(remaining, debt.currency ?? 'ARS', usdRate ?? undefined);
-        active += 1;
-      }
+      paid += getDebtPaidAmount(debt);
+      const remaining = getDebtRemainingAmount(debt);
+      if (remaining <= 0) continue;
+      if (debt.direction === 'owed_to_me') receivable += remaining;
+      else payable += remaining;
     }
-
-    return { pending, paid, active };
-  }, [debts, usdRate]);
-
-  const decorated = useMemo(() => {
-    const filtered = debts.filter((debt) => {
-      if (filter === 'pendientes') return !isSettled(debt);
-      if (filter === 'saldadas') return isSettled(debt);
-      return true;
-    });
-
-    return filtered.sort((a, b) => {
-      // Primero lo urgente; a igual prioridad, lo que vence antes.
-      const rankA = PRIORITY[a.priority]?.rank ?? 99;
-      const rankB = PRIORITY[b.priority]?.rank ?? 99;
-      if (rankA !== rankB) return rankA - rankB;
-
-      const dueA = a.dueDate ?? '9999-99-99';
-      const dueB = b.dueDate ?? '9999-99-99';
-      if (dueA !== dueB) return dueA.localeCompare(dueB);
-
-      return b.createdAt - a.createdAt;
-    });
-  }, [debts, filter]);
-
-  const counts = useMemo(() => {
-    let pending = 0;
-    let settled = 0;
-    for (const debt of debts) {
-      if (isSettled(debt)) settled += 1;
-      else pending += 1;
-    }
-    return { pendientes: pending, saldadas: settled, todas: debts.length };
+    return { payable, receivable, paid, active: debts.filter((d) => getDebtRemainingAmount(d) > 0).length };
   }, [debts]);
 
-  const payAccount = useMemo(
-    () => accounts.find((account) => account.id === payAccountId) ?? null,
-    [accounts, payAccountId],
+  const projection = useMemo(
+    () => projectDebtsCashflow(debts, 6, monthNow),
+    [debts, monthNow],
   );
 
+  const nextMonthCommitment = projection[0]?.outflow ?? 0;
+
+  const filtered = useMemo(() => {
+    return debts
+      .filter((debt) => {
+        const settled = getDebtRemainingAmount(debt) <= 0;
+        if (filter === 'pendientes' && settled) return false;
+        if (filter === 'saldadas' && !settled) return false;
+        if (directionFilter !== 'todas' && debt.direction !== directionFilter) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const settledA = getDebtRemainingAmount(a) <= 0 ? 1 : 0;
+        const settledB = getDebtRemainingAmount(b) <= 0 ? 1 : 0;
+        if (settledA !== settledB) return settledA - settledB;
+        if (a.targetMonth !== b.targetMonth) return a.targetMonth.localeCompare(b.targetMonth);
+        return b.createdAt - a.createdAt;
+      });
+  }, [debts, filter, directionFilter]);
+
+  const accountName = (id?: string | null): string | null => {
+    if (!id) return null;
+    return accounts.find((account) => account.id === id)?.name ?? null;
+  };
+
+  // ----- FORMULARIO -----
   const resetForm = () => {
     setEditingId(null);
     setTitle('');
-    setCreditor('');
-    setCurrency('ARS');
+    setDirection('owed_by_me');
     setTotalAmount('');
-    setPaidAmount('');
-    setDueMonth('');
-    setDueDay('');
-    setPriority('media');
+    setTargetMonth(monthNow);
+    setMonthlyInstallment('');
+    setAccountId('');
     setNotes('');
     setFormError('');
   };
 
-  const toggleForm = () => {
-    if (isFormOpen) {
-      setFormOpen(false);
-      resetForm();
-      return;
-    }
+  const openCreate = () => {
     resetForm();
+    setTargetMonth(monthNow);
     setFormOpen(true);
+    setPayingId(null);
+    setConfirmDeleteId(null);
   };
 
-  const openEdit = (debt: Debt) => {
+  const closeForm = () => {
+    setFormOpen(false);
+    resetForm();
+  };
+
+  const openEdit = (debt: DebtItem) => {
     setEditingId(debt.id);
     setTitle(debt.title);
-    setCreditor(debt.creditor);
-    setCurrency(debt.currency ?? 'ARS');
-    setTotalAmount(debt.totalAmount > 0 ? String(debt.totalAmount) : '');
-    setPaidAmount(debt.paidAmount > 0 ? String(debt.paidAmount) : '');
-    setDueMonth(debt.dueDate ? debt.dueDate.slice(0, 7) : '');
-    setDueDay(debt.dueDate && debt.dueDate.length === 10 ? debt.dueDate.slice(8, 10) : '');
-    setPriority(debt.priority);
-    setNotes(debt.notes);
+    setDirection(debt.direction);
+    setTotalAmount(String(debt.totalAmount));
+    setTargetMonth(debt.targetMonth);
+    setMonthlyInstallment(
+      debt.monthlyInstallment != null && debt.monthlyInstallment > 0
+        ? String(debt.monthlyInstallment)
+        : '',
+    );
+    setAccountId(debt.accountId ?? '');
+    setNotes(debt.notes ?? '');
     setFormError('');
     setFormOpen(true);
     setPayingId(null);
@@ -194,7 +256,7 @@ export function DebtsSection() {
 
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setFormError('Poné un concepto para la deuda.');
+      setFormError('Ingresá un título para la deuda o compromiso.');
       return;
     }
 
@@ -204,264 +266,242 @@ export function DebtsSection() {
       return;
     }
 
-    const parsedPaid = paidAmount.trim() === '' ? 0 : parsePrice(paidAmount);
-    if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
-      setFormError('Lo ya abonado tiene que ser un número válido.');
+    const cleanTarget = targetMonth.trim();
+    if (!MONTH_RE.test(cleanTarget)) {
+      setFormError('El mes objetivo tiene que tener el formato AAAA-MM.');
       return;
     }
 
-    if (parsedPaid > parsedTotal) {
-      setFormError('Lo ya abonado no puede superar el monto total.');
-      return;
-    }
-
-    let parsedDay: number | null = null;
-    if (dueDay.trim() !== '') {
-      parsedDay = Number(dueDay);
-      if (!Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 31) {
-        setFormError('El día de la fecha límite va del 1 al 31.');
+    let parsedInstallment: number | null = null;
+    if (monthlyInstallment.trim() !== '') {
+      const parsed = parsePrice(monthlyInstallment);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setFormError('La cuota mensual tiene que ser un número mayor a cero.');
         return;
+      }
+      parsedInstallment = parsed;
+    }
+
+    const now = Date.now();
+    const existing = editingId ? debts.find((debt) => debt.id === editingId) : undefined;
+
+    if (existing) {
+      const nextBase: DebtItem = {
+        ...existing,
+        title: cleanTitle,
+        direction,
+        totalAmount: parsedTotal,
+        targetMonth: cleanTarget,
+        monthlyInstallment: parsedInstallment,
+        accountId: accountId || null,
+        notes: notes.trim(),
+        updatedAt: now,
+      };
+      const updated: DebtItem = { ...nextBase, status: deriveDebtStatus(nextBase) };
+      commit(debts.map((debt) => (debt.id === updated.id ? updated : debt)));
+      notify('Deuda actualizada.');
+    } else {
+      const created: DebtItem = {
+        id: createId(),
+        title: cleanTitle,
+        direction,
+        totalAmount: parsedTotal,
+        targetMonth: cleanTarget,
+        monthlyInstallment: parsedInstallment,
+        accountId: accountId || null,
+        notes: notes.trim(),
+        payments: [],
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+      };
+      commit([created, ...debts]);
+      notify('Deuda o compromiso agregado.');
+    }
+
+    closeForm();
+  };
+
+  // ----- PAGOS -----
+  const openPayment = (debt: DebtItem) => {
+    setPayingId(debt.id);
+    setPayAmount('');
+    setPayDate(today);
+    setPayAccountId(debt.accountId ?? '');
+    setPayNote('');
+    setPayError('');
+    setConfirmDeleteId(null);
+  };
+
+  const closePayment = () => {
+    setPayingId(null);
+    setPayAmount('');
+    setPayDate('');
+    setPayAccountId('');
+    setPayNote('');
+    setPayError('');
+  };
+
+  const handlePayment = (event: FormEvent<HTMLFormElement>, debt: DebtItem) => {
+    event.preventDefault();
+
+    const remaining = getDebtRemainingAmount(debt);
+    if (remaining <= 0) {
+      setPayError('Esta deuda ya está saldada.');
+      return;
+    }
+
+    const parsed = parsePrice(payAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setPayError('El monto del abono tiene que ser mayor a cero.');
+      return;
+    }
+
+    const cleanDate = DATE_RE.test(payDate) ? payDate : today;
+    const applied = Math.min(parsed, remaining);
+
+    const payment: DebtPayment = {
+      id: createId(),
+      amount: applied,
+      date: cleanDate,
+      accountId: payAccountId || undefined,
+      note: payNote.trim() || undefined,
+      createdAt: Date.now(),
+    };
+
+    const updated = addDebtPayment(debt, payment);
+    commit(debts.map((item) => (item.id === debt.id ? updated : item)));
+
+    let accountApplied = false;
+    if (payAccountId && typeof addTransaction === 'function') {
+      try {
+        accountApplied = Boolean(
+          addTransaction({
+            accountId: payAccountId,
+            type: debt.direction === 'owed_by_me' ? 'gasto' : 'ingreso',
+            amount: applied,
+            date: dateToTimestamp(cleanDate),
+            category: 'Deudas',
+            notes: `${debt.direction === 'owed_by_me' ? 'Abono' : 'Cobro'}: ${debt.title}`,
+          }),
+        );
+      } catch {
+        accountApplied = false;
       }
     }
 
-    if (parsedDay !== null && dueMonth.trim() === '') {
-      setFormError('Elegí el mes antes de indicar un día.');
-      return;
-    }
-
-    const composedDue = dueMonth
-      ? parsedDay !== null
-        ? `${dueMonth}-${String(parsedDay).padStart(2, '0')}`
-        : dueMonth
-      : null;
-
-    const draft = {
-      title: cleanTitle,
-      creditor: creditor.trim(),
-      totalAmount: parsedTotal,
-      paidAmount: parsedPaid,
-      currency,
-      dueDate: composedDue,
-      priority,
-      notes: notes.trim(),
-    };
-
-    const existing = editingId ? debts.find((debt) => debt.id === editingId) : undefined;
-    if (editingId && !existing) {
-      setFormError('La deuda ya no existe.');
-      return;
-    }
-
-    const saved = existing
-      ? updateDebt({ ...existing, ...draft })
-      : addDebt(draft);
-
-    if (!saved) {
-      setFormError('No se pudo guardar la deuda. Revisá los datos.');
-      return;
-    }
-
-    setFormOpen(false);
-    resetForm();
+    closePayment();
+    notify(
+      accountApplied
+        ? 'Abono registrado y movimiento cargado en la cuenta.'
+        : 'Abono parcial registrado.',
+    );
   };
 
-  const openPayment = (debt: Debt) => {
-    if (payingId === debt.id) {
-      setPayingId(null);
-      return;
-    }
-
-    const remaining = remainingOf(debt);
-    const sameCurrency =
-      accounts.find(
-        (account) => (account.currency ?? 'ARS') === (debt.currency ?? 'ARS'),
-      ) ?? accounts[0];
-    setPayingId(debt.id);
-    setPayAmount(remaining > 0 ? String(remaining) : '');
-    setPayAccountId(sameCurrency?.id ?? '');
-    setPayError('');
+  // ----- ELIMINACIÓN -----
+  const handleDelete = (debt: DebtItem) => {
+    commit(debts.filter((item) => item.id !== debt.id));
     setConfirmDeleteId(null);
-  };
-
-  const fillHalf = (debt: Debt) => {
-    const half = roundMoney(remainingOf(debt) / 2);
-    setPayAmount(half > 0 ? String(half) : '');
-    setPayError('');
-  };
-
-  const fillRemaining = (debt: Debt) => {
-    const remaining = remainingOf(debt);
-    setPayAmount(remaining > 0 ? String(remaining) : '');
-    setPayError('');
-  };
-
-  const handlePayment = (debt: Debt) => {
-    const parsed = parsePrice(payAmount);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setPayError('Ingresá un monto mayor a cero.');
-      return;
-    }
-
-    const remaining = remainingOf(debt);
-    if (parsed > remaining) {
-      setPayError(
-        `El abono no puede superar el saldo restante (${moneyWithCurrency(
-          remaining,
-          debt.currency ?? 'ARS',
-        )}).`,
-      );
-      return;
-    }
-
-    const done = payDebtInstallment(debt.id, parsed, payAccountId || null);
-    if (!done) {
-      setPayError('No se pudo registrar el abono.');
-      return;
-    }
-
-    setPayingId(null);
-    setPayAmount('');
-    setPayError('');
-  };
-
-  const handleDelete = (id: string) => {
-    if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id);
-      return;
-    }
-
-    deleteDebt(id);
-    setConfirmDeleteId(null);
-    if (editingId === id) {
-      setFormOpen(false);
-      resetForm();
-    }
-    if (payingId === id) setPayingId(null);
+    if (expandedId === debt.id) setExpandedId(null);
+    notify(`Deuda "${debt.title}" eliminada.`);
   };
 
   return (
-    <div className="rounded-3xl border border-line bg-surface p-5 shadow-soft">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-bold text-ink">Deudas y compromisos</h2>
-          <p className="mt-1 text-xs text-muted">
-            Préstamos y compromisos con pagos parciales: registrá cada abono y seguí el saldo.
+    <section className="rounded-3xl border border-line bg-surface shadow-soft">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4 sm:px-6">
+        <div>
+          <h2 className="text-base font-bold text-ink">Deudas y compromisos</h2>
+          <p className="mt-0.5 text-xs text-muted">
+            Deudas propias y dinero a cobrar con pagos parciales, saldo pendiente y proyección
+            mensual.
           </p>
         </div>
-
         <button
           type="button"
-          onClick={toggleForm}
-          className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-ink px-5 py-2.5 text-xs font-bold text-surface transition-opacity hover:opacity-90"
+          onClick={formOpen ? closeForm : openCreate}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-bold text-accent-on transition-colors hover:bg-accent-ink"
         >
-          <Icon name={isFormOpen ? 'cancel' : 'plus'} size={14} />
-          {isFormOpen ? 'Cancelar' : 'Nueva deuda'}
+          <Icon name={formOpen ? 'cancel' : 'plus'} size={14} />
+          {formOpen ? 'Cerrar' : 'Nueva deuda'}
         </button>
-      </div>
+      </header>
 
-      {/* RESUMEN CONSOLIDADO EN ARS */}
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <div className="rounded-2xl border border-line bg-surface-2/50 px-3 py-2">
-          <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
-            Total pendiente
-          </p>
-          <p
-            className={`mt-0.5 text-sm font-bold tabular-nums ${
-              totals.pending > 0 ? 'text-danger' : 'text-low'
-            }`}
+      <div className="space-y-4 p-4 sm:p-6">
+        {/* RESUMEN */}
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-line bg-surface-2/40 px-4 py-3">
+            <p className={LABEL_CLASS}>Por pagar</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-danger">{money(totals.payable)}</p>
+            <p className="text-[0.68rem] text-muted">Saldo pendiente de deudas propias.</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface-2/40 px-4 py-3">
+            <p className={LABEL_CLASS}>Por cobrar</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-accent-ink">
+              {money(totals.receivable)}
+            </p>
+            <p className="text-[0.68rem] text-muted">Dinero pendiente de cobro.</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface-2/40 px-4 py-3">
+            <p className={LABEL_CLASS}>Compromiso del mes</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-ink">
+              {money(nextMonthCommitment)}
+            </p>
+            <p className="text-[0.68rem] text-muted">Cuotas estimadas para {formatMonthLabel(monthNow)}.</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface-2/40 px-4 py-3">
+            <p className={LABEL_CLASS}>Total abonado</p>
+            <p className="mt-1 text-lg font-bold tabular-nums text-ink">{money(totals.paid)}</p>
+            <p className="text-[0.68rem] text-muted">
+              {totals.active} {totals.active === 1 ? 'deuda activa' : 'deudas activas'}.
+            </p>
+          </div>
+        </div>
+
+        {/* FORMULARIO */}
+        {formOpen && (
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-3 rounded-2xl border border-line bg-surface-2/30 p-4"
           >
-            {money(totals.pending)}
-          </p>
-        </div>
-        <div className="rounded-2xl border border-line bg-surface-2/50 px-3 py-2">
-          <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
-            Deudas activas
-          </p>
-          <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{totals.active}</p>
-        </div>
-        <div className="col-span-2 rounded-2xl border border-line bg-surface-2/50 px-3 py-2 sm:col-span-1">
-          <p className="text-[0.6rem] font-bold uppercase tracking-wider text-muted">
-            Ya abonado
-          </p>
-          <p className="mt-0.5 text-sm font-bold tabular-nums text-ink">{money(totals.paid)}</p>
-        </div>
-      </div>
+            <h3 className="text-sm font-bold text-ink">
+              {editingId ? 'Editar deuda o compromiso' : 'Nueva deuda o compromiso'}
+            </h3>
 
-      {/* FILTRO RÁPIDO */}
-      <div className="mt-4 flex flex-wrap items-center gap-1.5">
-        {FILTER_OPTIONS.map((option) => {
-          const isActive = filter === option.id;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              onClick={() => setFilter(option.id)}
-              aria-pressed={isActive}
-              className={`inline-flex min-h-[34px] cursor-pointer items-center rounded-full border px-3 text-[0.7rem] font-bold transition-colors ${
-                isActive
-                  ? 'border-accent bg-accent-soft text-accent-ink'
-                  : 'border-line text-muted hover:text-ink'
-              }`}
-            >
-              {option.label}
-              <span
-                className={`ml-1 rounded-full px-1.5 text-[0.6rem] tabular-nums ${
-                  isActive ? 'bg-accent/20 text-accent-ink' : 'bg-surface-3 text-muted'
-                }`}
-              >
-                {counts[option.id]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid gap-1.5 md:col-span-2">
+                <label className={LABEL_CLASS} htmlFor="debt-title">
+                  Título
+                </label>
+                <input
+                  id="debt-title"
+                  type="text"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="Ej. Préstamo familiar, cuota Notebook, alquiler..."
+                  maxLength={120}
+                  className={INPUT_CLASS}
+                />
+              </div>
 
-      {/* FORMULARIO INLINE */}
-      {isFormOpen && (
-        <form
-          onSubmit={handleSubmit}
-          className="mt-4 grid gap-3 rounded-2xl border border-line bg-surface-2/40 p-4"
-        >
-          <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
-            {editingId ? 'Editar deuda' : 'Nueva deuda'}
-          </h3>
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-direction">
+                  Dirección
+                </label>
+                <select
+                  id="debt-direction"
+                  value={direction}
+                  onChange={(event) => setDirection(event.target.value as DebtDirection)}
+                  className={INPUT_CLASS}
+                >
+                  <option value="owed_by_me">Debo pagar</option>
+                  <option value="owed_to_me">Me deben cobrar</option>
+                </select>
+              </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1">
-              <label htmlFor="debt-title" className={LABEL_CLASS}>
-                Concepto
-              </label>
-              <input
-                id="debt-title"
-                type="text"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="Depósito alquiler, mochila…"
-                maxLength={60}
-                className={INPUT_CLASS}
-              />
-            </div>
-
-            <div className="grid gap-1">
-              <label htmlFor="debt-creditor" className={LABEL_CLASS}>
-                Acreedor
-              </label>
-              <input
-                id="debt-creditor"
-                type="text"
-                value={creditor}
-                onChange={(event) => setCreditor(event.target.value)}
-                placeholder="Silvana, Inmobiliaria…"
-                maxLength={60}
-                className={INPUT_CLASS}
-              />
-            </div>
-
-            <div className="grid gap-1">
-              <label htmlFor="debt-total" className={LABEL_CLASS}>
-                Monto total
-              </label>
-              <div className="flex gap-2">
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-total">
+                  Monto total
+                </label>
                 <input
                   id="debt-total"
                   type="text"
@@ -469,418 +509,469 @@ export function DebtsSection() {
                   value={totalAmount}
                   onChange={(event) => setTotalAmount(event.target.value)}
                   placeholder="0"
-                  className={`${INPUT_CLASS} flex-1`}
+                  className={INPUT_CLASS}
                 />
+              </div>
+
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-target-month">
+                  Mes objetivo
+                </label>
+                <input
+                  id="debt-target-month"
+                  type="month"
+                  value={targetMonth}
+                  onChange={(event) => setTargetMonth(event.target.value)}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-installment">
+                  Cuota mensual estimada (opcional)
+                </label>
+                <input
+                  id="debt-installment"
+                  type="text"
+                  inputMode="decimal"
+                  value={monthlyInstallment}
+                  onChange={(event) => setMonthlyInstallment(event.target.value)}
+                  placeholder="Sin cuota fija"
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-account">
+                  Cuenta vinculada (opcional)
+                </label>
                 <select
-                  aria-label="Moneda de la deuda"
-                  value={currency}
-                  onChange={(event) => setCurrency(event.target.value as Currency)}
-                  className="min-h-[44px] w-28 shrink-0 cursor-pointer rounded-xl border border-line-strong bg-surface px-2 text-sm text-ink focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20"
+                  id="debt-account"
+                  value={accountId}
+                  onChange={(event) => setAccountId(event.target.value)}
+                  className={INPUT_CLASS}
                 >
-                  {CURRENCY_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.id}
+                  <option value="">Sin cuenta</option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
                     </option>
                   ))}
                 </select>
               </div>
-            </div>
 
-            <div className="grid gap-1">
-              <label htmlFor="debt-paid" className={LABEL_CLASS}>
-                Ya abonado
-              </label>
-              <input
-                id="debt-paid"
-                type="text"
-                inputMode="decimal"
-                value={paidAmount}
-                onChange={(event) => setPaidAmount(event.target.value)}
-                placeholder="0"
-                className={INPUT_CLASS}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1">
-                <label htmlFor="debt-month" className={LABEL_CLASS}>
-                  Mes estimado
+              <div className="grid gap-1.5">
+                <label className={LABEL_CLASS} htmlFor="debt-notes">
+                  Notas
                 </label>
-                <input
-                  id="debt-month"
-                  type="month"
-                  value={dueMonth}
-                  onChange={(event) => {
-                    setDueMonth(event.target.value);
-                    if (!event.target.value) setDueDay('');
-                  }}
-                  className={INPUT_CLASS}
-                />
-              </div>
-
-              <div className="grid gap-1">
-                <label htmlFor="debt-day" className={LABEL_CLASS}>
-                  Día (opcional)
-                </label>
-                <input
-                  id="debt-day"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={31}
-                  value={dueDay}
-                  onChange={(event) => setDueDay(event.target.value)}
-                  placeholder="—"
-                  className={INPUT_CLASS}
+                <textarea
+                  id="debt-notes"
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Detalle, condiciones, recordatorios..."
+                  maxLength={400}
+                  className={TEXTAREA_CLASS}
                 />
               </div>
             </div>
 
-            <div className="grid gap-1">
-              <label htmlFor="debt-priority" className={LABEL_CLASS}>
-                Prioridad
-              </label>
-              <select
-                id="debt-priority"
-                value={priority}
-                onChange={(event) => setPriority(event.target.value as Priority)}
-                className={INPUT_CLASS}
+            {formError && (
+              <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
+                {formError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+              <button
+                type="button"
+                onClick={closeForm}
+                className="min-h-[42px] rounded-xl px-4 text-sm font-semibold text-muted transition-colors hover:bg-surface-3 hover:text-ink"
               >
-                {PRIORITIES.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-accent px-5 text-sm font-bold text-accent-on transition-colors hover:bg-accent-ink"
+              >
+                <Icon name="check" size={16} />
+                {editingId ? 'Guardar cambios' : 'Crear deuda'}
+              </button>
             </div>
+          </form>
+        )}
 
-            <div className="grid gap-1 sm:col-span-2">
-              <label htmlFor="debt-notes" className={LABEL_CLASS}>
-                Notas
-              </label>
-              <textarea
-                id="debt-notes"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                placeholder="Acuerdo de pago, alias, cuotas pactadas…"
-                maxLength={250}
-                className={TEXTAREA_CLASS}
-              />
-            </div>
+        {/* FILTROS */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-line bg-surface p-1">
+            {FILTER_OPTIONS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setFilter(option.id)}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-[0.7rem] font-bold transition-colors ${
+                  filter === option.id
+                    ? 'bg-accent text-accent-on'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
-
-          {formError && (
-            <p role="alert" className="text-[0.7rem] font-semibold text-danger">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="submit"
-              className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-accent-on transition-opacity hover:opacity-90"
-            >
-              <Icon name="check" size={14} />
-              {editingId ? 'Guardar cambios' : 'Crear deuda'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFormOpen(false);
-                resetForm();
-              }}
-              className="inline-flex min-h-[42px] cursor-pointer items-center rounded-xl border border-line px-5 py-2.5 text-xs font-bold text-muted transition-colors hover:text-ink"
-            >
-              Cancelar
-            </button>
+          <div className="inline-flex rounded-xl border border-line bg-surface p-1">
+            {(
+              [
+                { id: 'todas', label: 'Todas' },
+                { id: 'owed_by_me', label: 'A pagar' },
+                { id: 'owed_to_me', label: 'A cobrar' },
+              ] as { id: DirectionFilter; label: string }[]
+            ).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setDirectionFilter(option.id)}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 text-[0.7rem] font-bold transition-colors ${
+                  directionFilter === option.id
+                    ? 'bg-surface-3 text-ink'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
-        </form>
-      )}
-
-      {/* GRILLA DE DEUDAS */}
-      {decorated.length === 0 ? (
-        <div className="mt-4 rounded-2xl border border-dashed border-line px-4 py-8 text-center">
-          <p className="text-xs font-semibold text-ink">
-            {debts.length === 0
-              ? 'Todavía no cargaste deudas.'
-              : filter === 'pendientes'
-                ? 'No tenés deudas pendientes.'
-                : 'No hay deudas en este filtro.'}
-          </p>
-          <p className="mt-1 text-[0.7rem] text-muted">
-            {debts.length === 0
-              ? 'Sumá préstamos o compromisos para seguir cada abono.'
-              : 'Probá con otro filtro para ver el resto.'}
-          </p>
         </div>
-      ) : (
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {decorated.map((debt) => {
-            const remaining = remainingOf(debt);
-            const settled = remaining <= 0;
-            const pct = debt.totalAmount > 0
-              ? Math.min(100, Math.max(0, (debt.paidAmount / debt.totalAmount) * 100))
-              : 0;
-            const dueLabel = formatDueDate(debt.dueDate);
-            const isPaying = payingId === debt.id;
 
-            return (
-              <li
-                key={debt.id}
-                className="flex flex-col gap-3 rounded-2xl border border-line bg-surface-2/40 p-4"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-ink">{debt.title}</p>
-                    {debt.creditor ? (
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-surface-3 px-2 py-0.5 text-[0.62rem] font-semibold text-muted">
-                        <Icon name="wallet" size={10} />
-                        {debt.creditor}
-                      </span>
-                    ) : (
-                      <span className="mt-1 inline-flex items-center rounded-full bg-surface-3 px-2 py-0.5 text-[0.62rem] font-semibold text-muted">
-                        Sin acreedor
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[0.62rem] font-bold ${PRIORITY_CHIP[debt.priority]}`}
-                    >
-                      {PRIORITY[debt.priority].label}
-                    </span>
-                    {settled && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-low-soft px-2 py-0.5 text-[0.62rem] font-bold text-low">
-                        <Icon name="check" size={10} />
-                        Saldada
-                      </span>
-                    )}
-                  </div>
-                </div>
+        {/* LISTADO */}
+        {filtered.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-line bg-surface-2/20 px-4 py-10 text-center">
+            <p className="text-sm font-bold text-ink">No hay deudas en esta vista</p>
+            <p className="mt-1 text-xs text-muted">
+              Creá una deuda o compromiso para registrar abonos parciales y ver la proyección.
+            </p>
+          </div>
+        ) : (
+          <ul className="grid gap-3 xl:grid-cols-2">
+            {filtered.map((debt) => {
+              const paid = getDebtPaidAmount(debt);
+              const remaining = getDebtRemainingAmount(debt);
+              const pct = progressPercent(paid, debt.totalAmount);
+              const directionMeta = DIRECTION_META[debt.direction];
+              const statusMeta = STATUS_META[debt.status];
+              const linkedAccount = accountName(debt.accountId);
+              const isPaying = payingId === debt.id;
+              const isExpanded = expandedId === debt.id;
+              const isConfirmingDelete = confirmDeleteId === debt.id;
 
-                {dueLabel && (
-                  <p className="inline-flex items-center gap-1 text-[0.68rem] font-semibold text-muted">
-                    <Icon name="calendar" size={11} />
-                    Vence {dueLabel}
-                  </p>
-                )}
-
-                <div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="text-base font-bold tabular-nums text-ink">
-                      {moneyWithCurrency(debt.totalAmount, debt.currency ?? 'ARS')}
-                    </p>
-                    {(debt.currency ?? 'ARS') === 'USD' && (
-                      <p className="text-[0.65rem] font-semibold tabular-nums text-muted">
-                        ≈ {money(toArs(debt.totalAmount, 'USD', usdRate ?? undefined))}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-surface-3">
-                    <div
-                      className={`h-full rounded-full transition-[width] ${settled ? 'bg-low' : 'bg-accent'}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[0.68rem]">
-                    <span className="text-muted">
-                      Pagado:{' '}
-                      <span className="font-semibold tabular-nums text-ink">
-                        {moneyWithCurrency(debt.paidAmount, debt.currency ?? 'ARS')}
-                      </span>
-                    </span>
-                    <span className="text-muted">
-                      {settled ? 'Sin saldo' : 'Resta pagar:'}{' '}
-                      <span
-                        className={`font-bold tabular-nums ${settled ? 'text-low' : 'text-danger'}`}
-                      >
-                        {moneyWithCurrency(remaining, debt.currency ?? 'ARS')}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-
-                {debt.notes && (
-                  <p className="text-[0.68rem] leading-snug text-muted line-clamp-2">
-                    {debt.notes}
-                  </p>
-                )}
-
-                {isPaying && !settled && (
-                  <div className="grid gap-2 rounded-xl border border-line bg-surface p-3">
-                    <div className="grid gap-1">
-                      <label
-                        htmlFor={`debt-pay-amount-${debt.id}`}
-                        className="text-[0.62rem] font-bold uppercase tracking-wider text-muted"
-                      >
-                        Monto a abonar
-                      </label>
-                      <input
-                        id={`debt-pay-amount-${debt.id}`}
-                        type="text"
-                        inputMode="decimal"
-                        value={payAmount}
-                        onChange={(event) => setPayAmount(event.target.value)}
-                        className={SMALL_INPUT_CLASS}
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[0.62rem] text-muted">
-                        <span>
-                          Saldo restante:{' '}
-                          <span className="font-bold tabular-nums text-ink">
-                            {moneyWithCurrency(remaining, debt.currency ?? 'ARS')}
+              return (
+                <li
+                  key={debt.id}
+                  className="rounded-2xl border border-line bg-surface-2/20 p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-bold text-ink">{debt.title}</h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className={`${CHIP_CLASS} ${directionMeta.chip}`}>
+                          <Icon name={directionMeta.icon} size={11} />
+                          {directionMeta.short}
+                        </span>
+                        <span className={`${CHIP_CLASS} ${statusMeta.chip}`}>{statusMeta.label}</span>
+                        <span className={`${CHIP_CLASS} bg-surface-3 text-muted`}>
+                          <Icon name="calendar" size={11} />
+                          {formatMonthLabel(debt.targetMonth)}
+                        </span>
+                        {debt.monthlyInstallment != null && debt.monthlyInstallment > 0 && (
+                          <span className={`${CHIP_CLASS} bg-surface-3 text-muted`}>
+                            Cuota {money(debt.monthlyInstallment)}
                           </span>
-                        </span>
-                        <span>Monto en {debt.currency === 'USD' ? 'US$' : '$'}</span>
+                        )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => fillHalf(debt)}
-                          className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full border border-line bg-surface-2 px-2.5 text-[0.65rem] font-bold text-ink transition-colors hover:border-accent hover:text-accent-ink"
-                        >
-                          50% mitad
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => fillRemaining(debt)}
-                          className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full border border-line bg-surface-2 px-2.5 text-[0.65rem] font-bold text-ink transition-colors hover:border-accent hover:text-accent-ink"
-                        >
-                          Saldar resto
-                        </button>
-                        <span className="text-[0.62rem] text-muted">
-                          {debt.currency === 'USD'
-                            ? 'Si la cuenta es en pesos, se convierte con la cotización.'
-                            : 'Se debita en la moneda de la cuenta.'}
-                        </span>
-                      </div>
-                      {(() => {
-                        const parsedPreview = parsePrice(payAmount);
-                        const debtCurrency = debt.currency ?? 'ARS';
-                        const accountCurrency = payAccount?.currency ?? 'ARS';
-                        if (
-                          !payAccount ||
-                          debtCurrency === accountCurrency ||
-                          !Number.isFinite(parsedPreview) ||
-                          parsedPreview <= 0
-                        ) {
-                          return null;
-                        }
-                        const converted = convertCurrency(
-                          parsedPreview,
-                          debtCurrency,
-                          accountCurrency,
-                          usdRate ?? undefined,
-                        );
-                        if (!Number.isFinite(converted) || converted <= 0) return null;
-                        return (
-                          <p className="text-[0.62rem] font-semibold text-muted">
-                            ≈ {moneyWithCurrency(converted, accountCurrency)} en{' '}
-                            {payAccount.name}
-                          </p>
-                        );
-                      })()}
                     </div>
-
-                    <div className="grid gap-1">
-                      <label
-                        htmlFor={`debt-pay-account-${debt.id}`}
-                        className="text-[0.62rem] font-bold uppercase tracking-wider text-muted"
-                      >
-                        Cuenta de origen
-                      </label>
-                      <select
-                        id={`debt-pay-account-${debt.id}`}
-                        value={payAccountId}
-                        onChange={(event) => setPayAccountId(event.target.value)}
-                        className={SMALL_INPUT_CLASS}
-                      >
-                        <option value="">Sin cuenta — sólo descontar deuda</option>
-                        {accounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.name} ·{' '}
-                            {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {payError && (
-                      <p role="alert" className="text-[0.68rem] font-semibold text-danger">
-                        {payError}
+                    <div className="shrink-0 text-right">
+                      <p className="text-[0.62rem] font-bold uppercase tracking-wider text-muted">
+                        {debt.direction === 'owed_by_me' ? 'Saldo' : 'A cobrar'}
                       </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handlePayment(debt)}
-                        className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-accent px-3 text-[0.7rem] font-bold text-accent-on transition-opacity hover:opacity-90"
+                      <p
+                        className={`text-base font-bold tabular-nums ${
+                          remaining > 0 ? 'text-ink' : 'text-muted line-through'
+                        }`}
                       >
-                        <Icon name="check" size={12} />
-                        Confirmar abono
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPayingId(null)}
-                        className="inline-flex min-h-[36px] cursor-pointer items-center rounded-lg border border-line px-3 text-[0.7rem] font-bold text-muted transition-colors hover:text-ink"
-                      >
-                        Cancelar
-                      </button>
+                        {money(remaining)}
+                      </p>
                     </div>
                   </div>
-                )}
 
-                <div className="mt-auto flex flex-wrap items-center gap-1.5">
-                  {settled ? (
-                    <span className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-low-soft px-3 text-[0.7rem] font-bold text-low">
-                      <Icon name="check" size={12} />
-                      Saldada
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openPayment(debt)}
-                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-ink px-3 text-[0.7rem] font-bold text-surface transition-opacity hover:opacity-90"
-                    >
-                      <Icon name="wallet" size={12} />
-                      Registrar pago / abono
-                    </button>
+                  <div className="mt-3">
+                    <div className="flex items-center justify-between text-[0.65rem] font-semibold text-muted">
+                      <span>Abonado {money(paid)}</span>
+                      <span>{Math.round(pct)}%</span>
+                    </div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-3">
+                      <div
+                        className={`h-full rounded-full ${
+                          remaining <= 0 ? 'bg-accent' : 'bg-medium'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[0.65rem] text-muted">
+                      <span>Total {money(debt.totalAmount)}</span>
+                      <span>{linkedAccount ? `Cuenta: ${linkedAccount}` : 'Sin cuenta vinculada'}</span>
+                    </div>
+                  </div>
+
+                  {debt.notes && (
+                    <p className="mt-2 rounded-lg bg-surface-2/60 px-2.5 py-1.5 text-[0.7rem] text-muted">
+                      {debt.notes}
+                    </p>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => openEdit(debt)}
-                    aria-label={`Editar ${debt.title}`}
-                    className="inline-flex min-h-[36px] w-9 cursor-pointer items-center justify-center rounded-lg border border-line text-muted transition-colors hover:text-ink"
-                  >
-                    <Icon name="edit" size={13} />
-                  </button>
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line/60 pt-2">
+                    {remaining > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => (isPaying ? closePayment() : openPayment(debt))}
+                        className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-accent-soft px-2.5 text-[0.68rem] font-bold text-accent-ink transition-colors hover:bg-accent hover:text-accent-on"
+                      >
+                        <Icon name="wallet" size={12} />
+                        {isPaying ? 'Cancelar abono' : 'Registrar abono'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : debt.id)}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[0.68rem] font-bold text-muted transition-colors hover:text-ink"
+                    >
+                      <Icon name="history" size={12} />
+                      {isExpanded ? 'Ocultar pagos' : `Pagos (${debt.payments.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(debt)}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[0.68rem] font-bold text-muted transition-colors hover:text-ink"
+                    >
+                      <Icon name="edit" size={12} />
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : debt.id)}
+                      className={`ml-auto inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[0.68rem] font-bold transition-colors ${
+                        isConfirmingDelete
+                          ? 'bg-danger text-white'
+                          : 'text-muted hover:bg-danger-soft hover:text-danger'
+                      }`}
+                    >
+                      <Icon name={isConfirmingDelete ? 'check' : 'delete'} size={12} />
+                      {isConfirmingDelete ? 'Confirmar' : 'Eliminar'}
+                    </button>
+                    {isConfirmingDelete && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(debt)}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-danger/40 px-2.5 text-[0.66rem] font-bold text-danger"
+                      >
+                        Sí, borrar
+                      </button>
+                    )}
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(debt.id)}
-                    aria-label={
-                      confirmDeleteId === debt.id
-                        ? `Confirmar eliminación de ${debt.title}`
-                        : `Eliminar ${debt.title}`
-                    }
-                    className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[0.7rem] font-semibold transition-colors ${
-                      confirmDeleteId === debt.id
-                        ? 'border-danger/40 bg-danger-soft text-danger'
-                        : 'border-line text-muted hover:text-danger'
+                  {isPaying && (
+                    <form
+                      onSubmit={(event) => handlePayment(event, debt)}
+                      className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3"
+                    >
+                      <p className="text-[0.7rem] font-bold text-ink">
+                        Abono para {debt.title} · saldo {money(remaining)}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="grid gap-1">
+                          <label className={LABEL_CLASS} htmlFor={`pay-amount-${debt.id}`}>
+                            Monto
+                          </label>
+                          <input
+                            id={`pay-amount-${debt.id}`}
+                            type="text"
+                            inputMode="decimal"
+                            value={payAmount}
+                            onChange={(event) => setPayAmount(event.target.value)}
+                            placeholder={String(remaining)}
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                        <div className="grid gap-1">
+                          <label className={LABEL_CLASS} htmlFor={`pay-date-${debt.id}`}>
+                            Fecha
+                          </label>
+                          <input
+                            id={`pay-date-${debt.id}`}
+                            type="date"
+                            value={payDate}
+                            onChange={(event) => setPayDate(event.target.value)}
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                        <div className="grid gap-1">
+                          <label className={LABEL_CLASS} htmlFor={`pay-account-${debt.id}`}>
+                            Cuenta (opcional)
+                          </label>
+                          <select
+                            id={`pay-account-${debt.id}`}
+                            value={payAccountId}
+                            onChange={(event) => setPayAccountId(event.target.value)}
+                            className={INPUT_CLASS}
+                          >
+                            <option value="">Sin movimiento de cuenta</option>
+                            {accounts.map((account) => (
+                              <option key={account.id} value={account.id}>
+                                {account.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid gap-1">
+                          <label className={LABEL_CLASS} htmlFor={`pay-note-${debt.id}`}>
+                            Nota (opcional)
+                          </label>
+                          <input
+                            id={`pay-note-${debt.id}`}
+                            type="text"
+                            value={payNote}
+                            onChange={(event) => setPayNote(event.target.value)}
+                            placeholder="Ej. transferencia, efectivo..."
+                            maxLength={200}
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                      </div>
+                      {payError && (
+                        <p role="alert" className="text-xs font-semibold text-danger">
+                          {payError}
+                        </p>
+                      )}
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-bold text-accent-on transition-colors hover:bg-accent-ink"
+                        >
+                          <Icon name="check" size={13} />
+                          Registrar abono
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isExpanded && (
+                    <div className="mt-3 rounded-xl border border-line bg-surface p-3">
+                      <p className={`${LABEL_CLASS} mb-1`}>Historial de pagos</p>
+                      {debt.payments.length === 0 ? (
+                        <p className="text-[0.7rem] text-muted">Todavía no hay abonos registrados.</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {[...debt.payments]
+                            .sort((a, b) => b.date.localeCompare(a.date))
+                            .map((payment) => (
+                              <li
+                                key={payment.id}
+                                className="flex items-start justify-between gap-2 rounded-lg bg-surface-2/50 px-2.5 py-1.5"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[0.7rem] font-bold text-ink">
+                                    {money(payment.amount)}
+                                  </p>
+                                  <p className="text-[0.62rem] text-muted">
+                                    {formatDateLabel(payment.date)}
+                                    {payment.accountId
+                                      ? ` · ${accountName(payment.accountId) ?? 'Cuenta'}`
+                                      : ''}
+                                    {payment.note ? ` · ${payment.note}` : ''}
+                                  </p>
+                                </div>
+                              </li>
+                            ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {/* PROYECCIÓN */}
+        <div className="rounded-2xl border border-line bg-surface-2/20 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink">Proyección de deudas</h3>
+              <p className="text-[0.7rem] text-muted">
+                Compromiso estimado por mes según cuotas y meses objetivo. Compatible con el flujo de
+                caja.
+              </p>
+            </div>
+            <span className={`${CHIP_CLASS} bg-surface-3 text-muted`}>
+              Próximos {projection.length} meses
+            </span>
+          </div>
+
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="text-[0.62rem] uppercase tracking-wider text-muted">
+                  <th className="py-1.5 pr-3 font-bold">Mes</th>
+                  <th className="py-1.5 pr-3 text-right font-bold">Compromiso</th>
+                  <th className="py-1.5 pr-3 text-right font-bold">Cobros</th>
+                  <th className="py-1.5 pr-3 text-right font-bold">Neto</th>
+                  <th className="py-1.5 text-right font-bold">Pendiente</th>
+                </tr>
+              </thead>
+              <tbody>
+                {projection.map((month: DebtCashflowMonth, index) => (
+                  <tr
+                    key={month.month}
+                    className={`border-t border-line/60 ${
+                      index === 0 ? 'bg-accent-soft/40 font-semibold text-ink' : 'text-muted'
                     }`}
                   >
-                    <Icon name="delete" size={13} />
-                    {confirmDeleteId === debt.id ? 'Confirmar' : ''}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
+                    <td className="py-1.5 pr-3">
+                      {formatMonthLabel(month.month)}
+                      {index === 0 ? ' · mes actual' : ''}
+                    </td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{money(month.outflow)}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{money(month.inflow)}</td>
+                    <td
+                      className={`py-1.5 pr-3 text-right tabular-nums ${
+                        month.net < 0 ? 'text-danger' : 'text-accent-ink'
+                      }`}
+                    >
+                      {money(month.net)}
+                    </td>
+                    <td className="py-1.5 text-right tabular-nums">{money(month.pending)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {totals.payable > 0 && (
+            <p className="mt-3 text-[0.7rem] text-muted">
+              Saldo pendiente total por pagar: <strong className="text-ink">{money(totals.payable)}</strong>
+              {' · '}Compromiso mensual estimado:{' '}
+              <strong className="text-ink">
+                {money(
+                  Math.max(
+                    ...projection.map((month) => month.outflow),
+                    0,
+                  ),
+                )}
+              </strong>
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
+
+export default DebtsSection;
