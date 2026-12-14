@@ -243,6 +243,16 @@ const GrocerySection = dynamic(
   },
 );
 
+const NutritionSection = dynamic(
+  () => import('./NutritionSection').then((mod) => mod.NutritionSection),
+  {
+    loading: () => (
+      <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando Alimento y Nutrición...</p>
+    ),
+    ssr: false,
+  },
+);
+
 const PURCHASE_VIEWS: readonly View[] = ['list', 'wishlist', 'moodboard', 'dashboard', 'history'];
 
 function ModuleHeader({
@@ -594,6 +604,17 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <HealthSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'nutrition' && (
+          <ErrorBoundary key="nutrition" label="Alimento y Nutrición">
+            <ModuleHeader
+              title="Alimento y Nutrición"
+              subtitle="Diario de comidas, recetario propio y planificador semanal con faltantes de despensa."
+              onBack={() => setView('home')}
+            />
+            <NutritionSection />
           </ErrorBoundary>
         )}
       </main>

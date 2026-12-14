@@ -1254,6 +1254,15 @@ export function Home() {
             <span>Agenda</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setView('nutrition')}
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-xs font-bold text-ink shadow-sm transition-colors hover:border-line-strong hover:bg-surface-2"
+          >
+            <Icon name="chart" size={14} className="text-accent-ink" />
+            <span>Nutrición</span>
+          </button>
+
           <div className="rounded-2xl border border-line bg-surface px-4 py-2.5 shadow-sm">
             <div className="flex items-center justify-between gap-4">
               <span className="text-[0.68rem] font-bold uppercase tracking-wider text-muted">

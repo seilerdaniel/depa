@@ -175,6 +175,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         run: navigate('salud'),
       },
       {
+        id: 'view-nutrition',
+        label: 'Alimento y Nutrición',
+        group: 'Navegación',
+        icon: 'chart',
+        keywords: 'nutricion comidas recetas planificador despensa ingredientes',
+        run: navigate('nutrition'),
+      },
+      {
         id: 'action-expense',
         label: '+ Gasto rápido',
         group: 'Acciones',

@@ -19,6 +19,7 @@ export type View =
   | 'estudios'
   | 'proyectos'
   | 'salud'
+  | 'nutrition'
   | 'history';
 
 export type ViewMode = 'grid' | 'table' | 'list';
@@ -581,3 +582,12 @@ export type {
 } from './calendarAgenda';
 
 export type AgendaViewId = 'agenda';
+
+export type {
+  MealSlot,
+  RecipeIngredient,
+  RecipeItem,
+  MealLogEntry,
+  WeeklyMealPlanSlot,
+  MissingIngredientItem,
+} from './nutrition';
