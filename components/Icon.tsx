@@ -9,7 +9,14 @@ interface IconProps {
   label?: string;
 }
 
+const ICON_ALIASES: Record<string, string> = {
+  notes: 'edit',
+  activity: 'chart',
+};
+
 export function Icon({ name, size = 16, className, label }: IconProps) {
+  const resolvedName = ICON_ALIASES[name] ?? name;
+
   return (
     <svg
       width={size}
@@ -19,8 +26,7 @@ export function Icon({ name, size = 16, className, label }: IconProps) {
       aria-label={label}
       role={label ? 'img' : undefined}
     >
-      {/* Usamos una ruta absoluta para que funcione desde cualquier nivel de anidación */}
-      <use href={`/icons.svg#icon-${name}`} />
+      <use href={`/icons.svg#icon-${resolvedName}`} />
     </svg>
   );
 }

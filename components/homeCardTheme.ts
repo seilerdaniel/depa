@@ -58,6 +58,62 @@ export const ACCENT_THEMES: Record<CardAccentColor, AccentTheme> = {
     text: 'text-ink-soft',
     onSwatch: 'text-ink-soft',
   },
+  indigo: {
+    tile: 'bg-indigo-500 text-white',
+    glow: 'bg-indigo-500/15',
+    soft: 'bg-indigo-500/10',
+    border: 'border-indigo-500/30',
+    text: 'text-indigo-600 dark:text-indigo-400',
+    onSwatch: 'text-white',
+  },
+  emerald: {
+    tile: 'bg-emerald-500 text-white',
+    glow: 'bg-emerald-500/15',
+    soft: 'bg-emerald-500/10',
+    border: 'border-emerald-500/30',
+    text: 'text-emerald-600 dark:text-emerald-400',
+    onSwatch: 'text-white',
+  },
+  amber: {
+    tile: 'bg-amber-500 text-white',
+    glow: 'bg-amber-500/15',
+    soft: 'bg-amber-500/10',
+    border: 'border-amber-500/30',
+    text: 'text-amber-600 dark:text-amber-400',
+    onSwatch: 'text-white',
+  },
+  rose: {
+    tile: 'bg-rose-500 text-white',
+    glow: 'bg-rose-500/15',
+    soft: 'bg-rose-500/10',
+    border: 'border-rose-500/30',
+    text: 'text-rose-600 dark:text-rose-400',
+    onSwatch: 'text-white',
+  },
+  sky: {
+    tile: 'bg-sky-500 text-white',
+    glow: 'bg-sky-500/15',
+    soft: 'bg-sky-500/10',
+    border: 'border-sky-500/30',
+    text: 'text-sky-600 dark:text-sky-400',
+    onSwatch: 'text-white',
+  },
+  violet: {
+    tile: 'bg-violet-500 text-white',
+    glow: 'bg-violet-500/15',
+    soft: 'bg-violet-500/10',
+    border: 'border-violet-500/30',
+    text: 'text-violet-600 dark:text-violet-400',
+    onSwatch: 'text-white',
+  },
+  slate: {
+    tile: 'bg-slate-500 text-white',
+    glow: 'bg-slate-500/15',
+    soft: 'bg-slate-500/10',
+    border: 'border-slate-500/30',
+    text: 'text-slate-600 dark:text-slate-400',
+    onSwatch: 'text-white',
+  },
 };
 
 export const SURFACE_THEMES: Record<CardSurfaceStyle, string> = {
@@ -82,6 +138,13 @@ export const ACCENT_HOVER_BORDER: Record<CardAccentColor, string> = {
   low: 'hover:border-low/40',
   urgent: 'hover:border-urgent/40',
   neutral: 'hover:border-line-strong',
+  indigo: 'hover:border-indigo-500/50',
+  emerald: 'hover:border-emerald-500/50',
+  amber: 'hover:border-amber-500/50',
+  rose: 'hover:border-rose-500/50',
+  sky: 'hover:border-sky-500/50',
+  violet: 'hover:border-violet-500/50',
+  slate: 'hover:border-slate-500/50',
 };
 
 export const LAYOUT_GRID: Record<'cards-lg' | 'cards-sm' | 'list', string> = {

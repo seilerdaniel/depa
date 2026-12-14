@@ -75,6 +75,8 @@ import {
 } from '@/lib/homeCare';
 import type {
   Account,
+  CalendarEventItem,
+  CalendarOverlaySettings,
   Currency,
   Debt,
   EffortLevel,
@@ -117,6 +119,15 @@ import {
   runAutoBackup,
   MIN_BACKUP_INTERVAL_MS,
 } from '@/lib/autoBackup';
+import {
+  DEFAULT_CALENDAR_OVERLAYS,
+  loadCalendarEvents,
+  loadCalendarOverlays,
+  normalizeCalendarEventsList,
+  normalizeOverlaySettings,
+  saveCalendarEvents,
+  saveCalendarOverlays,
+} from '@/lib/calendarAgenda';
 import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
 import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
 import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
@@ -175,6 +186,8 @@ interface AppState {
   debts: Debt[];
   pantryItems: PantryItem[];
   groceryReceipts: GroceryReceipt[];
+  calendarEvents: CalendarEventItem[];
+  calendarOverlays: CalendarOverlaySettings;
   view: View;
   ready: boolean;
   editingItem: Item | null;
@@ -578,6 +591,8 @@ const initialState: AppState = {
   debts: [],
   pantryItems: [],
   groceryReceipts: [],
+  calendarEvents: [],
+  calendarOverlays: { ...DEFAULT_CALENDAR_OVERLAYS },
   view: 'home',
   ready: false,
   editingItem: null,
@@ -619,6 +634,8 @@ export interface BackupModulesData {
     spaces?: HomeSpace[];
     maintenance?: HomeMaintenanceTask[];
   };
+  calendarEvents?: CalendarEventItem[];
+  calendarOverlays?: CalendarOverlaySettings;
 }
 
 export interface BackupExportData extends BackupModulesData {
@@ -666,7 +683,6 @@ export interface DataValue {
   importData: (file: File) => void;
   triggerManualLocalBackup: () => Promise<boolean>;
   restoreLocalBackup: (fileName: string) => Promise<boolean>;
-  // Módulos estilo de vida (Tasks, Habits, Pantry/Grocery)
   tasks: TaskItem[];
   taskLists: TaskList[];
   habits: HabitItem[];
@@ -735,7 +751,6 @@ export interface UIValue {
   setCategoryManagerOpen: (open: boolean) => void;
   isSettingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
-  /** Acción rápida solicitada desde fuera de Inicio (ej. la Paleta de Comandos). */
   quickAction: QuickAction | null;
   requestQuickAction: (action: QuickAction) => void;
   clearQuickAction: () => void;
@@ -752,9 +767,6 @@ export interface ToastValue {
   announce: (msg: string) => void;
 }
 
-// ==========================================
-// TIPOS DE CONTEXTO PARA TAREAS, HÁBITOS Y DESPENSA
-// ==========================================
 export interface TasksContextValue {
   taskLists: TaskList[];
   tasks: TaskItem[];
@@ -879,10 +891,8 @@ const ProjectsContext = createContext<ProjectsContextValue | null>(null);
 const HealthContext = createContext<HealthContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
-  // Finanzas disponibles porque este provider se monta dentro de FinanceContext.
   const { addTransaction } = useFinance();
 
-  // --- TAREAS ---
   const [tasksState, setTasksState] = useState<{
     taskLists: TaskList[];
     tasks: TaskItem[];
@@ -1092,7 +1102,6 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     ],
   );
 
-  // --- HÁBITOS ---
   const [habits, setHabits] = useState<HabitItem[]>(() => {
     const saved = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
     return Array.isArray(saved) ? saved : [];
@@ -1165,7 +1174,6 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     [habits, addHabit, updateHabit, deleteHabit, toggleHabitDate, toggleHabitArchived],
   );
 
-  // --- DESPENSA / SÚPER ---
   const [groceryState, setGroceryState] = useState<{
     pantryItems: PantryItem[];
     groceryReceipts: GroceryReceipt[];
@@ -1446,7 +1454,6 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     ],
   );
 
-  // --- ESTUDIOS ---
   const [studies, setStudies] = useState<StudyItem[]>(() => {
     const saved = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
     return Array.isArray(saved) ? saved : [];
@@ -1530,7 +1537,6 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     [studies, isStudiesLoading, addStudy, updateStudy, deleteStudy],
   );
 
-  // --- PROYECTOS PERSONALES ---
   const [projects, setProjects] = useState<PersonalProject[]>(() => {
     const saved = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
     return Array.isArray(saved) ? saved : [];
@@ -1677,7 +1683,6 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     ],
   );
 
-  // --- SALUD Y BIENESTAR ---
   const [healthData, setHealthData] = useState<HealthData>(() => {
     const saved = readJson<HealthData>(EXTRA_KEYS.HEALTH, { meals: [], logs: [], records: [] });
     return {
@@ -1923,9 +1928,6 @@ export function useHealth(): HealthContextValue {
   return ctx;
 }
 
-// ==========================================
-// ENTRENAMIENTO EN CASA: TIPOS Y CONTEXTO
-// ==========================================
 export interface NewRoutineInput {
   name: string;
   focus: WorkoutFocus;
@@ -1965,9 +1967,6 @@ const UIContext = createContext<UIValue | null>(null);
 const ToastContext = createContext<ToastValue | null>(null);
 const WorkoutContext = createContext<WorkoutContextValue | null>(null);
 
-// ==========================================
-// HOOKS
-// ==========================================
 export const useData = (): DataValue => {
   const ctx = useContext(DataContext);
   if (!ctx) throw new Error('useData must be used within AppProvider');
@@ -2020,9 +2019,6 @@ export function usePurchasePayment(item: Pick<Item, 'id' | 'bought'>): string | 
   }, [item.bought, item.id, transactions, accounts]);
 }
 
-// ==========================================
-// COMPONENTE PROVIDER
-// ==========================================
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
@@ -2057,7 +2053,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Lectura post-mount para no romper la hidratación.
   useEffect(() => {
     setLastBackupAt(readLastBackupAt());
   }, []);
@@ -2089,9 +2084,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // ==========================================
-  // UI / TOAST
-  // ==========================================
   const announce = useCallback((message: string) => {
     if (announceTimer.current) window.clearTimeout(announceTimer.current);
     const el = document.getElementById('sr-status');
@@ -2121,9 +2113,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [hideToast],
   );
 
-  // ==========================================
-  // RESPALDO AUTOMÁTICO LOCAL
-  // ==========================================
   const buildBackupPayload = useCallback(async (): Promise<BackupExportData> => {
     const snapshot = stateRef.current;
     const items = await Promise.all(
@@ -2181,6 +2170,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         spaces: loadHomeSpaces(),
         maintenance: loadHomeMaintenance(),
       },
+      calendarEvents: loadCalendarEvents(),
+      calendarOverlays: loadCalendarOverlays(),
       ...(notesData.length > 0 ? { notes: notesData } : {}),
       studies: Array.isArray(studies) ? studies : [],
       personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
@@ -2204,9 +2195,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [buildBackupPayload]);
 
-  // ==========================================
-  // CARGA Y PERSISTENCIA (SQLITE + WORKOUT)
-  // ==========================================
   useEffect(() => {
     let mounted = true;
 
@@ -2276,6 +2264,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           debts,
           pantryItems: [],
           groceryReceipts: [],
+          calendarEvents: loadCalendarEvents(),
+          calendarOverlays: loadCalendarOverlays(),
           view: 'home',
         },
       });
@@ -2338,7 +2328,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ]).catch(console.warn);
   }, [routines, sessions, isWorkoutLoading]);
 
-  // Respaldo automático de arranque: 3s
   useEffect(() => {
     if (!state.ready || autoBackupStarted.current) return;
     if (!isTauri()) {
@@ -2352,7 +2341,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [state.ready, silentAutoBackup]);
 
-  // Respaldo con debounce: 15s
   useEffect(() => {
     if (!state.ready || !isTauri()) return;
     if (!autoBackupHydrated.current) {
@@ -2377,7 +2365,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     silentAutoBackup,
   ]);
 
-  // Debounce de Prefs
   useEffect(() => {
     if (!state.ready) return;
     prefsPending.current = state.prefs;
@@ -2397,7 +2384,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [state.prefs, state.ready]);
 
-  // Flush al cerrar / ocultar ventana
   useEffect(() => {
     const flush = () => {
       if (prefsPending.current) {
@@ -2416,9 +2402,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // ==========================================
-  // TEMA (MODO OSCURO)
-  // ==========================================
   useEffect(() => {
     const root = document.documentElement;
     const apply = () => {
@@ -2436,9 +2419,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [theme]);
 
-  // ==========================================
-  // SERVICE WORKER (Web)
-  // ==========================================
   useEffect(() => {
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) return;
     if (!('serviceWorker' in navigator)) return;
@@ -2451,9 +2431,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('load', register);
   }, []);
 
-  // ==========================================
-  // ACCIONES DE DATOS
-  // ==========================================
   const addItem = useCallback<DataValue['addItem']>(
     (draft) => {
       const item: Item = { ...draft, id: createId(), createdAt: Date.now(), bought: false };
@@ -2691,9 +2668,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // ==========================================
-  // ACCIONES DE FINANZAS
-  // ==========================================
   const addAccount = useCallback<FinanceValue['addAccount']>(
     (draft) => {
       const name = normalizeLabel(draft.name, 60);
@@ -2924,9 +2898,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [announce, showToast],
   );
 
-  // ==========================================
-  // METAS DE AHORRO
-  // ==========================================
   const addSavingsGoal = useCallback<FinanceValue['addSavingsGoal']>(
     (draft) => {
       const name = normalizeLabel(draft.name, 60);
@@ -3057,9 +3028,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [announce, showToast],
   );
 
-  // ==========================================
-  // GASTOS FIJOS Y SERVICIOS DEL HOGAR
-  // ==========================================
   const addRecurringExpense = useCallback<FinanceValue['addRecurringExpense']>(
     (draft) => {
       const name = normalizeLabel(draft.name, 60);
@@ -3168,9 +3136,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [announce, showToast],
   );
 
-  // ==========================================
-  // DEUDAS Y COMPROMISOS
-  // ==========================================
   const addDebt = useCallback<FinanceValue['addDebt']>(
     (draft) => {
       const debt = normalizeDebt({ ...draft, id: createId(), createdAt: Date.now() });
@@ -3275,9 +3240,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [announce, showToast],
   );
 
-  // ==========================================
-  // ACCIONES DE ENTRENAMIENTO EN CASA
-  // ==========================================
   const addRoutine = useCallback<WorkoutContextValue['addRoutine']>(
     (input) => {
       const cleanName = input.name.trim();
@@ -3480,9 +3442,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [routines, addSession],
   );
 
-  // ==========================================
-  // BACKUP (EXPORTAR / IMPORTAR)
-  // ==========================================
   const exportData = useCallback<DataValue['exportData']>(() => {
     void (async () => {
       const data = await buildBackupPayload();
@@ -3640,6 +3599,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        const nextCalendarEvents =
+          parsed.calendarEvents !== undefined
+            ? normalizeCalendarEventsList(parsed.calendarEvents)
+            : loadCalendarEvents();
+        const nextCalendarOverlays =
+          parsed.calendarOverlays !== undefined
+            ? normalizeOverlaySettings(parsed.calendarOverlays)
+            : loadCalendarOverlays();
+
+        if (parsed.calendarEvents !== undefined) {
+          saveCalendarEvents(nextCalendarEvents);
+        }
+        if (parsed.calendarOverlays !== undefined) {
+          saveCalendarOverlays(nextCalendarOverlays);
+        }
+
         if (parsed.workout && typeof parsed.workout === 'object') {
           if (Array.isArray(parsed.workout.routines)) {
             setRoutines(parsed.workout.routines);
@@ -3675,6 +3650,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             debts: validDebts,
             pantryItems: stateRef.current.pantryItems,
             groceryReceipts: stateRef.current.groceryReceipts,
+            calendarEvents: nextCalendarEvents,
+            calendarOverlays: nextCalendarOverlays,
             view: 'list',
           },
         });
@@ -3765,9 +3742,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [importPayload, showToast],
   );
 
-  // ==========================================
-  // VALORES DE CONTEXTOS
-  // ==========================================
   const toastValue = useMemo<ToastValue>(
     () => ({ toast, showToast, hideToast, announce }),
     [toast, showToast, hideToast, announce],
@@ -3852,9 +3826,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       importData,
       triggerManualLocalBackup,
       restoreLocalBackup,
-      // Módulos estilo de vida: estado gestionado por LifestyleModulesProvider (localStorage)
-      // Se exponen aquí para tipado; componentes dentro de LifestyleModulesProvider
-      // deben usar useTasks(), useHabits(), useGrocery() para datos reactivos
       tasks: [],
       taskLists: [],
       habits: [],

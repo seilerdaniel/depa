@@ -14,6 +14,7 @@ export type View =
   | 'hogar'
   | 'tareas'
   | 'habitos'
+  | 'agenda'
   | 'entrenamiento'
   | 'estudios'
   | 'proyectos'
@@ -38,10 +39,31 @@ export type HomeModuleId =
   | 'entrenamiento'
   | 'estudios'
   | 'proyectos'
-  | 'salud';
+  | 'salud'
+  | 'agenda';
 
-export type CardAccentColor = 'accent' | 'high' | 'medium' | 'low' | 'urgent' | 'neutral';
-export type CardSurfaceStyle = 'default' | 'bordered' | 'tinted' | 'outlined' | 'elevated' | 'minimal';
+export type CardAccentColor =
+  | 'accent'
+  | 'high'
+  | 'medium'
+  | 'low'
+  | 'urgent'
+  | 'neutral'
+  | 'indigo'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'sky'
+  | 'violet'
+  | 'slate';
+
+export type CardSurfaceStyle =
+  | 'default'
+  | 'bordered'
+  | 'tinted'
+  | 'outlined'
+  | 'elevated'
+  | 'minimal';
 
 export type NoteColorId = 'default' | 'mint' | 'amber' | 'coral' | 'sky' | 'lavender';
 
@@ -548,3 +570,14 @@ export interface WorkoutSession {
   exercises: WorkoutExerciseLog[];
   createdAt: number;
 }
+
+export type {
+  CalendarEventCategory,
+  CalendarEventItem,
+  CalendarOverlayCandidate,
+  CalendarOverlaySettings,
+  CalendarOverlaySource,
+  CalendarDisplayEntry,
+} from './calendarAgenda';
+
+export type AgendaViewId = 'agenda';

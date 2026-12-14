@@ -38,6 +38,13 @@ const SWATCH: Record<CardAccentColor, string> = {
   low: 'bg-low',
   urgent: 'bg-urgent',
   neutral: 'bg-surface-3 border border-line-strong',
+  indigo: 'bg-indigo-500',
+  emerald: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  rose: 'bg-rose-500',
+  sky: 'bg-sky-500',
+  violet: 'bg-violet-500',
+  slate: 'bg-slate-500',
 };
 
 const FOCUSABLE =

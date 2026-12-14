@@ -1,9 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { AppProvider, useData, useUI } from '@/state/AppProvider';
+import { AppProvider, useData, useFinance, useTasks, useUI } from '@/state/AppProvider';
 import type { View } from '@/lib/types';
+import { CalendarSection } from '@/components/CalendarSection';
+import {
+  toIsoDateLocal,
+  type CalendarOverlayCandidate,
+} from '@/lib/calendarAgenda';
 import { Header } from './Header';
 import { PurchasesPanel } from './PurchasesPanel';
 import { ItemForm } from './ItemForm';
@@ -19,6 +24,136 @@ import { TasksSection } from './TasksSection';
 import { HabitsSection } from './HabitsSection';
 import { CommandPalette } from './CommandPalette';
 import { Icon } from './Icon';
+
+function toMonthDayIso(
+  dayOfMonth?: number | null,
+  referenceIso: string = toIsoDateLocal(),
+): string | null {
+  if (!dayOfMonth || dayOfMonth < 1 || dayOfMonth > 31) return null;
+  const [yStr, mStr] = referenceIso.split('-');
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIdx)) return null;
+  const maxDay = new Date(year, monthIdx + 1, 0).getDate();
+  const clamped = Math.min(dayOfMonth, maxDay);
+  return toIsoDateLocal(new Date(year, monthIdx, clamped, 12, 0, 0, 0));
+}
+
+function AgendaSectionView() {
+  const { tasks } = useTasks();
+  const finance = useFinance();
+  const todayIso = useMemo(() => toIsoDateLocal(new Date()), []);
+
+  const overlayCandidates = useMemo<CalendarOverlayCandidate[]>(() => {
+    const list: CalendarOverlayCandidate[] = [];
+
+    // 1. Vencimientos de tareas
+    for (const t of tasks ?? []) {
+      if (!t.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) continue;
+      list.push({
+        id: `task_${t.id}`,
+        source: 'tasks',
+        title: t.title,
+        date: t.dueDate,
+        subtitle: t.completed ? 'Tarea completada' : 'Vencimiento de tarea',
+        done: Boolean(t.completed),
+      });
+    }
+
+    // 2. Servicios fijos / gastos recurrentes
+    for (const rec of finance.recurringExpenses ?? []) {
+      const iso = toMonthDayIso(rec.dueDay, todayIso);
+      if (!iso) continue;
+      const paidThisMonth =
+        typeof rec.lastPaidMonth === 'string' && rec.lastPaidMonth === todayIso.slice(0, 7);
+      list.push({
+        id: `rec_${rec.id}`,
+        source: 'recurring',
+        title: rec.name || 'Servicio recurrente',
+        date: iso,
+        subtitle: rec.category ? `Servicio fijo · ${rec.category}` : 'Servicio fijo / recurrente',
+        done: paidThisMonth,
+      });
+    }
+
+    // 3. Cierres y vencimientos de tarjetas de crédito
+    for (const acc of finance.accounts ?? []) {
+      if (acc.type !== 'tarjeta') continue;
+      const cardLabel = acc.name || 'Tarjeta';
+      const closeIso = toMonthDayIso(acc.closingDay, todayIso);
+      if (closeIso) {
+        list.push({
+          id: `card_close_${acc.id}`,
+          source: 'cards',
+          title: `Cierre ${cardLabel}`,
+          date: closeIso,
+          subtitle: 'Cierre de tarjeta',
+        });
+      }
+      const dueIso = toMonthDayIso(acc.dueDay, todayIso);
+      if (dueIso) {
+        list.push({
+          id: `card_due_${acc.id}`,
+          source: 'cards',
+          title: `Vencimiento ${cardLabel}`,
+          date: dueIso,
+          subtitle: 'Vencimiento de tarjeta',
+        });
+      }
+    }
+
+    // 4. Recordatorios de mantenimiento del hogar (si existen en localStorage)
+    if (typeof window !== 'undefined') {
+      try {
+        const rawHomeCare = window.localStorage.getItem('depa.homeCare.v1');
+        if (rawHomeCare) {
+          const parsed = JSON.parse(rawHomeCare) as {
+            maintenance?: Array<{
+              id?: string;
+              title?: string;
+              name?: string;
+              nextDueDate?: string;
+              dueDate?: string;
+              completed?: boolean;
+            }>;
+            reminders?: Array<{
+              id?: string;
+              title?: string;
+              name?: string;
+              nextDueDate?: string;
+              dueDate?: string;
+              completed?: boolean;
+            }>;
+          };
+          const items = parsed.maintenance ?? parsed.reminders ?? [];
+          for (let index = 0; index < items.length; index += 1) {
+            const rem = items[index];
+            const remDate = rem.nextDueDate || rem.dueDate;
+            if (!remDate || !/^\d{4}-\d{2}-\d{2}$/.test(remDate)) continue;
+            const remKey = (rem.id ?? rem.title ?? rem.name ?? 'recordatorio')
+              .trim()
+              .replace(/[^a-zA-Z0-9_-]+/g, '-')
+              .slice(0, 32) || 'recordatorio';
+            list.push({
+              id: `maint_${remKey}_${remDate}_${list.length}`,
+              source: 'maintenance',
+              title: rem.title || rem.name || 'Mantenimiento del hogar',
+              date: remDate,
+              subtitle: 'Mantenimiento del hogar',
+              done: Boolean(rem.completed),
+            });
+          }
+        }
+      } catch {
+        // Ignorar si no existe o tiene otra forma
+      }
+    }
+
+    return list;
+  }, [tasks, finance.recurringExpenses, finance.accounts, todayIso]);
+
+  return <CalendarSection overlayCandidates={overlayCandidates} />;
+}
 
 const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
   loading: () => <p className="animate-pulse p-4 text-center text-sm text-muted">Cargando...</p>,
@@ -404,6 +539,17 @@ function Shell() {
               onBack={() => setView('home')}
             />
             <HabitsSection />
+          </ErrorBoundary>
+        )}
+
+        {view === 'agenda' && (
+          <ErrorBoundary key="agenda" label="Calendario y Agenda">
+            <ModuleHeader
+              title="Calendario y Agenda"
+              subtitle="Eventos propios en vista mensual o semanal y superposiciones de DEPA."
+              onBack={() => setView('home')}
+            />
+            <AgendaSectionView />
           </ErrorBoundary>
         )}
 

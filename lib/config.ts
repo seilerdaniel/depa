@@ -150,6 +150,13 @@ export const CARD_COLORS: ReadonlySet<CardAccentColor> = new Set([
   'low',
   'urgent',
   'neutral',
+  'indigo',
+  'emerald',
+  'amber',
+  'rose',
+  'sky',
+  'violet',
+  'slate',
 ]);
 
 export const CARD_COLOR_OPTIONS: readonly { id: CardAccentColor; label: string }[] = [
@@ -159,6 +166,13 @@ export const CARD_COLOR_OPTIONS: readonly { id: CardAccentColor; label: string }
   { id: 'low', label: 'Menta' },
   { id: 'urgent', label: 'Coral' },
   { id: 'neutral', label: 'Neutro' },
+  { id: 'indigo', label: 'Índigo' },
+  { id: 'emerald', label: 'Esmeralda' },
+  { id: 'amber', label: 'Ámbar' },
+  { id: 'rose', label: 'Coral' },
+  { id: 'sky', label: 'Cielo' },
+  { id: 'violet', label: 'Violeta' },
+  { id: 'slate', label: 'Neutro' },
 ];
 
 export const CARD_SURFACES: ReadonlySet<CardSurfaceStyle> = new Set([
@@ -397,6 +411,16 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
     defaultVisible: true,
     defaultIcon: 'chart',
     defaultColor: 'low',
+    defaultSurface: 'default',
+  },
+  {
+    id: 'agenda',
+    title: 'Calendario / Agenda',
+    description: 'Eventos propios, agenda mensual/semanal y fechas clave de DEPA.',
+    status: 'active',
+    defaultVisible: true,
+    defaultIcon: 'calendar',
+    defaultColor: 'medium',
     defaultSurface: 'default',
   },
 ];

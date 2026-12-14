@@ -31,16 +31,30 @@ const SWATCH_BG: Record<CardAccentColor, string> = {
   medium: 'bg-medium',
   low: 'bg-low',
   urgent: 'bg-urgent',
-  neutral: 'bg-surface-3 border border-line-strong',
+  neutral: 'bg-ink-3',
+  indigo: 'bg-indigo-500',
+  emerald: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  rose: 'bg-rose-500',
+  sky: 'bg-sky-500',
+  violet: 'bg-violet-500',
+  slate: 'bg-slate-500',
 };
 
 const ACTIVE_CHECK_TONE: Record<CardAccentColor, string> = {
-  accent: 'bg-accent text-accent-on border-accent',
-  high: 'bg-high text-surface border-high',
-  medium: 'bg-medium text-surface border-medium',
-  low: 'bg-low text-surface border-low',
-  urgent: 'bg-urgent text-surface border-urgent',
-  neutral: 'bg-ink text-surface border-ink',
+  accent: 'border-accent bg-accent text-white',
+  high: 'border-high bg-high text-white',
+  medium: 'border-medium bg-medium text-white',
+  low: 'border-low bg-low text-white',
+  urgent: 'border-urgent bg-urgent text-white',
+  neutral: 'border-ink-2 bg-ink-2 text-surface',
+  indigo: 'border-indigo-500 bg-indigo-500 text-white',
+  emerald: 'border-emerald-500 bg-emerald-500 text-white',
+  amber: 'border-amber-500 bg-amber-500 text-white',
+  rose: 'border-rose-500 bg-rose-500 text-white',
+  sky: 'border-sky-500 bg-sky-500 text-white',
+  violet: 'border-violet-500 bg-violet-500 text-white',
+  slate: 'border-slate-500 bg-slate-500 text-white',
 };
 
 type CalendarRangeMode = 'month' | 'quarter';

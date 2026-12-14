@@ -18,6 +18,7 @@ import {
 import { HOME_MODULES, PRIORITY, PRIORITY_LIST } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
+import { loadCalendarEvents, toIsoDateLocal } from '@/lib/calendarAgenda';
 import {
   currentDateKey,
   currentMonthKey,
@@ -106,10 +107,8 @@ interface ModuleKpi {
   value: string;
   danger?: boolean;
   secondary: { label: string; value: string; tone?: 'low' | 'danger' }[];
-  /** Micro-indicador fijo que se muestra en los tres layouts. */
   micro?: { label: string; value: string; tone?: 'low' | 'danger' };
   progress?: { ratio: number; tone?: 'accent' | 'medium' | 'danger'; label?: string };
-  /** Comparativa ingresos vs. gastos, solo visible en cards-lg. */
   flow?: { incomeLabel: string; expensesLabel: string; ratio: number };
   hoverPreview?: {
     label: string;
@@ -194,8 +193,9 @@ function HoverPreviewBanner({ preview }: { preview?: ModuleKpi['hoverPreview'] }
         {preview.label}
       </span>
       <span
-        className={`truncate font-bold tabular-nums ${preview.tone ? HOVER_TONE[preview.tone] : 'text-ink'
-          }`}
+        className={`truncate font-bold tabular-nums ${
+          preview.tone ? HOVER_TONE[preview.tone] : 'text-ink'
+        }`}
       >
         {preview.value}
       </span>
@@ -218,8 +218,9 @@ function CardIcon({ config, large }: { config: HomeCardConfig; large?: boolean }
   return (
     <span
       aria-hidden="true"
-      className={`grid shrink-0 place-items-center rounded-2xl shadow-sm transition-transform duration-300 ${large ? 'h-14 w-14' : 'h-11 w-11'
-        } ${accent?.tile ?? ''}`}
+      className={`grid shrink-0 place-items-center rounded-2xl shadow-sm transition-transform duration-300 ${
+        large ? 'h-14 w-14' : 'h-11 w-11'
+      } ${accent?.tile ?? ''}`}
     >
       <Icon name={config?.icon ?? 'grid'} size={large ? 28 : 20} />
     </span>
@@ -304,8 +305,9 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
     >
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute -right-10 -top-10 h-48 w-48 rounded-full opacity-40 blur-3xl transition-opacity duration-500 group-hover:opacity-70 ${accent?.glow ?? ''
-          }`}
+        className={`pointer-events-none absolute -right-10 -top-10 h-48 w-48 rounded-full opacity-40 blur-3xl transition-opacity duration-500 group-hover:opacity-70 ${
+          accent?.glow ?? ''
+        }`}
       />
 
       <CardIcon config={module.config} large />
@@ -326,8 +328,9 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
                 {kpi.label}
               </span>
               <span
-                className={`block text-3xl font-bold tabular-nums tracking-tight ${kpi.danger ? 'text-danger' : 'text-ink'
-                  }`}
+                className={`block text-3xl font-bold tabular-nums tracking-tight ${
+                  kpi.danger ? 'text-danger' : 'text-ink'
+                }`}
               >
                 {kpi.value}
               </span>
@@ -340,8 +343,9 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
                       {item.label}
                     </span>
                     <span
-                      className={`block text-xs font-bold tabular-nums ${item.tone ? TONE[item.tone] : 'text-ink'
-                        }`}
+                      className={`block text-xs font-bold tabular-nums ${
+                        item.tone ? TONE[item.tone] : 'text-ink'
+                      }`}
                     >
                       {item.value}
                     </span>
@@ -354,8 +358,9 @@ function LargeModuleCard({ module }: { module: HomeModuleView }) {
             <span className="mt-3 flex items-center justify-between gap-2 text-[0.68rem]">
               <span className="font-semibold text-muted">{kpi.micro.label}</span>
               <span
-                className={`font-bold tabular-nums ${kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
-                  }`}
+                className={`font-bold tabular-nums ${
+                  kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
+                }`}
               >
                 {kpi.micro.value}
               </span>
@@ -417,8 +422,9 @@ function CompactModuleCard({ module }: { module: HomeModuleView }) {
                 {kpi.label}
               </span>
               <span
-                className={`text-base font-bold tabular-nums ${kpi.danger ? 'text-danger' : 'text-ink'
-                  }`}
+                className={`text-base font-bold tabular-nums ${
+                  kpi.danger ? 'text-danger' : 'text-ink'
+                }`}
               >
                 {kpi.value}
               </span>
@@ -435,8 +441,9 @@ function CompactModuleCard({ module }: { module: HomeModuleView }) {
               <span className="mt-1 flex items-center justify-between gap-2 text-[0.66rem]">
                 <span className="text-muted">{kpi.micro.label}</span>
                 <span
-                  className={`font-bold tabular-nums ${kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
-                    }`}
+                  className={`font-bold tabular-nums ${
+                    kpi.micro.tone ? TONE[kpi.micro.tone] : 'text-ink'
+                  }`}
                 >
                   {kpi.micro.value}
                 </span>
@@ -496,8 +503,9 @@ function ListModuleCard({ module }: { module: HomeModuleView }) {
 
       {kpi && (
         <span
-          className={`shrink-0 text-sm font-bold tabular-nums ${kpi.danger ? 'text-danger' : 'text-ink'
-            }`}
+          className={`shrink-0 text-sm font-bold tabular-nums ${
+            kpi.danger ? 'text-danger' : 'text-ink'
+          }`}
         >
           {kpi.value}
         </span>
@@ -584,7 +592,6 @@ export function Home() {
     setQuickModal('purchase');
   }, [data.categories]);
 
-  // Acción rápida solicitada desde la Paleta de Comandos Global.
   useEffect(() => {
     if (!quickAction) return;
     const timer = window.setTimeout(() => {
@@ -823,8 +830,9 @@ export function Home() {
     const dueSavingsGoal = savingsGoals
       .filter((g) => (g.currentAmount ?? 0) < g.targetAmount)
       .map((g) => ({ goal: g, targetMs: goalDeadlineMs(g) }))
-      .filter((entry): entry is { goal: (typeof savingsGoals)[number]; targetMs: number } =>
-        entry.targetMs !== null && entry.targetMs - nowMs <= SEVEN_DAYS_MS,
+      .filter(
+        (entry): entry is { goal: (typeof savingsGoals)[number]; targetMs: number } =>
+          entry.targetMs !== null && entry.targetMs - nowMs <= SEVEN_DAYS_MS,
       )
       .sort((a, b) => a.targetMs - b.targetMs)[0];
 
@@ -861,10 +869,11 @@ export function Home() {
     if (dueTodayOrOverdueTasks.length > 0) {
       alerts.push({
         id: 'tasks-due',
-        title: `${dueTodayOrOverdueTasks.length} ${dueTodayOrOverdueTasks.length === 1
+        title: `${dueTodayOrOverdueTasks.length} ${
+          dueTodayOrOverdueTasks.length === 1
             ? 'tarea vence hoy o está atrasada'
             : 'tareas vencen hoy o están atrasadas'
-          }`,
+        }`,
         detail: `${openTasks.length} pendiente${openTasks.length === 1 ? '' : 's'} en total.`,
         tone: 'urgent',
         actionLabel: 'Ver tareas',
@@ -946,44 +955,49 @@ export function Home() {
     const budgetProgress =
       prefs.budget && prefs.budget > 0
         ? {
-          ratio: summary.boughtTotal / prefs.budget,
-          tone: (
-            summary.boughtTotal / prefs.budget >= 1
-              ? 'danger'
-              : summary.boughtTotal / prefs.budget >= 0.85
-                ? 'medium'
-                : 'accent'
-          ) as 'accent' | 'medium' | 'danger',
-        }
+            ratio: summary.boughtTotal / prefs.budget,
+            tone: (
+              summary.boughtTotal / prefs.budget >= 1
+                ? 'danger'
+                : summary.boughtTotal / prefs.budget >= 0.85
+                  ? 'medium'
+                  : 'accent'
+            ) as 'accent' | 'medium' | 'danger',
+          }
         : undefined;
 
     const latestTxPreview: ModuleKpi['hoverPreview'] = summary.latestTx
       ? {
-        label: 'Último movimiento',
-        value: [
-          summary.latestTx.notes || summary.latestTx.category || 'Movimiento',
-          `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}`,
-          new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short' }).format(
-            new Date(summary.latestTx.date),
-          ),
-        ].join(' · '),
-        tone: summary.latestTx.type === 'ingreso' ? 'low' : 'danger',
-      }
+          label: 'Último movimiento',
+          value: [
+            summary.latestTx.notes || summary.latestTx.category || 'Movimiento',
+            `${summary.latestTx.type === 'ingreso' ? '+' : '-'}${fmt(summary.latestTx.amount)}`,
+            new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short' }).format(
+              new Date(summary.latestTx.date),
+            ),
+          ].join(' · '),
+          tone: summary.latestTx.type === 'ingreso' ? 'low' : 'danger',
+        }
       : undefined;
 
     const nextPurchasePreview: ModuleKpi['hoverPreview'] = summary.urgentPendingItem
       ? {
-        label:
-          String(summary.urgentPendingItem.priority).toLowerCase() === 'urgente'
-            ? 'Próximo urgente'
-            : 'Siguiente pendiente',
-        value: `${summary.urgentPendingItem.name} (${fmt(summary.urgentPendingItem.price)})`,
-        tone:
-          String(summary.urgentPendingItem.priority).toLowerCase() === 'urgente'
-            ? 'danger'
-            : 'accent',
-      }
+          label:
+            String(summary.urgentPendingItem.priority).toLowerCase() === 'urgente'
+              ? 'Próximo urgente'
+              : 'Siguiente pendiente',
+          value: `${summary.urgentPendingItem.name} (${fmt(summary.urgentPendingItem.price)})`,
+          tone:
+            String(summary.urgentPendingItem.priority).toLowerCase() === 'urgente'
+              ? 'danger'
+              : 'accent',
+        }
       : undefined;
+
+    const todayIso = toIsoDateLocal(new Date());
+    const calendarEvents = loadCalendarEvents();
+    const openEvents = calendarEvents.filter((ev) => !ev.completed);
+    const todayEventsCount = openEvents.filter((ev) => ev.date === todayIso).length;
 
     return {
       finanzas: {
@@ -994,12 +1008,12 @@ export function Home() {
         micro:
           summary.savingsGoalsCount > 0
             ? {
-              label: 'Ahorro separado',
-              value: `+${fmt(summary.savedTotal)} en ${summary.savingsGoalsCount} meta${
-                summary.savingsGoalsCount === 1 ? '' : 's'
-              }`,
-              tone: 'low',
-            }
+                label: 'Ahorro separado',
+                value: `+${fmt(summary.savedTotal)} en ${summary.savingsGoalsCount} meta${
+                  summary.savingsGoalsCount === 1 ? '' : 's'
+                }`,
+                tone: 'low',
+              }
             : undefined,
         flow: {
           incomeLabel: fmt(summary.monthlyIncome),
@@ -1010,37 +1024,40 @@ export function Home() {
       },
       compras: {
         label: 'Pendientes',
-        value: `${summary.pendingCount} ${summary.pendingCount === 1 ? 'artículo' : 'artículos'
-          }`,
+        value: `${summary.pendingCount} ${
+          summary.pendingCount === 1 ? 'artículo' : 'artículos'
+        }`,
         secondary: [{ label: 'Valor estimado', value: fmt(summary.totalPendingValue) }],
         micro:
           summary.monthlyInstallments > 0
             ? {
-              label: 'Cuotas del mes',
-              value: fmt(summary.monthlyInstallments),
-              tone: 'danger',
-            }
+                label: 'Cuotas del mes',
+                value: fmt(summary.monthlyInstallments),
+                tone: 'danger',
+              }
             : undefined,
         progress: budgetProgress
           ? {
-            ...budgetProgress,
-            label: `Presupuesto: ${Math.round(budgetProgress.ratio * 100)}% de ${fmt(
-              prefs.budget ?? 0,
-            )}`,
-          }
+              ...budgetProgress,
+              label: `Presupuesto: ${Math.round(budgetProgress.ratio * 100)}% de ${fmt(
+                prefs.budget ?? 0,
+              )}`,
+            }
           : undefined,
         hoverPreview: nextPurchasePreview,
       },
       hogar: {
         label: 'Súper por reponer',
-        value: `${summary.pantryNeededCount} ${summary.pantryNeededCount === 1 ? 'producto' : 'productos'
-          }`,
+        value: `${summary.pantryNeededCount} ${
+          summary.pantryNeededCount === 1 ? 'producto' : 'productos'
+        }`,
         secondary: [{ label: 'Despensa', value: 'Lista y tickets' }],
       },
       notas: {
         label: 'Activas',
-        value: `${summary.activeNotesCount} ${summary.activeNotesCount === 1 ? 'nota' : 'notas'
-          }`,
+        value: `${summary.activeNotesCount} ${
+          summary.activeNotesCount === 1 ? 'nota' : 'notas'
+        }`,
         secondary: [
           {
             label: 'Fijadas',
@@ -1071,6 +1088,11 @@ export function Home() {
             tone: summary.bestStreak > 0 ? 'low' : undefined,
           },
         ],
+      },
+      agenda: {
+        label: 'Hoy',
+        value: `${todayEventsCount} ${todayEventsCount === 1 ? 'evento' : 'eventos'}`,
+        secondary: [{ label: 'Pendientes', value: String(openEvents.length) }],
       },
       entrenamiento: (() => {
         const now = new Date();
@@ -1168,6 +1190,7 @@ export function Home() {
     else if (id === 'notas') setView('notes');
     else if (id === 'tareas') setView('tareas');
     else if (id === 'habitos') setView('habitos');
+    else if (id === 'agenda') setView('agenda');
     else if (id === 'entrenamiento') setView('entrenamiento');
     else if (id === 'estudios') setView('estudios');
     else if (id === 'proyectos') setView('proyectos');
@@ -1222,6 +1245,15 @@ export function Home() {
             <span>Compra rápida</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setView('agenda')}
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-xs font-bold text-ink shadow-sm transition-colors hover:border-line-strong hover:bg-surface-2"
+          >
+            <Icon name="calendar" size={14} className="text-accent-ink" />
+            <span>Agenda</span>
+          </button>
+
           <div className="rounded-2xl border border-line bg-surface px-4 py-2.5 shadow-sm">
             <div className="flex items-center justify-between gap-4">
               <span className="text-[0.68rem] font-bold uppercase tracking-wider text-muted">
@@ -1234,8 +1266,9 @@ export function Home() {
               )}
             </div>
             <p
-              className={`mt-0.5 text-xl font-extrabold tabular-nums ${summary.realLiquidity < 0 ? 'text-danger' : 'text-accent-ink'
-                }`}
+              className={`mt-0.5 text-xl font-extrabold tabular-nums ${
+                summary.realLiquidity < 0 ? 'text-danger' : 'text-accent-ink'
+              }`}
             >
               {accounts.length === 0 ? '—' : fmt(summary.realLiquidity)}
             </p>
@@ -1259,8 +1292,9 @@ export function Home() {
         >
           <span className="text-xs font-semibold text-muted">Tareas hoy / vencidas</span>
           <span
-            className={`text-sm font-bold tabular-nums ${summary.dueTodayOrOverdueCount > 0 ? 'text-danger' : 'text-ink'
-              }`}
+            className={`text-sm font-bold tabular-nums ${
+              summary.dueTodayOrOverdueCount > 0 ? 'text-danger' : 'text-ink'
+            }`}
           >
             {summary.dueTodayOrOverdueCount}
           </span>
@@ -1361,8 +1395,8 @@ export function Home() {
         <span>
           {summary.urgentPendingItem
             ? `Próximo artículo en Compras: ${summary.urgentPendingItem.name} (${fmt(
-              summary.urgentPendingItem.price,
-            )})`
+                summary.urgentPendingItem.price,
+              )})`
             : 'Sin compras marcadas como urgentes pendientes'}
         </span>
         <span className="flex flex-wrap items-center gap-2 font-mono text-[0.68rem]">
