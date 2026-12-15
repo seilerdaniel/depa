@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { useUI } from '@/state/AppProvider';
+import { useAppUpdater } from '@/lib/appUpdater';
 import { Icon } from './Icon';
 import { NotificationBell } from './NotificationBell';
 
@@ -25,6 +26,8 @@ function getSystemDarkServerSnapshot() {
 
 export function Header() {
   const { view, setView, theme, setTheme, isSettingsOpen, setSettingsOpen } = useUI();
+  const updater = useAppUpdater();
+  const hasUpdate = updater.status === 'available' || updater.status === 'ready';
 
   const systemDark = useSyncExternalStore(
     subscribeSystemDark,
@@ -66,6 +69,26 @@ export function Header() {
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
             <NotificationBell />
+
+            {hasUpdate && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title={
+                  updater.version
+                    ? `Actualización ${updater.version} disponible`
+                    : 'Actualización disponible'
+                }
+                aria-label="Actualización disponible"
+                className="relative grid h-10 w-10 cursor-pointer place-items-center rounded-full border border-accent bg-accent-soft text-accent-ink transition-colors hover:border-accent/70"
+              >
+                <Icon name="download" size={18} />
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-accent"
+                />
+              </button>
+            )}
 
             {/* TOGGLE DIRECTO CLARO / OSCURO */}
             <button

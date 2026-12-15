@@ -1,17 +1,75 @@
 import Database from '@tauri-apps/plugin-sql';
 import { appLocalDataDir, join } from '@tauri-apps/api/path';
 
+export type SqlBindValue = string | number | boolean | null | Uint8Array;
+
 const isTauri = () =>
   typeof window !== 'undefined' &&
   ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
 let dbPromise: Promise<Database> | null = null;
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function isLockOrBusyError(err: unknown): boolean {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err ?? '');
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('database is locked') ||
+    normalized.includes('sqlite_busy') ||
+    normalized.includes('code: 5') ||
+    normalized.includes('locked') ||
+    normalized.includes('busy')
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+export async function withSqliteRetry<T>(
+  operation: () => Promise<T>,
+  maxRetries = 5,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await operation();
+    } catch (err) {
+      if (!isLockOrBusyError(err) || attempt >= maxRetries) {
+        throw err;
+      }
+      const delayMs = Math.min(800, 75 * Math.pow(1.6, attempt));
+      attempt += 1;
+      await sleepMs(delayMs);
+    }
+  }
+}
+
+export function enqueueSqliteWrite<T>(task: () => Promise<T>): Promise<T> {
+  const runTask = () => withSqliteRetry(task);
+  const next = writeQueue.then(runTask, runTask);
+  writeQueue = next.catch(() => undefined);
+  return next;
+}
 
 export async function getDb(): Promise<Database> {
   if (!isTauri()) {
     return {
-      select: async <T>(_query: string, _bindValues?: unknown[]): Promise<T> => [] as unknown as T,
-      execute: async (_query: string, _bindValues?: unknown[]) => ({ rowsAffected: 0, lastInsertId: 0 }),
+      select: async <T>(_query: string, _bindValues?: unknown[]): Promise<T> =>
+        [] as unknown as T,
+      execute: async (_query: string, _bindValues?: unknown[]) => ({
+        rowsAffected: 0,
+        lastInsertId: 0,
+      }),
     } as unknown as Database;
   }
 
@@ -25,9 +83,21 @@ export async function getDb(): Promise<Database> {
     const db = await Database.load(dbUrl);
 
     // Configuración de rendimiento y concurrencia
-    await db.execute('PRAGMA journal_mode = WAL;');
-    await db.execute('PRAGMA synchronous = NORMAL;');
-    await db.execute('PRAGMA busy_timeout = 5000;');
+    try {
+      await db.execute('PRAGMA journal_mode = WAL;');
+    } catch {
+      // Ignorar si no puede modificarse en este estado de conexión
+    }
+    try {
+      await db.execute('PRAGMA synchronous = NORMAL;');
+    } catch {
+      // Ignorar si no aplica
+    }
+    try {
+      await db.execute('PRAGMA busy_timeout = 5000;');
+    } catch {
+      // Ignorar si no aplica
+    }
 
     await db.execute(`
       CREATE TABLE IF NOT EXISTS app_prefs (

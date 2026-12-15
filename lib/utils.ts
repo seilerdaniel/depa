@@ -657,6 +657,22 @@ export const RECURRING_CATEGORIES: readonly string[] = [
   'Impuestos',
 ];
 
+function normalizeActiveFlag(value: unknown, fallback = true): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (value === 0) return false;
+    if (value === 1) return true;
+    return Number.isFinite(value) ? value !== 0 : fallback;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) return fallback;
+    if (normalized === 'false' || normalized === '0' || normalized === 'paused') return false;
+    if (normalized === 'true' || normalized === '1' || normalized === 'active') return true;
+  }
+  return fallback;
+}
+
 export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -683,7 +699,7 @@ export function normalizeRecurringExpense(raw: unknown): RecurringExpense | null
     dueDay: normalizeBillingDay(r.dueDay ?? r.dayOfMonth) ?? 10,
     frequency,
     accountId: typeof r.accountId === 'string' && r.accountId ? r.accountId : null,
-    active: typeof r.active === 'boolean' ? r.active : true,
+    active: normalizeActiveFlag(r.active, true),
     lastPaidMonth: normalizeMonth(r.lastPaidMonth),
     notes: normalizeLabel(r.notes, 200),
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),

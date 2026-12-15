@@ -1,4 +1,4 @@
-import { getDb } from './sqlite';
+import { getDb, enqueueSqliteWrite } from './sqlite';
 import {
   STORAGE_KEYS,
   DEFAULT_PREFS,
@@ -32,32 +32,6 @@ import type {
   Transaction,
   ViewMode,
 } from './types';
-
-let writeQueue: Promise<unknown> = Promise.resolve();
-
-function isBusyError(err: unknown): boolean {
-  const msg = String(err ?? '').toLowerCase();
-  return msg.includes('locked') || msg.includes('busy') || msg.includes('code: 5');
-}
-
-async function withRetry<T>(fn: () => Promise<T>, retries = 4): Promise<T> {
-  let attempt = 0;
-  while (true) {
-    try {
-      return await fn();
-    } catch (err) {
-      if (attempt >= retries || !isBusyError(err)) throw err;
-      attempt += 1;
-      await new Promise((r) => setTimeout(r, 80 * attempt));
-    }
-  }
-}
-
-function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-  const next = writeQueue.then(() => withRetry(task), () => withRetry(task));
-  writeQueue = next.catch(() => { });
-  return next;
-}
 
 function parsePrefsRaw(raw: string | null): Prefs {
   if (!raw) return { ...DEFAULT_PREFS, itemFields: { ...DEFAULT_ITEM_FIELDS } };
@@ -107,7 +81,7 @@ export async function loadPrefs(): Promise<Prefs> {
     if (!raw && typeof window !== 'undefined') {
       raw = localStorage.getItem(STORAGE_KEYS.PREFS);
       if (raw) {
-        await enqueueWrite(() =>
+        await enqueueSqliteWrite(() =>
           db.execute(
             'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
             ['main', raw],
@@ -134,7 +108,7 @@ export async function savePrefs(prefs: Prefs): Promise<void> {
   }
 
   try {
-    await enqueueWrite(async () => {
+    await enqueueSqliteWrite(async () => {
       const db = await getDb();
       await db.execute(
         'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -282,7 +256,7 @@ async function writeItemsDirect(items: Item[]) {
 }
 
 export function saveItems(items: Item[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeItemsDirect(items);
       return { success: true };
@@ -314,7 +288,7 @@ async function writeCategoriesDirect(categories: string[]) {
 export function saveCategories(
   categories: string[],
 ): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeCategoriesDirect(categories);
       return { success: true };
@@ -364,7 +338,7 @@ async function writeAccountsDirect(accounts: Account[]) {
 }
 
 export function saveAccounts(accounts: Account[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeAccountsDirect(accounts);
       return { success: true };
@@ -420,7 +394,7 @@ async function writeTransactionsDirect(transactions: Transaction[]) {
 export function saveTransactions(
   transactions: Transaction[],
 ): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeTransactionsDirect(transactions);
       return { success: true };
@@ -470,7 +444,7 @@ async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
 export function saveSavingsGoals(
   goals: SavingsGoal[],
 ): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeSavingsGoalsDirect(goals);
       return { success: true };
@@ -523,7 +497,7 @@ async function writeDebtsDirect(debts: Debt[]) {
 }
 
 export function saveDebts(debts: Debt[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeDebtsDirect(debts);
       return { success: true };
@@ -583,7 +557,7 @@ async function writeRecurringExpensesDirect(expenses: RecurringExpense[]) {
 export function saveRecurringExpenses(
   expenses: RecurringExpense[],
 ): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeRecurringExpensesDirect(expenses);
       return { success: true };
@@ -734,7 +708,7 @@ export function saveAllState(data: {
   pantryItems: PantryItem[];
   groceryReceipts: GroceryReceipt[];
 }): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueWrite(async () => {
+  return enqueueSqliteWrite(async () => {
     try {
       await writeItemsDirect(data.items);
       await writeCategoriesDirect(data.categories);

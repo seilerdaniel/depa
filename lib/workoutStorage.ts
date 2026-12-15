@@ -1,4 +1,4 @@
-import { getDb } from './sqlite';
+import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite';
 import type {
   EffortLevel,
   ExerciseSetLog,
@@ -33,7 +33,7 @@ let tablesReadyPromise: Promise<void> | null = null;
 
 async function ensureWorkoutTables() {
   if (!tablesReadyPromise) {
-    tablesReadyPromise = (async () => {
+    tablesReadyPromise = withSqliteRetry(async () => {
       const db = await getDb();
       await db.execute(`
         CREATE TABLE IF NOT EXISTS workout_routines (
@@ -61,7 +61,7 @@ async function ensureWorkoutTables() {
           createdAt INTEGER NOT NULL
         )
       `);
-    })().catch((err) => {
+    }).catch((err) => {
       tablesReadyPromise = null;
       throw err;
     });
@@ -258,8 +258,10 @@ export async function loadWorkoutRoutines(): Promise<WorkoutRoutine[]> {
   }
   try {
     const db = await ensureWorkoutTables();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM workout_routines ORDER BY createdAt ASC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>(
+        'SELECT * FROM workout_routines ORDER BY createdAt ASC',
+      ),
     );
     return rows.map(normalizeRoutine).filter((x): x is WorkoutRoutine => x !== null);
   } catch (err) {
@@ -276,42 +278,44 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
     return;
   }
   try {
-    const db = await ensureWorkoutTables();
-    if (routines.length === 0) {
-      await db.execute('DELETE FROM workout_routines');
-      return;
-    }
-    const placeholders = routines.map((_, i) => `$${i + 1}`).join(', ');
-    await db.execute(
-      `DELETE FROM workout_routines WHERE id NOT IN (${placeholders})`,
-      routines.map((r) => r.id),
-    );
-    for (const r of routines) {
+    await enqueueSqliteWrite(async () => {
+      const db = await ensureWorkoutTables();
+      if (routines.length === 0) {
+        await db.execute('DELETE FROM workout_routines');
+        return;
+      }
+      const placeholders = routines.map((_, i) => `$${i + 1}`).join(', ');
       await db.execute(
-        `INSERT INTO workout_routines (
-           id, name, focus, estimatedMinutes, equipmentJson, exercisesJson, archived, createdAt, updatedAt
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           focus = excluded.focus,
-           estimatedMinutes = excluded.estimatedMinutes,
-           equipmentJson = excluded.equipmentJson,
-           exercisesJson = excluded.exercisesJson,
-           archived = excluded.archived,
-           updatedAt = excluded.updatedAt`,
-        [
-          r.id,
-          r.name,
-          r.focus,
-          r.estimatedMinutes,
-          JSON.stringify(r.equipment),
-          JSON.stringify(r.exercises),
-          r.archived ? 1 : 0,
-          r.createdAt,
-          r.updatedAt,
-        ],
+        `DELETE FROM workout_routines WHERE id NOT IN (${placeholders})`,
+        routines.map((r) => r.id),
       );
-    }
+      for (const r of routines) {
+        await db.execute(
+          `INSERT INTO workout_routines (
+             id, name, focus, estimatedMinutes, equipmentJson, exercisesJson, archived, createdAt, updatedAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             focus = excluded.focus,
+             estimatedMinutes = excluded.estimatedMinutes,
+             equipmentJson = excluded.equipmentJson,
+             exercisesJson = excluded.exercisesJson,
+             archived = excluded.archived,
+             updatedAt = excluded.updatedAt`,
+          [
+            r.id,
+            r.name,
+            r.focus,
+            r.estimatedMinutes,
+            JSON.stringify(r.equipment),
+            JSON.stringify(r.exercises),
+            r.archived ? 1 : 0,
+            r.createdAt,
+            r.updatedAt,
+          ],
+        );
+      }
+    });
   } catch (err) {
     console.error('Error guardando rutinas en SQLite:', err);
   }
@@ -332,8 +336,10 @@ export async function loadWorkoutSessions(): Promise<WorkoutSession[]> {
   }
   try {
     const db = await ensureWorkoutTables();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM workout_sessions ORDER BY date DESC, createdAt DESC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>(
+        'SELECT * FROM workout_sessions ORDER BY date DESC, createdAt DESC',
+      ),
     );
     return rows.map(normalizeSession).filter((x): x is WorkoutSession => x !== null);
   } catch (err) {
@@ -350,42 +356,44 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
     return;
   }
   try {
-    const db = await ensureWorkoutTables();
-    if (sessions.length === 0) {
-      await db.execute('DELETE FROM workout_sessions');
-      return;
-    }
-    const placeholders = sessions.map((_, i) => `$${i + 1}`).join(', ');
-    await db.execute(
-      `DELETE FROM workout_sessions WHERE id NOT IN (${placeholders})`,
-      sessions.map((s) => s.id),
-    );
-    for (const s of sessions) {
+    await enqueueSqliteWrite(async () => {
+      const db = await ensureWorkoutTables();
+      if (sessions.length === 0) {
+        await db.execute('DELETE FROM workout_sessions');
+        return;
+      }
+      const placeholders = sessions.map((_, i) => `$${i + 1}`).join(', ');
       await db.execute(
-        `INSERT INTO workout_sessions (
-           id, routineId, title, date, durationMinutes, effort, notes, exercisesJson, createdAt
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT(id) DO UPDATE SET
-           routineId = excluded.routineId,
-           title = excluded.title,
-           date = excluded.date,
-           durationMinutes = excluded.durationMinutes,
-           effort = excluded.effort,
-           notes = excluded.notes,
-           exercisesJson = excluded.exercisesJson`,
-        [
-          s.id,
-          s.routineId,
-          s.title,
-          s.date,
-          s.durationMinutes,
-          s.effort,
-          s.notes,
-          JSON.stringify(s.exercises),
-          s.createdAt,
-        ],
+        `DELETE FROM workout_sessions WHERE id NOT IN (${placeholders})`,
+        sessions.map((s) => s.id),
       );
-    }
+      for (const s of sessions) {
+        await db.execute(
+          `INSERT INTO workout_sessions (
+             id, routineId, title, date, durationMinutes, effort, notes, exercisesJson, createdAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT(id) DO UPDATE SET
+             routineId = excluded.routineId,
+             title = excluded.title,
+             date = excluded.date,
+             durationMinutes = excluded.durationMinutes,
+             effort = excluded.effort,
+             notes = excluded.notes,
+             exercisesJson = excluded.exercisesJson`,
+          [
+            s.id,
+            s.routineId,
+            s.title,
+            s.date,
+            s.durationMinutes,
+            s.effort,
+            s.notes,
+            JSON.stringify(s.exercises),
+            s.createdAt,
+          ],
+        );
+      }
+    });
   } catch (err) {
     console.error('Error guardando sesiones de entrenamiento en SQLite:', err);
   }

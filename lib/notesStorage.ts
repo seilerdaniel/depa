@@ -1,5 +1,5 @@
 import type { Note, NoteChecklistItem, NoteColorId } from './types';
-import { getDb } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
+import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
 
 const VALID_COLORS: NoteColorId[] = ['default', 'mint', 'amber', 'coral', 'sky', 'lavender'];
 export const LS_NOTES_KEY = 'depa_notes_v1';
@@ -109,8 +109,10 @@ export async function loadNotes(): Promise<Note[]> {
 
   try {
     const db = await getDb(); // 👈 USAMOS LA CONEXIÓN OFICIAL
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM notes ORDER BY pinned DESC, updatedAt DESC'
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>(
+        'SELECT * FROM notes ORDER BY pinned DESC, updatedAt DESC'
+      ),
     );
     return rows.map(normalizeNote).filter((n): n is Note => n !== null);
   } catch (err) {
@@ -128,49 +130,51 @@ export async function saveNotes(notes: Note[]): Promise<void> {
   }
 
   try {
-    const db = await getDb(); // 👈 USAMOS LA CONEXIÓN OFICIAL
+    await enqueueSqliteWrite(async () => {
+      const db = await getDb(); // 👈 USAMOS LA CONEXIÓN OFICIAL
 
-    if (notes.length === 0) {
-      await db.execute('DELETE FROM notes');
-      return;
-    }
+      if (notes.length === 0) {
+        await db.execute('DELETE FROM notes');
+        return;
+      }
 
-    const placeholders = notes.map((_, i) => `$${i + 1}`).join(', ');
-    await db.execute(
-      `DELETE FROM notes WHERE id NOT IN (${placeholders})`,
-      notes.map((n) => n.id)
-    );
-
-    for (const note of notes) {
+      const placeholders = notes.map((_, i) => `$${i + 1}`).join(', ');
       await db.execute(
-        `INSERT INTO notes (
-          id, title, content, checklistJson, isChecklist, color, pinned, archived, tagsJson, createdAt, updatedAt
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-        ON CONFLICT(id) DO UPDATE SET
-          title = excluded.title,
-          content = excluded.content,
-          checklistJson = excluded.checklistJson,
-          isChecklist = excluded.isChecklist,
-          color = excluded.color,
-          pinned = excluded.pinned,
-          archived = excluded.archived,
-          tagsJson = excluded.tagsJson,
-          updatedAt = excluded.updatedAt`,
-        [
-          note.id,
-          note.title,
-          note.content,
-          JSON.stringify(note.checklist),
-          note.isChecklist ? 1 : 0,
-          note.color,
-          note.pinned ? 1 : 0,
-          note.archived ? 1 : 0,
-          JSON.stringify(note.tags),
-          note.createdAt,
-          note.updatedAt,
-        ]
+        `DELETE FROM notes WHERE id NOT IN (${placeholders})`,
+        notes.map((n) => n.id)
       );
-    }
+
+      for (const note of notes) {
+        await db.execute(
+          `INSERT INTO notes (
+            id, title, content, checklistJson, isChecklist, color, pinned, archived, tagsJson, createdAt, updatedAt
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            content = excluded.content,
+            checklistJson = excluded.checklistJson,
+            isChecklist = excluded.isChecklist,
+            color = excluded.color,
+            pinned = excluded.pinned,
+            archived = excluded.archived,
+            tagsJson = excluded.tagsJson,
+            updatedAt = excluded.updatedAt`,
+          [
+            note.id,
+            note.title,
+            note.content,
+            JSON.stringify(note.checklist),
+            note.isChecklist ? 1 : 0,
+            note.color,
+            note.pinned ? 1 : 0,
+            note.archived ? 1 : 0,
+            JSON.stringify(note.tags),
+            note.createdAt,
+            note.updatedAt,
+          ]
+        );
+      }
+    });
   } catch (err) {
     console.error('Error guardando notas en SQLite:', err);
   }
