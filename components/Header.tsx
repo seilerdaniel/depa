@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { useUI } from '@/state/AppProvider';
 import { useAppUpdater } from '@/lib/appUpdater';
+import { appVersionLabel, useAppVersion } from '@/lib/appVersion';
 import { Icon } from './Icon';
 import { NotificationBell } from './NotificationBell';
 
@@ -27,6 +28,8 @@ function getSystemDarkServerSnapshot() {
 export function Header() {
   const { view, setView, theme, setTheme, isSettingsOpen, setSettingsOpen } = useUI();
   const updater = useAppUpdater();
+  const appVersion = useAppVersion();
+  const versionLabel = appVersionLabel(appVersion);
   const hasUpdate = updater.status === 'available' || updater.status === 'ready';
 
   const systemDark = useSyncExternalStore(
@@ -68,6 +71,13 @@ export function Header() {
           </h1>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+            <span
+              title={versionLabel ? `Depa ${versionLabel}` : 'Versión de Depa'}
+              className="hidden h-7 min-w-[3.5rem] items-center justify-center rounded-full border border-line bg-surface px-2 text-[0.65rem] font-bold tabular-nums tracking-wide text-muted sm:inline-flex"
+            >
+              {versionLabel}
+            </span>
+
             <NotificationBell />
 
             {hasUpdate && (

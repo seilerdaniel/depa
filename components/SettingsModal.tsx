@@ -17,7 +17,9 @@ import {
   getAppUpdateState,
   restartApplication,
   useAppUpdater,
+  type UpdateCheckResult,
 } from '@/lib/appUpdater';
+import { appEnvironmentLabel, appVersionLabel, useAppVersion } from '@/lib/appVersion';
 import { listAutoBackups, type AutoBackupEntry } from '@/lib/autoBackup';
 import { ACCENT_THEMES } from './homeCardTheme';
 import type { CardAccentColor, Currency, HomeCardConfig, HomeLayout, HomeModuleId } from '@/lib/types';
@@ -146,6 +148,10 @@ export function SettingsModal() {
 
   const [inTauri] = useState<boolean>(() => isTauri());
   const updater = useAppUpdater({ autoCheck: true });
+  const appVersion = useAppVersion();
+  const versionLabel = appVersionLabel(appVersion);
+  const environmentLabel = appEnvironmentLabel(appVersion);
+  const [lastCheck, setLastCheck] = useState<UpdateCheckResult | null>(null);
   const updaterBusy =
     updater.status === 'checking' ||
     updater.status === 'downloading' ||
@@ -385,12 +391,16 @@ export function SettingsModal() {
   };
 
   const handleCheckUpdates = async () => {
+    setLastCheck(null);
     const result = await checkForUpdates();
+    setLastCheck(result);
     if (result === 'available') {
       const version = getAppUpdateState().version;
       showToast(version ? `Nueva versión ${version} disponible` : 'Actualización disponible');
     } else if (result === 'up-to-date') {
       showToast('Depa ya está en la última versión');
+    } else if (result === 'unsupported') {
+      showToast('Las actualizaciones automáticas solo están disponibles en la app de escritorio');
     } else if (result === 'error') {
       showToast('No se pudo consultar actualizaciones');
     }
@@ -714,111 +724,128 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              <section aria-labelledby={`${titleId}-updates`}>
+              <section aria-labelledby={`${titleId}-about`}>
                 <h3
-                  id={`${titleId}-updates`}
+                  id={`${titleId}-about`}
                   className="text-[0.7rem] font-bold uppercase tracking-wider text-muted"
                 >
-                  Actualizaciones de la aplicación
+                  Acerca de DEPA
                 </h3>
                 <div className="mt-2.5 rounded-2xl border border-line bg-surface-2/40 p-4">
-                  {!inTauri ? (
-                    <p className="text-xs text-muted">
-                      Las actualizaciones automáticas están disponibles en la app de escritorio.
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-bold text-ink">
-                            {updater.status === 'available'
-                              ? `Nueva versión ${updater.version ?? ''} disponible`
-                              : updater.status === 'ready'
-                                ? 'Actualización lista para aplicar'
-                                : 'Versión de escritorio'}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-bold text-ink">Depa</p>
+                    <span
+                      title="Versión de la aplicación"
+                      className="rounded-full border border-line bg-surface px-2 py-0.5 text-[0.65rem] font-bold tabular-nums tracking-wide text-muted"
+                    >
+                      {versionLabel ?? '···'}
+                    </span>
+                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-muted">
+                      {environmentLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    Organizá las compras de tu primer departamento.
+                  </p>
+
+                  <div className="mt-3 border-t border-line pt-3">
+                    {!inTauri ? (
+                      <p className="text-xs text-muted">
+                        Estás usando la versión web. Las actualizaciones automáticas están
+                        disponibles en la app de escritorio.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-ink">
+                              {updater.status === 'available'
+                                ? `Nueva versión ${updater.version ?? ''} disponible`
+                                : updater.status === 'ready'
+                                  ? 'Actualización lista para aplicar'
+                                  : 'Actualizaciones'}
+                            </p>
+                            {updater.status === 'error' && (
+                              <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-danger">
+                                Error
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted">
+                            {updater.status === 'checking' && 'Buscando actualizaciones...'}
+                            {updater.status === 'downloading' &&
+                              (updater.progress !== null
+                                ? `Descargando actualización... ${updater.progress}%`
+                                : 'Descargando actualización...')}
+                            {updater.status === 'installing' && 'Instalando actualización...'}
+                            {updater.status === 'ready' &&
+                              'Reiniciá Depa para usar la nueva versión. Tus datos locales no se modifican.'}
+                            {updater.status === 'available' &&
+                              'Se descargará e instalará la nueva versión. Tus datos locales (base, imágenes y respaldos) quedan intactos.'}
+                            {updater.status === 'error' &&
+                              (updater.error ?? 'No se pudo completar la actualización.')}
+                            {updater.status === 'idle' &&
+                              (lastCheck === 'up-to-date'
+                                ? `Estás en la última versión${versionLabel ? ` (${versionLabel})` : ''}.`
+                                : 'Buscá actualizaciones desde GitHub Releases. Tus datos locales quedan intactos.')}
                           </p>
-                          {updater.status === 'error' && (
-                            <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide text-danger">
-                              Error
-                            </span>
+                          {updater.status === 'downloading' && (
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3">
+                              <div
+                                className="h-full rounded-full bg-accent transition-all"
+                                style={{ width: `${updater.progress ?? 0}%` }}
+                              />
+                            </div>
+                          )}
+                          {updater.status === 'available' && updater.notes && (
+                            <p className="mt-2 max-h-24 overflow-y-auto whitespace-pre-line rounded-xl border border-line bg-surface px-3 py-2 text-[0.7rem] text-muted">
+                              {updater.notes}
+                            </p>
                           )}
                         </div>
-                        <p className="mt-0.5 text-xs text-muted">
-                          {updater.status === 'checking' && 'Buscando actualizaciones...'}
-                          {updater.status === 'downloading' &&
-                            (updater.progress !== null
-                              ? `Descargando actualización... ${updater.progress}%`
-                              : 'Descargando actualización...')}
-                          {updater.status === 'installing' && 'Instalando actualización...'}
-                          {updater.status === 'ready' &&
-                            'Reiniciá Depa para usar la nueva versión. Tus datos locales no se modifican.'}
-                          {updater.status === 'available' &&
-                            'Se descargará e instalará la nueva versión. Tus datos locales (base, imágenes y respaldos) quedan intactos.'}
-                          {updater.status === 'error' &&
-                            (updater.error ?? 'No se pudo completar la actualización.')}
-                          {updater.status === 'idle' &&
-                            'Buscá actualizaciones desde GitHub Releases. Tus datos locales quedan intactos.'}
-                          {updater.currentVersion &&
-                          (updater.status === 'available' || updater.status === 'ready')
-                            ? ` Versión actual: ${updater.currentVersion}.`
-                            : ''}
-                        </p>
-                        {updater.status === 'downloading' && (
-                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3">
-                            <div
-                              className="h-full rounded-full bg-accent transition-all"
-                              style={{ width: `${updater.progress ?? 0}%` }}
-                            />
-                          </div>
-                        )}
-                        {updater.status === 'available' && updater.notes && (
-                          <p className="mt-2 max-h-24 overflow-y-auto whitespace-pre-line rounded-xl border border-line bg-surface px-3 py-2 text-[0.7rem] text-muted">
-                            {updater.notes}
-                          </p>
-                        )}
-                      </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {updater.status === 'ready' ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleRestartApp()}
-                            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
-                          >
-                            <Icon name="check" size={14} />
-                            Reiniciar ahora
-                          </button>
-                        ) : updater.status === 'available' ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleInstallUpdate()}
-                            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
-                          >
-                            <Icon name="download" size={14} />
-                            Descargar e instalar
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleCheckUpdates()}
-                            disabled={updaterBusy}
-                            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-2 text-xs font-bold text-ink transition-colors hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Icon name="download" size={14} />
-                            {updater.status === 'checking'
-                              ? 'Buscando...'
-                              : updater.status === 'downloading'
-                                ? 'Descargando...'
-                                : updater.status === 'installing'
-                                  ? 'Instalando...'
-                                  : updater.status === 'error'
-                                    ? 'Reintentar'
-                                    : 'Buscar actualizaciones'}
-                          </button>
-                        )}
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {updater.status === 'ready' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRestartApp()}
+                              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
+                            >
+                              <Icon name="check" size={14} />
+                              Reiniciar ahora
+                            </button>
+                          ) : updater.status === 'available' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleInstallUpdate()}
+                              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110"
+                            >
+                              <Icon name="download" size={14} />
+                              Descargar e instalar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleCheckUpdates()}
+                              disabled={updaterBusy}
+                              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-2 text-xs font-bold text-ink transition-colors hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Icon name="download" size={14} />
+                              {updater.status === 'checking'
+                                ? 'Buscando...'
+                                : updater.status === 'downloading'
+                                  ? 'Descargando...'
+                                  : updater.status === 'installing'
+                                    ? 'Instalando...'
+                                    : updater.status === 'error'
+                                      ? 'Reintentar'
+                                      : 'Buscar actualizaciones'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </section>
 
