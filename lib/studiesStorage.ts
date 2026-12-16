@@ -1,4 +1,4 @@
-import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite';
+import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
 import type { StudyItem, StudyKind, StudyStatus } from './types';
 
 export const LS_STUDIES_KEY = 'depa.studies.v1';
@@ -155,71 +155,54 @@ export async function saveStudies(studies: StudyItem[]): Promise<StorageWriteRes
   if (!isTauriEnv()) return { success: true };
 
   try {
-    await enqueueSqliteWrite(async () => {
+    return await enqueueSqliteSave(async () => {
       const db = await getDb();
-      await db.execute('BEGIN IMMEDIATE');
-      try {
-        if (studies.length === 0) {
-          await db.execute('DELETE FROM study_items');
-        } else {
-          const placeholders = studies.map((_, i) => `$${i + 1}`).join(', ');
-          await db.execute(
-            `DELETE FROM study_items WHERE id NOT IN (${placeholders})`,
-            studies.map((study) => study.id),
-          );
-          for (const study of studies) {
-            await db.execute(
-              `INSERT INTO study_items (
-                 id, kind, title, description, status, platform, instructor, url, progress,
-                 institution, period, grade, content, tagsJson, createdAt, updatedAt
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-               ON CONFLICT(id) DO UPDATE SET
-                 kind = excluded.kind,
-                 title = excluded.title,
-                 description = excluded.description,
-                 status = excluded.status,
-                 platform = excluded.platform,
-                 instructor = excluded.instructor,
-                 url = excluded.url,
-                 progress = excluded.progress,
-                 institution = excluded.institution,
-                 period = excluded.period,
-                 grade = excluded.grade,
-                 content = excluded.content,
-                 tagsJson = excluded.tagsJson,
-                 updatedAt = excluded.updatedAt`,
-              [
-                study.id,
-                study.kind,
-                study.title,
-                study.description,
-                study.status,
-                study.platform,
-                study.instructor,
-                study.url,
-                study.progress,
-                study.institution,
-                study.period,
-                study.grade,
-                study.content,
-                JSON.stringify(study.tags),
-                study.createdAt,
-                study.updatedAt,
-              ],
-            );
-          }
-        }
-        await db.execute('COMMIT');
-      } catch (error) {
-        try {
-          await db.execute('ROLLBACK');
-        } catch {
-          // Ignorar fallo en rollback.
-        }
-        throw error;
+
+      for (const study of studies) {
+        await db.execute(
+          `INSERT INTO study_items (
+             id, kind, title, description, status, platform, instructor, url, progress,
+             institution, period, grade, content, tagsJson, createdAt, updatedAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+           ON CONFLICT(id) DO UPDATE SET
+             kind = excluded.kind,
+             title = excluded.title,
+             description = excluded.description,
+             status = excluded.status,
+             platform = excluded.platform,
+             instructor = excluded.instructor,
+             url = excluded.url,
+             progress = excluded.progress,
+             institution = excluded.institution,
+             period = excluded.period,
+             grade = excluded.grade,
+             content = excluded.content,
+             tagsJson = excluded.tagsJson,
+             updatedAt = excluded.updatedAt`,
+          [
+            study.id,
+            study.kind,
+            study.title,
+            study.description,
+            study.status,
+            study.platform,
+            study.instructor,
+            study.url,
+            study.progress,
+            study.institution,
+            study.period,
+            study.grade,
+            study.content,
+            JSON.stringify(study.tags),
+            study.createdAt,
+            study.updatedAt,
+          ],
+        );
       }
+
+      // Purga de huérfanos al final: si el guardado falla antes, no se pierden filas.
+      await deleteSqliteOrphans(db, 'study_items', 'id', studies.map((study) => study.id));
     });
-    return { success: true };
   } catch (error) {
     console.error('Error guardando estudios en SQLite:', error);
     return { success: false, error };

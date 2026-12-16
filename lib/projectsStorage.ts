@@ -1,4 +1,4 @@
-import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite';
+import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
 import type {
   PersonalProject,
   ProjectChecklistItem,
@@ -178,67 +178,55 @@ export async function saveProjects(projects: PersonalProject[]): Promise<Storage
   if (!isTauriEnv()) return { success: true };
 
   try {
-    await enqueueSqliteWrite(async () => {
+    return await enqueueSqliteSave(async () => {
       const db = await getDb();
-      await db.execute('BEGIN IMMEDIATE');
-      try {
-        if (projects.length === 0) {
-          await db.execute('DELETE FROM personal_projects');
-        } else {
-          const placeholders = projects.map((_, i) => `$${i + 1}`).join(', ');
-          await db.execute(
-            `DELETE FROM personal_projects WHERE id NOT IN (${placeholders})`,
-            projects.map((project) => project.id),
-          );
-          for (const project of projects) {
-            await db.execute(
-              `INSERT INTO personal_projects (
-                 id, name, description, stackJson, status, priority, localPath, repoUrl,
-                 liveUrl, nextAction, checklistJson, notes, createdAt, updatedAt
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-               ON CONFLICT(id) DO UPDATE SET
-                 name = excluded.name,
-                 description = excluded.description,
-                 stackJson = excluded.stackJson,
-                 status = excluded.status,
-                 priority = excluded.priority,
-                 localPath = excluded.localPath,
-                 repoUrl = excluded.repoUrl,
-                 liveUrl = excluded.liveUrl,
-                 nextAction = excluded.nextAction,
-                 checklistJson = excluded.checklistJson,
-                 notes = excluded.notes,
-                 updatedAt = excluded.updatedAt`,
-              [
-                project.id,
-                project.name,
-                project.description,
-                JSON.stringify(project.stack),
-                project.status,
-                project.priority,
-                project.localPath,
-                project.repoUrl,
-                project.liveUrl,
-                project.nextAction,
-                JSON.stringify(project.checklist),
-                project.notes,
-                project.createdAt,
-                project.updatedAt,
-              ],
-            );
-          }
-        }
-        await db.execute('COMMIT');
-      } catch (error) {
-        try {
-          await db.execute('ROLLBACK');
-        } catch {
-          // Ignorar fallo en rollback.
-        }
-        throw error;
+
+      for (const project of projects) {
+        await db.execute(
+          `INSERT INTO personal_projects (
+             id, name, description, stackJson, status, priority, localPath, repoUrl,
+             liveUrl, nextAction, checklistJson, notes, createdAt, updatedAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             description = excluded.description,
+             stackJson = excluded.stackJson,
+             status = excluded.status,
+             priority = excluded.priority,
+             localPath = excluded.localPath,
+             repoUrl = excluded.repoUrl,
+             liveUrl = excluded.liveUrl,
+             nextAction = excluded.nextAction,
+             checklistJson = excluded.checklistJson,
+             notes = excluded.notes,
+             updatedAt = excluded.updatedAt`,
+          [
+            project.id,
+            project.name,
+            project.description,
+            JSON.stringify(project.stack),
+            project.status,
+            project.priority,
+            project.localPath,
+            project.repoUrl,
+            project.liveUrl,
+            project.nextAction,
+            JSON.stringify(project.checklist),
+            project.notes,
+            project.createdAt,
+            project.updatedAt,
+          ],
+        );
       }
+
+      // Purga de huérfanos al final: si el guardado falla antes, no se pierden filas.
+      await deleteSqliteOrphans(
+        db,
+        'personal_projects',
+        'id',
+        projects.map((project) => project.id),
+      );
     });
-    return { success: true };
   } catch (error) {
     console.error('Error guardando proyectos en SQLite:', error);
     return { success: false, error };

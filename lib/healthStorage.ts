@@ -1,4 +1,4 @@
-import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite';
+import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
 import type {
   HealthLog,
   HealthMeal,
@@ -247,12 +247,7 @@ async function replaceTable(
   table: string,
   ids: string[],
 ): Promise<void> {
-  if (ids.length === 0) {
-    await db.execute(`DELETE FROM ${table}`);
-    return;
-  }
-  const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
-  await db.execute(`DELETE FROM ${table} WHERE id NOT IN (${placeholders})`, ids);
+  await deleteSqliteOrphans(db, table, 'id', ids);
 }
 
 export async function saveHealth(data: HealthData): Promise<StorageWriteResult> {
@@ -268,104 +263,94 @@ export async function saveHealth(data: HealthData): Promise<StorageWriteResult> 
   if (!isTauriEnv()) return { success: true };
 
   try {
-    await enqueueSqliteWrite(async () => {
+    return await enqueueSqliteSave(async () => {
       const db = await getDb();
-      await db.execute('BEGIN IMMEDIATE');
-      try {
-        await replaceTable(db, 'health_meals', data.meals.map((meal) => meal.id));
-        for (const meal of data.meals) {
-          await db.execute(
-            `INSERT INTO health_meals (
-               id, title, mealType, isFavoriteRecipe, isHealthy, ingredientsJson, prepMinutes,
-               date, notes, createdAt
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT(id) DO UPDATE SET
-               title = excluded.title,
-               mealType = excluded.mealType,
-               isFavoriteRecipe = excluded.isFavoriteRecipe,
-               isHealthy = excluded.isHealthy,
-               ingredientsJson = excluded.ingredientsJson,
-               prepMinutes = excluded.prepMinutes,
-               date = excluded.date,
-               notes = excluded.notes`,
-            [
-              meal.id,
-              meal.title,
-              meal.mealType,
-              meal.isFavoriteRecipe ? 1 : 0,
-              meal.isHealthy ? 1 : 0,
-              JSON.stringify(meal.ingredients),
-              meal.prepMinutes,
-              meal.date,
-              meal.notes,
-              meal.createdAt,
-            ],
-          );
-        }
 
-        await replaceTable(db, 'health_logs', data.logs.map((log) => log.id));
-        for (const log of data.logs) {
-          await db.execute(
-            `INSERT INTO health_logs (
-               id, date, waterGlasses, sleepHours, energyLevel, weightKg, notes, createdAt
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT(id) DO UPDATE SET
-               date = excluded.date,
-               waterGlasses = excluded.waterGlasses,
-               sleepHours = excluded.sleepHours,
-               energyLevel = excluded.energyLevel,
-               weightKg = excluded.weightKg,
-               notes = excluded.notes`,
-            [
-              log.id,
-              log.date,
-              log.waterGlasses,
-              log.sleepHours,
-              log.energyLevel,
-              log.weightKg,
-              log.notes,
-              log.createdAt,
-            ],
-          );
-        }
-
-        await replaceTable(db, 'health_records', data.records.map((record) => record.id));
-        for (const record of data.records) {
-          await db.execute(
-            `INSERT INTO health_records (
-               id, kind, title, specialtyOrSchedule, date, status, notes, createdAt
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT(id) DO UPDATE SET
-               kind = excluded.kind,
-               title = excluded.title,
-               specialtyOrSchedule = excluded.specialtyOrSchedule,
-               date = excluded.date,
-               status = excluded.status,
-               notes = excluded.notes`,
-            [
-              record.id,
-              record.kind,
-              record.title,
-              record.specialtyOrSchedule,
-              record.date,
-              record.status,
-              record.notes,
-              record.createdAt,
-            ],
-          );
-        }
-
-        await db.execute('COMMIT');
-      } catch (error) {
-        try {
-          await db.execute('ROLLBACK');
-        } catch {
-          // Ignorar fallo en rollback.
-        }
-        throw error;
+      for (const meal of data.meals) {
+        await db.execute(
+          `INSERT INTO health_meals (
+             id, title, mealType, isFavoriteRecipe, isHealthy, ingredientsJson, prepMinutes,
+             date, notes, createdAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT(id) DO UPDATE SET
+             title = excluded.title,
+             mealType = excluded.mealType,
+             isFavoriteRecipe = excluded.isFavoriteRecipe,
+             isHealthy = excluded.isHealthy,
+             ingredientsJson = excluded.ingredientsJson,
+             prepMinutes = excluded.prepMinutes,
+             date = excluded.date,
+             notes = excluded.notes`,
+          [
+            meal.id,
+            meal.title,
+            meal.mealType,
+            meal.isFavoriteRecipe ? 1 : 0,
+            meal.isHealthy ? 1 : 0,
+            JSON.stringify(meal.ingredients),
+            meal.prepMinutes,
+            meal.date,
+            meal.notes,
+            meal.createdAt,
+          ],
+        );
       }
+
+      for (const log of data.logs) {
+        await db.execute(
+          `INSERT INTO health_logs (
+             id, date, waterGlasses, sleepHours, energyLevel, weightKg, notes, createdAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT(id) DO UPDATE SET
+             date = excluded.date,
+             waterGlasses = excluded.waterGlasses,
+             sleepHours = excluded.sleepHours,
+             energyLevel = excluded.energyLevel,
+             weightKg = excluded.weightKg,
+             notes = excluded.notes`,
+          [
+            log.id,
+            log.date,
+            log.waterGlasses,
+            log.sleepHours,
+            log.energyLevel,
+            log.weightKg,
+            log.notes,
+            log.createdAt,
+          ],
+        );
+      }
+
+      for (const record of data.records) {
+        await db.execute(
+          `INSERT INTO health_records (
+             id, kind, title, specialtyOrSchedule, date, status, notes, createdAt
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT(id) DO UPDATE SET
+             kind = excluded.kind,
+             title = excluded.title,
+             specialtyOrSchedule = excluded.specialtyOrSchedule,
+             date = excluded.date,
+             status = excluded.status,
+             notes = excluded.notes`,
+          [
+            record.id,
+            record.kind,
+            record.title,
+            record.specialtyOrSchedule,
+            record.date,
+            record.status,
+            record.notes,
+            record.createdAt,
+          ],
+        );
+      }
+
+      // La purga de huérfanos va al final: si algo falla antes, no se pierden filas.
+      await replaceTable(db, 'health_meals', data.meals.map((meal) => meal.id));
+      await replaceTable(db, 'health_logs', data.logs.map((log) => log.id));
+      await replaceTable(db, 'health_records', data.records.map((record) => record.id));
     });
-    return { success: true };
   } catch (error) {
     console.error('Error guardando salud en SQLite:', error);
     return { success: false, error };

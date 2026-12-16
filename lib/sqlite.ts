@@ -10,7 +10,7 @@ const isTauri = () =>
 let dbPromise: Promise<Database> | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
 
-function isLockOrBusyError(err: unknown): boolean {
+export function isSqliteRetryableError(err: unknown): boolean {
   const message =
     err instanceof Error
       ? err.message
@@ -44,7 +44,7 @@ export async function withSqliteRetry<T>(
     try {
       return await operation();
     } catch (err) {
-      if (!isLockOrBusyError(err) || attempt >= maxRetries) {
+      if (!isSqliteRetryableError(err) || attempt >= maxRetries) {
         throw err;
       }
       const delayMs = Math.min(800, 75 * Math.pow(1.6, attempt));
@@ -59,6 +59,57 @@ export function enqueueSqliteWrite<T>(task: () => Promise<T>): Promise<T> {
   const next = writeQueue.then(runTask, runTask);
   writeQueue = next.catch(() => undefined);
   return next;
+}
+
+export type SqliteSaveResult = { success: boolean; error?: unknown };
+
+/**
+ * Encola una escritura compuesta de varias sentencias (sin transacciones manuales).
+ * `@tauri-apps/plugin-sql` usa un pool de conexiones: `BEGIN`/`COMMIT` en llamadas
+ * separadas pueden caer en conexiones distintas y romper (`no transaction is active`).
+ * La serialización de la cola + auto-commit por sentencia mantienen la integridad.
+ *
+ * Los errores de lock/busy se relanzan para que `withSqliteRetry` reintente la tarea
+ * completa; cualquier otro error se reporta como fallo sin romper la cola.
+ */
+export function enqueueSqliteSave(task: () => Promise<void>): Promise<SqliteSaveResult> {
+  return enqueueSqliteWrite(async () => {
+    try {
+      await task();
+      return { success: true };
+    } catch (error) {
+      if (isSqliteRetryableError(error)) throw error;
+      return { success: false, error };
+    }
+  });
+}
+
+const SQLITE_ID_CHUNK = 400;
+
+/**
+ * Borra las filas que ya no existen en memoria sin usar `NOT IN (...)` con miles de
+ * parámetros (SQLite limita las variables por sentencia). Se ejecuta al final de cada
+ * escritura para conservar la integridad sin transacciones manuales.
+ */
+export async function deleteSqliteOrphans(
+  db: Database,
+  table: string,
+  column: string,
+  keepValues: string[],
+): Promise<void> {
+  const keep = new Set(keepValues);
+  const rows = await db.select<Record<string, unknown>[]>(
+    `SELECT ${column} AS value FROM ${table}`,
+  );
+  const orphans = rows
+    .map((row) => row.value)
+    .filter((value): value is string => typeof value === 'string' && !keep.has(value));
+
+  for (let index = 0; index < orphans.length; index += SQLITE_ID_CHUNK) {
+    const chunk = orphans.slice(index, index + SQLITE_ID_CHUNK);
+    const placeholders = chunk.map((_, position) => `$${position + 1}`).join(', ');
+    await db.execute(`DELETE FROM ${table} WHERE ${column} IN (${placeholders})`, chunk);
+  }
 }
 
 export async function getDb(): Promise<Database> {

@@ -1,5 +1,5 @@
 import type { Note, NoteChecklistItem, NoteColorId } from './types';
-import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
+import { enqueueSqliteSave, getDb, withSqliteRetry, deleteSqliteOrphans } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
 
 const VALID_COLORS: NoteColorId[] = ['default', 'mint', 'amber', 'coral', 'sky', 'lavender'];
 export const LS_NOTES_KEY = 'depa_notes_v1';
@@ -130,19 +130,8 @@ export async function saveNotes(notes: Note[]): Promise<void> {
   }
 
   try {
-    await enqueueSqliteWrite(async () => {
+    await enqueueSqliteSave(async () => {
       const db = await getDb(); // 👈 USAMOS LA CONEXIÓN OFICIAL
-
-      if (notes.length === 0) {
-        await db.execute('DELETE FROM notes');
-        return;
-      }
-
-      const placeholders = notes.map((_, i) => `$${i + 1}`).join(', ');
-      await db.execute(
-        `DELETE FROM notes WHERE id NOT IN (${placeholders})`,
-        notes.map((n) => n.id)
-      );
 
       for (const note of notes) {
         await db.execute(
@@ -174,6 +163,9 @@ export async function saveNotes(notes: Note[]): Promise<void> {
           ]
         );
       }
+
+      // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
+      await deleteSqliteOrphans(db, 'notes', 'id', notes.map((n) => n.id));
     });
   } catch (err) {
     console.error('Error guardando notas en SQLite:', err);

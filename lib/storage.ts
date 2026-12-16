@@ -1,4 +1,10 @@
-import { getDb, enqueueSqliteWrite } from './sqlite';
+import {
+  deleteSqliteOrphans,
+  enqueueSqliteSave,
+  getDb,
+  withSqliteRetry,
+  type SqliteSaveResult,
+} from './sqlite';
 import {
   STORAGE_KEYS,
   DEFAULT_PREFS,
@@ -71,9 +77,8 @@ function parsePrefsRaw(raw: string | null): Prefs {
 export async function loadPrefs(): Promise<Prefs> {
   try {
     const db = await getDb();
-    const rows = await db.select<{ value: string }[]>(
-      'SELECT value FROM app_prefs WHERE key = $1',
-      ['main'],
+    const rows = await withSqliteRetry(() =>
+      db.select<{ value: string }[]>('SELECT value FROM app_prefs WHERE key = $1', ['main']),
     );
 
     let raw: string | null = rows[0]?.value ?? null;
@@ -81,11 +86,13 @@ export async function loadPrefs(): Promise<Prefs> {
     if (!raw && typeof window !== 'undefined') {
       raw = localStorage.getItem(STORAGE_KEYS.PREFS);
       if (raw) {
-        await enqueueSqliteWrite(() =>
-          db.execute(
-            'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-            ['main', raw],
-          ),
+        await enqueueSqliteSave(() =>
+          db
+            .execute(
+              'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+              ['main', raw],
+            )
+            .then(() => undefined),
         );
       }
     }
@@ -108,7 +115,7 @@ export async function savePrefs(prefs: Prefs): Promise<void> {
   }
 
   try {
-    await enqueueSqliteWrite(async () => {
+    await enqueueSqliteSave(async () => {
       const db = await getDb();
       await db.execute(
         'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -137,19 +144,14 @@ async function deleteRemovedRows(
   column: string,
   keepValues: string[],
 ) {
-  if (keepValues.length === 0) {
-    await db.execute(`DELETE FROM ${table}`);
-    return;
-  }
-  const placeholders = keepValues.map((_, idx) => `$${idx + 1}`).join(', ');
-  await db.execute(`DELETE FROM ${table} WHERE ${column} NOT IN (${placeholders})`, keepValues);
+  await deleteSqliteOrphans(db, table, column, keepValues);
 }
 
 export async function loadItems(): Promise<Item[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM items ORDER BY createdAt DESC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>('SELECT * FROM items ORDER BY createdAt DESC'),
     );
 
     return rows
@@ -255,21 +257,16 @@ async function writeItemsDirect(items: Item[]) {
   }
 }
 
-export function saveItems(items: Item[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeItemsDirect(items);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveItems(items: Item[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeItemsDirect(items));
 }
 
 export async function loadCategories(): Promise<string[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<{ name: string }[]>('SELECT name FROM categories');
+    const rows = await withSqliteRetry(() =>
+      db.select<{ name: string }[]>('SELECT name FROM categories'),
+    );
     return rows.map((r) => r.name);
   } catch {
     return [];
@@ -285,23 +282,16 @@ async function writeCategoriesDirect(categories: string[]) {
   }
 }
 
-export function saveCategories(
-  categories: string[],
-): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeCategoriesDirect(categories);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveCategories(categories: string[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeCategoriesDirect(categories));
 }
 
 export async function loadAccounts(): Promise<Account[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>('SELECT * FROM accounts');
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>('SELECT * FROM accounts'),
+    );
     return rows.map(normalizeAccount).filter((a): a is Account => a !== null);
   } catch {
     return [];
@@ -337,22 +327,15 @@ async function writeAccountsDirect(accounts: Account[]) {
   }
 }
 
-export function saveAccounts(accounts: Account[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeAccountsDirect(accounts);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveAccounts(accounts: Account[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeAccountsDirect(accounts));
 }
 
 export async function loadTransactions(): Promise<Transaction[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM transactions ORDER BY date DESC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>('SELECT * FROM transactions ORDER BY date DESC'),
     );
     return rows.map(normalizeTransaction).filter((t): t is Transaction => t !== null);
   } catch {
@@ -391,24 +374,15 @@ async function writeTransactionsDirect(transactions: Transaction[]) {
   }
 }
 
-export function saveTransactions(
-  transactions: Transaction[],
-): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeTransactionsDirect(transactions);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveTransactions(transactions: Transaction[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeTransactionsDirect(transactions));
 }
 
 export async function loadSavingsGoals(): Promise<SavingsGoal[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM savings_goals ORDER BY createdAt DESC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>('SELECT * FROM savings_goals ORDER BY createdAt DESC'),
     );
     return rows.map(normalizeSavingsGoal).filter((g): g is SavingsGoal => g !== null);
   } catch {
@@ -441,24 +415,15 @@ async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
   }
 }
 
-export function saveSavingsGoals(
-  goals: SavingsGoal[],
-): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeSavingsGoalsDirect(goals);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveSavingsGoals(goals: SavingsGoal[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeSavingsGoalsDirect(goals));
 }
 
 export async function loadDebts(): Promise<Debt[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM debts ORDER BY createdAt DESC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>('SELECT * FROM debts ORDER BY createdAt DESC'),
     );
     return rows.map(normalizeDebt).filter((d): d is Debt => d !== null);
   } catch {
@@ -496,22 +461,17 @@ async function writeDebtsDirect(debts: Debt[]) {
   }
 }
 
-export function saveDebts(debts: Debt[]): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeDebtsDirect(debts);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveDebts(debts: Debt[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeDebtsDirect(debts));
 }
 
 export async function loadRecurringExpenses(): Promise<RecurringExpense[]> {
   try {
     const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM recurring_expenses ORDER BY dueDay ASC',
+    const rows = await withSqliteRetry(() =>
+      db.select<Record<string, unknown>[]>(
+        'SELECT * FROM recurring_expenses ORDER BY dueDay ASC',
+      ),
     );
     return rows
       .map(normalizeRecurringExpense)
@@ -554,17 +514,8 @@ async function writeRecurringExpensesDirect(expenses: RecurringExpense[]) {
   }
 }
 
-export function saveRecurringExpenses(
-  expenses: RecurringExpense[],
-): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeRecurringExpensesDirect(expenses);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
-  });
+export function saveRecurringExpenses(expenses: RecurringExpense[]): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(() => writeRecurringExpensesDirect(expenses));
 }
 
 export async function loadPantryItems(): Promise<PantryItem[]> {
@@ -705,23 +656,19 @@ export function saveAllState(data: {
   transactions: Transaction[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
-  pantryItems: PantryItem[];
-  groceryReceipts: GroceryReceipt[];
-}): Promise<{ success: boolean; error?: unknown }> {
-  return enqueueSqliteWrite(async () => {
-    try {
-      await writeItemsDirect(data.items);
-      await writeCategoriesDirect(data.categories);
-      await writeAccountsDirect(data.accounts);
-      await writeSavingsGoalsDirect(data.savingsGoals);
-      await writeRecurringExpensesDirect(data.recurringExpenses);
-      await writeDebtsDirect(data.debts);
-      await writePantryItemsDirect(data.pantryItems);
-      await writeGroceryReceiptsDirect(data.groceryReceipts);
-      await writeTransactionsDirect(data.transactions);
-      return { success: true };
-    } catch (error) {
-      return { success: false, error };
-    }
+  /** Solo se reescribe si se provee: evita borrar el espejo cuando el estado no lo carga. */
+  pantryItems?: PantryItem[];
+  groceryReceipts?: GroceryReceipt[];
+}): Promise<SqliteSaveResult> {
+  return enqueueSqliteSave(async () => {
+    await writeItemsDirect(data.items);
+    await writeCategoriesDirect(data.categories);
+    await writeAccountsDirect(data.accounts);
+    await writeSavingsGoalsDirect(data.savingsGoals);
+    await writeRecurringExpensesDirect(data.recurringExpenses);
+    await writeDebtsDirect(data.debts);
+    if (data.pantryItems) await writePantryItemsDirect(data.pantryItems);
+    if (data.groceryReceipts) await writeGroceryReceiptsDirect(data.groceryReceipts);
+    await writeTransactionsDirect(data.transactions);
   });
 }

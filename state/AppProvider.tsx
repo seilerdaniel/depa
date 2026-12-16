@@ -1460,11 +1460,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   });
   const [isStudiesLoading, setIsStudiesLoading] = useState(true);
   const studiesHydrated = useRef(false);
+  const studiesSavedSnapshot = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     void loadStudies().then((loaded) => {
       if (!alive) return;
+      studiesSavedSnapshot.current = JSON.stringify(loaded);
       setStudies(loaded);
       studiesHydrated.current = true;
       setIsStudiesLoading(false);
@@ -1476,6 +1478,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     if (!studiesHydrated.current) return;
+    const serialized = JSON.stringify(studies);
+    if (studiesSavedSnapshot.current === serialized) return;
+    studiesSavedSnapshot.current = serialized;
     void saveStudies(studies);
   }, [studies]);
 
@@ -1543,11 +1548,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   });
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const projectsHydrated = useRef(false);
+  const projectsSavedSnapshot = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     void loadProjects().then((loaded) => {
       if (!alive) return;
+      projectsSavedSnapshot.current = JSON.stringify(loaded);
       setProjects(loaded);
       projectsHydrated.current = true;
       setIsProjectsLoading(false);
@@ -1559,6 +1566,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     if (!projectsHydrated.current) return;
+    const serialized = JSON.stringify(projects);
+    if (projectsSavedSnapshot.current === serialized) return;
+    projectsSavedSnapshot.current = serialized;
     void saveProjects(projects);
   }, [projects]);
 
@@ -1693,11 +1703,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   });
   const [isHealthLoading, setIsHealthLoading] = useState(true);
   const healthHydrated = useRef(false);
+  const healthSavedSnapshot = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     void loadHealth().then((loaded) => {
       if (!alive) return;
+      healthSavedSnapshot.current = JSON.stringify(loaded);
       setHealthData(loaded);
       healthHydrated.current = true;
       setIsHealthLoading(false);
@@ -1709,6 +1721,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     if (!healthHydrated.current) return;
+    const serialized = JSON.stringify(healthData);
+    if (healthSavedSnapshot.current === serialized) return;
+    healthSavedSnapshot.current = serialized;
     void saveHealth(healthData);
   }, [healthData]);
 
@@ -2293,8 +2308,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         recurringExpenses: state.recurringExpenses,
         debts: state.debts,
         transactions: state.transactions,
-        pantryItems: state.pantryItems,
-        groceryReceipts: state.groceryReceipts,
       });
 
       if (!res.success) {
@@ -2310,8 +2323,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     state.savingsGoals,
     state.recurringExpenses,
     state.debts,
-    state.pantryItems,
-    state.groceryReceipts,
     state.ready,
     showToast,
   ]);

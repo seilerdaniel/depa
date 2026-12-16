@@ -1,4 +1,9 @@
-import { enqueueSqliteWrite, getDb, withSqliteRetry } from './sqlite';
+import {
+  deleteSqliteOrphans,
+  enqueueSqliteSave,
+  getDb,
+  withSqliteRetry,
+} from './sqlite';
 import type {
   EffortLevel,
   ExerciseSetLog,
@@ -278,17 +283,8 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
     return;
   }
   try {
-    await enqueueSqliteWrite(async () => {
+    await enqueueSqliteSave(async () => {
       const db = await ensureWorkoutTables();
-      if (routines.length === 0) {
-        await db.execute('DELETE FROM workout_routines');
-        return;
-      }
-      const placeholders = routines.map((_, i) => `$${i + 1}`).join(', ');
-      await db.execute(
-        `DELETE FROM workout_routines WHERE id NOT IN (${placeholders})`,
-        routines.map((r) => r.id),
-      );
       for (const r of routines) {
         await db.execute(
           `INSERT INTO workout_routines (
@@ -315,6 +311,9 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
           ],
         );
       }
+
+      // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
+      await deleteSqliteOrphans(db, 'workout_routines', 'id', routines.map((r) => r.id));
     });
   } catch (err) {
     console.error('Error guardando rutinas en SQLite:', err);
@@ -356,17 +355,8 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
     return;
   }
   try {
-    await enqueueSqliteWrite(async () => {
+    await enqueueSqliteSave(async () => {
       const db = await ensureWorkoutTables();
-      if (sessions.length === 0) {
-        await db.execute('DELETE FROM workout_sessions');
-        return;
-      }
-      const placeholders = sessions.map((_, i) => `$${i + 1}`).join(', ');
-      await db.execute(
-        `DELETE FROM workout_sessions WHERE id NOT IN (${placeholders})`,
-        sessions.map((s) => s.id),
-      );
       for (const s of sessions) {
         await db.execute(
           `INSERT INTO workout_sessions (
@@ -393,6 +383,9 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
           ],
         );
       }
+
+      // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
+      await deleteSqliteOrphans(db, 'workout_sessions', 'id', sessions.map((s) => s.id));
     });
   } catch (err) {
     console.error('Error guardando sesiones de entrenamiento en SQLite:', err);
