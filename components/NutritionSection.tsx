@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useGrocery, useToast, useUI } from '@/state/AppProvider';
 import {
   MEAL_SLOT_LABELS,
@@ -231,6 +231,16 @@ export function NutritionSection() {
   const [planSlots, setPlanSlots] = useState<WeeklyMealPlanSlot[]>(() =>
     typeof window === 'undefined' ? [] : loadWeeklyMealPlan(),
   );
+
+  useEffect(() => {
+    const reload = () => {
+      setRecipes(loadRecipes());
+      setMealLogs(loadMealLogs());
+      setPlanSlots(loadWeeklyMealPlan());
+    };
+    window.addEventListener('depa:restore-lifestyle-modules', reload);
+    return () => window.removeEventListener('depa:restore-lifestyle-modules', reload);
+  }, []);
 
   const persistRecipes = (next: RecipeItem[]) => {
     setRecipes(next);

@@ -60,6 +60,7 @@ export interface CalendarDisplayEntry {
 
 export const CALENDAR_STORAGE_KEY = 'depa.calendar.events.v1';
 export const CALENDAR_OVERLAY_STORAGE_KEY = 'depa.calendar.overlays.v1';
+export const CALENDAR_EVENTS_CHANGE_EVENT = 'depa:calendar-events-changed';
 
 export const DEFAULT_CALENDAR_OVERLAYS: CalendarOverlaySettings = {
   tasks: true,
@@ -314,6 +315,7 @@ export function saveCalendarEvents(events: CalendarEventItem[]): void {
       CALENDAR_STORAGE_KEY,
       JSON.stringify(normalizeCalendarEventsList(events)),
     );
+    window.dispatchEvent(new Event(CALENDAR_EVENTS_CHANGE_EVENT));
   } catch {
     // Ignorar errores de cuota/almacenamiento en entorno local
   }

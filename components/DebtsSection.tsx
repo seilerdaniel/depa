@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useFinance, useToast } from '@/state/AppProvider';
 import { createId, money, parsePrice } from '@/lib/utils';
 import {
@@ -128,6 +128,12 @@ export function DebtsSection() {
   const [debts, setDebts] = useState<DebtItem[]>(() =>
     typeof window === 'undefined' ? [] : loadDebts(),
   );
+
+  useEffect(() => {
+    const reload = () => setDebts(loadDebts());
+    window.addEventListener('depa:restore-lifestyle-modules', reload);
+    return () => window.removeEventListener('depa:restore-lifestyle-modules', reload);
+  }, []);
 
   const commit = (next: DebtItem[]) => {
     setDebts(next);

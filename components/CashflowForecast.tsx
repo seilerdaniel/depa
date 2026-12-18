@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useData, useFinance, usePrefs } from '@/state/AppProvider';
 import { buildCashflowForecast, money, parsePrice } from '@/lib/utils';
+import { DEBTS_CHANGE_EVENT, loadDebts, type DebtItem } from '@/lib/debts';
 import { Icon } from './Icon';
 
 const CHART_WIDTH = 640;
@@ -25,15 +26,45 @@ export function CashflowForecast() {
   const { prefs } = usePrefs();
 
   const [incomeDraft, setIncomeDraft] = useState<string | null>(null);
+  const [realDebts, setRealDebts] = useState<DebtItem[]>(() =>
+    typeof window === 'undefined' ? [] : loadDebts(),
+  );
+
+  useEffect(() => {
+    const syncDebts = () => setRealDebts(loadDebts());
+    window.addEventListener(DEBTS_CHANGE_EVENT, syncDebts);
+    window.addEventListener('depa:restore-lifestyle-modules', syncDebts);
+    return () => {
+      window.removeEventListener(DEBTS_CHANGE_EVENT, syncDebts);
+      window.removeEventListener('depa:restore-lifestyle-modules', syncDebts);
+    };
+  }, []);
 
   const forecast = useMemo(() => {
     const parsed = incomeDraft === null ? null : parsePrice(incomeDraft);
     const override = parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 
     return buildCashflowForecast(
-      items, transactions, accounts, override, recurringExpenses, new Date(), prefs.usdRate ?? undefined, debts,
+      items,
+      transactions,
+      accounts,
+      override,
+      recurringExpenses,
+      new Date(),
+      prefs.usdRate ?? undefined,
+      debts,
+      realDebts,
     );
-  }, [items, transactions, accounts, incomeDraft, recurringExpenses, prefs.usdRate, debts]);
+  }, [
+    items,
+    transactions,
+    accounts,
+    incomeDraft,
+    recurringExpenses,
+    prefs.usdRate,
+    debts,
+    realDebts,
+  ]);
 
   const peak = useMemo(
     () => readableMax(

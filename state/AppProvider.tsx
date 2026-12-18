@@ -64,6 +64,19 @@ import {
 } from '@/lib/utils';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
 import {
+  loadMealLogs,
+  loadRecipes,
+  loadWeeklyMealPlan,
+  saveMealLogs,
+  saveRecipes,
+  saveWeeklyMealPlan,
+} from '@/lib/nutrition';
+import {
+  loadDebts as loadDebtItems,
+  normalizeDebtItem,
+  saveDebts as saveDebtItems,
+} from '@/lib/debts';
+import {
   loadHomeMaintenance,
   loadHomeSpaces,
   normalizeHomeSpace,
@@ -79,6 +92,7 @@ import type {
   CalendarOverlaySettings,
   Currency,
   Debt,
+  DebtItem,
   EffortLevel,
   GroceryReceipt,
   HabitItem,
@@ -90,9 +104,11 @@ import type {
   HealthRecordStatus,
   Installments,
   Item,
+  MealLogEntry,
   PantryItem,
   PersonalProject,
   Prefs,
+  RecipeItem,
   RecurringExpense,
   SavingsGoal,
   StudyItem,
@@ -101,6 +117,7 @@ import type {
   TaskList,
   Transaction,
   View,
+  WeeklyMealPlanSlot,
   WorkoutFocus,
   WorkoutRoutine,
   WorkoutRoutineTemplateExercise,
@@ -636,6 +653,12 @@ export interface BackupModulesData {
   };
   calendarEvents?: CalendarEventItem[];
   calendarOverlays?: CalendarOverlaySettings;
+  debtItems?: DebtItem[];
+  nutrition?: {
+    recipes?: RecipeItem[];
+    meals?: MealLogEntry[];
+    weeklyPlan?: WeeklyMealPlanSlot[];
+  };
 }
 
 export interface BackupExportData extends BackupModulesData {
@@ -647,6 +670,12 @@ export interface BackupExportData extends BackupModulesData {
   savingsGoals: SavingsGoal[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
+  debtItems: DebtItem[];
+  nutrition: {
+    recipes: RecipeItem[];
+    meals: MealLogEntry[];
+    weeklyPlan: WeeklyMealPlanSlot[];
+  };
   studies: StudyItem[];
   personalProjects: PersonalProject[];
   version: number;
@@ -2166,6 +2195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       savingsGoals: snapshot.savingsGoals,
       recurringExpenses: snapshot.recurringExpenses,
       debts: snapshot.debts,
+      debtItems: loadDebtItems(),
       tasksState: {
         taskLists: Array.isArray(tasksState.taskLists) ? tasksState.taskLists : [],
         tasks: Array.isArray(tasksState.tasks) ? tasksState.tasks : [],
@@ -2184,6 +2214,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       homeCare: {
         spaces: loadHomeSpaces(),
         maintenance: loadHomeMaintenance(),
+      },
+      nutrition: {
+        recipes: loadRecipes(),
+        meals: loadMealLogs(),
+        weeklyPlan: loadWeeklyMealPlan(),
       },
       calendarEvents: loadCalendarEvents(),
       calendarOverlays: loadCalendarOverlays(),
@@ -3608,6 +3643,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
             saveHomeMaintenance(maintenance);
             restoredLifestyle = true;
           }
+        }
+
+        if (Array.isArray(parsed.debtItems)) {
+          const validDebtItems = parsed.debtItems
+            .map((entry: unknown) => normalizeDebtItem(entry))
+            .filter((debt): debt is DebtItem => debt !== null);
+          saveDebtItems(validDebtItems);
+          restoredLifestyle = true;
+        }
+
+        if (parsed.nutrition && typeof parsed.nutrition === 'object') {
+          const nutrition = parsed.nutrition as {
+            recipes?: unknown;
+            meals?: unknown;
+            weeklyPlan?: unknown;
+          };
+          let restoredNutrition = false;
+          if (Array.isArray(nutrition.recipes)) {
+            saveRecipes(nutrition.recipes as RecipeItem[]);
+            restoredNutrition = true;
+          }
+          if (Array.isArray(nutrition.meals)) {
+            saveMealLogs(nutrition.meals as MealLogEntry[]);
+            restoredNutrition = true;
+          }
+          if (Array.isArray(nutrition.weeklyPlan)) {
+            saveWeeklyMealPlan(nutrition.weeklyPlan as WeeklyMealPlanSlot[]);
+            restoredNutrition = true;
+          }
+          if (restoredNutrition) restoredLifestyle = true;
         }
 
         const nextCalendarEvents =

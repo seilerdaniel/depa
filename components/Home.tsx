@@ -18,7 +18,11 @@ import {
 import { HOME_MODULES, PRIORITY, PRIORITY_LIST, DEFAULT_PREFS } from '@/lib/config';
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
-import { loadCalendarEvents, toIsoDateLocal } from '@/lib/calendarAgenda';
+import {
+  CALENDAR_EVENTS_CHANGE_EVENT,
+  loadCalendarEvents,
+  toIsoDateLocal,
+} from '@/lib/calendarAgenda';
 import {
   currentDateKey,
   currentMonthKey,
@@ -37,6 +41,7 @@ import {
 } from './homeCardTheme';
 import type {
   Account,
+  CalendarEventItem,
   Currency,
   HealthLog,
   HealthMeal,
@@ -620,6 +625,22 @@ export function Home() {
     };
   }, []);
 
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>(() =>
+    typeof window === 'undefined' ? [] : loadCalendarEvents(),
+  );
+
+  useEffect(() => {
+    const syncCalendarEvents = () => setCalendarEvents(loadCalendarEvents());
+    window.addEventListener(CALENDAR_EVENTS_CHANGE_EVENT, syncCalendarEvents);
+    window.addEventListener('depa:restore-lifestyle-modules', syncCalendarEvents);
+    window.addEventListener('storage', syncCalendarEvents);
+    return () => {
+      window.removeEventListener(CALENDAR_EVENTS_CHANGE_EVENT, syncCalendarEvents);
+      window.removeEventListener('depa:restore-lifestyle-modules', syncCalendarEvents);
+      window.removeEventListener('storage', syncCalendarEvents);
+    };
+  }, []);
+
   useEffect(() => {
     if (!quickModal) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1101,7 +1122,6 @@ export function Home() {
       : undefined;
 
     const todayIso = toIsoDateLocal(new Date());
-    const calendarEvents = loadCalendarEvents();
     const openEvents = calendarEvents.filter((ev) => !ev.completed);
     const todayEventsCount = openEvents.filter((ev) => ev.date === todayIso).length;
 
@@ -1287,7 +1307,19 @@ export function Home() {
         };
       })(),
     };
-  }, [summary, prefs.budget, fmt, routines, sessions, studies, projects, meals, logs, records]);
+  }, [
+    summary,
+    prefs.budget,
+    fmt,
+    routines,
+    sessions,
+    studies,
+    projects,
+    meals,
+    logs,
+    records,
+    calendarEvents,
+  ]);
 
   const openModule = (id: HomeModuleId) => {
     if (id === 'finanzas') setView('finance');

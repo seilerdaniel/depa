@@ -9,6 +9,13 @@ import {
   toIsoDateLocal,
   type CalendarOverlayCandidate,
 } from '@/lib/calendarAgenda';
+import {
+  HOME_CARE_CHANGE_EVENT,
+  loadHomeMaintenance,
+  maintenanceStatus,
+  nextMaintenanceDue,
+  type HomeMaintenanceTask,
+} from '@/lib/homeCare';
 import { Header } from './Header';
 import { PurchasesPanel } from './PurchasesPanel';
 import { ItemForm } from './ItemForm';
@@ -43,6 +50,19 @@ function AgendaSectionView() {
   const { tasks } = useTasks();
   const finance = useFinance();
   const todayIso = useMemo(() => toIsoDateLocal(new Date()), []);
+  const [maintenanceTasks, setMaintenanceTasks] = useState<HomeMaintenanceTask[]>(() =>
+    typeof window === 'undefined' ? [] : loadHomeMaintenance(),
+  );
+
+  useEffect(() => {
+    const reload = () => setMaintenanceTasks(loadHomeMaintenance());
+    window.addEventListener(HOME_CARE_CHANGE_EVENT, reload);
+    window.addEventListener('depa:restore-lifestyle-modules', reload);
+    return () => {
+      window.removeEventListener(HOME_CARE_CHANGE_EVENT, reload);
+      window.removeEventListener('depa:restore-lifestyle-modules', reload);
+    };
+  }, []);
 
   const overlayCandidates = useMemo<CalendarOverlayCandidate[]>(() => {
     const list: CalendarOverlayCandidate[] = [];
@@ -102,55 +122,36 @@ function AgendaSectionView() {
       }
     }
 
-    // 4. Recordatorios de mantenimiento del hogar (si existen en localStorage)
-    if (typeof window !== 'undefined') {
-      try {
-        const rawHomeCare = window.localStorage.getItem('depa.homeCare.v1');
-        if (rawHomeCare) {
-          const parsed = JSON.parse(rawHomeCare) as {
-            maintenance?: Array<{
-              id?: string;
-              title?: string;
-              name?: string;
-              nextDueDate?: string;
-              dueDate?: string;
-              completed?: boolean;
-            }>;
-            reminders?: Array<{
-              id?: string;
-              title?: string;
-              name?: string;
-              nextDueDate?: string;
-              dueDate?: string;
-              completed?: boolean;
-            }>;
-          };
-          const items = parsed.maintenance ?? parsed.reminders ?? [];
-          for (let index = 0; index < items.length; index += 1) {
-            const rem = items[index];
-            const remDate = rem.nextDueDate || rem.dueDate;
-            if (!remDate || !/^\d{4}-\d{2}-\d{2}$/.test(remDate)) continue;
-            const remKey = (rem.id ?? rem.title ?? rem.name ?? 'recordatorio')
-              .trim()
-              .replace(/[^a-zA-Z0-9_-]+/g, '-')
-              .slice(0, 32) || 'recordatorio';
-            list.push({
-              id: `maint_${remKey}_${remDate}_${list.length}`,
-              source: 'maintenance',
-              title: rem.title || rem.name || 'Mantenimiento del hogar',
-              date: remDate,
-              subtitle: 'Mantenimiento del hogar',
-              done: Boolean(rem.completed),
-            });
-          }
-        }
-      } catch {
-        // Ignorar si no existe o tiene otra forma
-      }
+    // 4. Recordatorios de mantenimiento del hogar (fuente real: lib/homeCare.ts)
+    for (const task of maintenanceTasks) {
+      const due = nextMaintenanceDue(task);
+      const status = maintenanceStatus(task);
+      const statusLabel =
+        status.state === 'overdue'
+          ? `Vencido hace ${Math.abs(status.daysUntil)} d`
+          : status.state === 'today'
+            ? 'Vence hoy'
+            : status.state === 'soon'
+              ? `Próximo (${status.daysUntil} d)`
+              : `Al día (${status.daysUntil} d)`;
+      list.push({
+        id: `maint_${task.id}_${toIsoDateLocal(due)}`,
+        source: 'maintenance',
+        title: task.title || 'Mantenimiento del hogar',
+        date: toIsoDateLocal(due),
+        subtitle: `Mantenimiento del hogar · ${statusLabel}`,
+        done: false,
+      });
     }
 
     return list;
-  }, [tasks, finance.recurringExpenses, finance.accounts, todayIso]);
+  }, [
+    tasks,
+    finance.recurringExpenses,
+    finance.accounts,
+    todayIso,
+    maintenanceTasks,
+  ]);
 
   return <CalendarSection overlayCandidates={overlayCandidates} />;
 }

@@ -24,6 +24,7 @@ import {
   createDefaultHomeCards,
   STORAGE_KEYS,
 } from './config';
+import { projectDebtsCashflow } from './debts';
 import type {
   Account,
   AccountType,
@@ -34,6 +35,7 @@ import type {
   CreditCardStatement,
   Currency,
   Debt,
+  DebtItem,
   Dimensions,
   HomeCardConfig,
   HomeModuleId,
@@ -1086,6 +1088,7 @@ export function buildCashflowForecast(
   now: Date = new Date(),
   usdRate: number = DEFAULT_USD_RATE,
   debts: Debt[] = [],
+  debtItems: DebtItem[] = [],
 ): CashflowForecastResult {
   const currencyOf = new Map(accounts.map((a) => [a.id, a.currency ?? 'ARS'] as const));
 
@@ -1118,6 +1121,13 @@ export function buildCashflowForecast(
 
   const months: CashflowMonth[] = [];
   let runningLiquidity = startingLiquidity;
+
+  const realDebtOutflowByMonth = new Map<string, number>();
+  if (debtItems.length > 0) {
+    for (const month of projectDebtsCashflow(debtItems, 6, currentMonthKey(now))) {
+      realDebtOutflowByMonth.set(month.month, month.outflow);
+    }
+  }
 
   for (let i = 0; i < 6; i += 1) {
     const pivot = new Date(now.getFullYear(), now.getMonth() + i, 1);
@@ -1190,14 +1200,18 @@ export function buildCashflowForecast(
     const recurring = roundMoney(recurringTotal);
     const subscriptions = roundMoney(subscriptionsTotal);
 
-    for (const debt of debts) {
-      const due = debt.dueDate;
-      if (!due || !due.startsWith(key)) continue;
+    if (debtItems.length > 0) {
+      debtTotal = realDebtOutflowByMonth.get(key) ?? 0;
+    } else {
+      for (const debt of debts) {
+        const due = debt.dueDate;
+        if (!due || !due.startsWith(key)) continue;
 
-      const remaining = roundMoney(debt.totalAmount - (debt.paidAmount ?? 0));
-      if (remaining <= 0) continue;
+        const remaining = roundMoney(debt.totalAmount - (debt.paidAmount ?? 0));
+        if (remaining <= 0) continue;
 
-      debtTotal += toArs(remaining, debt.currency ?? 'ARS', usdRate);
+        debtTotal += toArs(remaining, debt.currency ?? 'ARS', usdRate);
+      }
     }
 
     const debtOutflow = roundMoney(debtTotal);

@@ -6,6 +6,7 @@ import type { Item } from './types';
 
 export const HOME_SPACES_KEY = 'depa.home.spaces.v1';
 export const HOME_MAINTENANCE_KEY = 'depa.home.maintenance.v1';
+export const HOME_CARE_CHANGE_EVENT = 'depa:home-care-changed';
 
 export interface HomeSpace {
   id: string;
@@ -182,6 +183,7 @@ function writeList(key: string, value: unknown[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    window.dispatchEvent(new Event(HOME_CARE_CHANGE_EVENT));
   } catch {
     // Ignorar errores de cuota de almacenamiento.
   }

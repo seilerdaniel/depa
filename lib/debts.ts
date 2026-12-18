@@ -49,6 +49,7 @@ export interface DebtCashflowMonth {
 }
 
 export const DEBTS_STORAGE_KEY = 'depa.debts.v1';
+export const DEBTS_CHANGE_EVENT = 'depa:debts-changed';
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -212,7 +213,7 @@ function normalizePayment(raw: unknown): DebtPayment | null {
   };
 }
 
-function normalizeDebtItem(raw: unknown): DebtItem | null {
+export function normalizeDebtItem(raw: unknown): DebtItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Record<string, unknown>;
 
@@ -282,6 +283,7 @@ export function saveDebts(debts: DebtItem[]): void {
   if (!isBrowser()) return;
   try {
     window.localStorage.setItem(DEBTS_STORAGE_KEY, JSON.stringify(debts));
+    window.dispatchEvent(new Event(DEBTS_CHANGE_EVENT));
   } catch {
     // Cuota llena o localStorage restringido: la UI mantiene su estado en memoria.
   }
