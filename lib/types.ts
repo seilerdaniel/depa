@@ -454,6 +454,60 @@ export interface StudyItem {
   updatedAt: number;
 }
 
+export type StudyTrackStatus = 'active' | 'paused' | 'completed' | 'pending';
+
+export interface StudyTrack {
+  id: string;
+  title: string;
+  description?: string;
+  status: StudyTrackStatus;
+  targetDate?: string;
+}
+
+export type StudyCourseProvider = 'codigofacilito' | 'lectura' | 'musica' | 'otro';
+export type StudyCourseModality = 'live_max' | 'recorded' | 'practice';
+export type StudyCourseStatus = 'active' | 'paused' | 'completed' | 'pending';
+
+export interface StudyCourse {
+  id: string;
+  trackId?: string;
+  title: string;
+  provider: StudyCourseProvider;
+  modality: StudyCourseModality;
+  status: StudyCourseStatus;
+  scheduleHint?: string;
+  manualProgress?: number;
+  updatedAt: number;
+}
+
+export interface StudyCheckpoint {
+  id: string;
+  courseId: string;
+  title: string;
+  order: number;
+  completed: boolean;
+  completedAt?: number;
+  linkedTaskId?: string;
+}
+
+export interface StudySession {
+  id: string;
+  courseId: string;
+  checkpointId?: string;
+  date: string;
+  minutes: number;
+  summary: string;
+  nextStep?: string;
+  linkedNoteId?: string;
+}
+
+export interface StudyCoursesData {
+  tracks: StudyTrack[];
+  courses: StudyCourse[];
+  checkpoints: StudyCheckpoint[];
+  sessions: StudySession[];
+}
+
 export type ProjectStatus = 'activo' | 'pausado' | 'idea' | 'mantenimiento' | 'completado';
 export type ProjectPriority = 'alta' | 'media' | 'baja';
 

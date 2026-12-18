@@ -24,6 +24,11 @@ import {
   toIsoDateLocal,
 } from '@/lib/calendarAgenda';
 import {
+  formatStudyMinutes,
+  getMonthlyMinutes,
+  getOverallAverageProgress,
+} from '@/lib/studyCourses';
+import {
   currentDateKey,
   currentMonthKey,
   getInstallmentStatus,
@@ -55,7 +60,10 @@ import type {
   PersonalProject,
   Priority,
   SavingsGoal,
+  StudyCheckpoint,
+  StudyCourse,
   StudyItem,
+  StudySession,
   TaskItem,
   Transaction,
   WorkoutRoutine,
@@ -569,6 +577,9 @@ export function Home() {
   const habits = useSafeList<HabitItem>(habitsState?.habits);
   const pantryItems = useSafeList<PantryItem>(groceryState?.pantryItems);
   const studies = useSafeList<StudyItem>(studiesState?.studies);
+  const studyCourses = useSafeList<StudyCourse>(studiesState?.courses);
+  const studyCheckpoints = useSafeList<StudyCheckpoint>(studiesState?.checkpoints);
+  const studySessions = useSafeList<StudySession>(studiesState?.sessions);
   const projects = useSafeList<PersonalProject>(projectsState?.projects);
   const meals = useSafeList<HealthMeal>(healthState?.meals);
   const logs = useSafeList<HealthLog>(healthState?.logs);
@@ -1241,6 +1252,33 @@ export function Home() {
         };
       })(),
       estudios: (() => {
+        if (studyCourses.length > 0) {
+          const studyData = {
+            tracks: [],
+            courses: studyCourses,
+            checkpoints: studyCheckpoints,
+            sessions: studySessions,
+          };
+          const active = studyCourses.filter((course) => course.status === 'active').length;
+          const monthMinutes = getMonthlyMinutes(studyData, currentMonthKey());
+          const pendingCheckpoints = studyCheckpoints.filter(
+            (checkpoint) => !checkpoint.completed,
+          ).length;
+          const avgProgress = getOverallAverageProgress(studyData);
+          return {
+            label: 'En curso',
+            value: `${active} ${active === 1 ? 'curso' : 'cursos'}`,
+            secondary: [
+              { label: 'Horas del mes', value: formatStudyMinutes(monthMinutes) },
+              {
+                label: 'Checkpoints pend.',
+                value: String(pendingCheckpoints),
+                tone: pendingCheckpoints > 0 ? ('danger' as const) : undefined,
+              },
+            ],
+            progress: { ratio: avgProgress / 100, tone: 'accent' as const },
+          };
+        }
         const active = studies.filter((s) => s.status === 'en_curso').length;
         const pending = studies.filter((s) => s.status === 'pendiente').length;
         const completed = studies.filter((s) => s.status === 'completado').length;
@@ -1314,6 +1352,9 @@ export function Home() {
     routines,
     sessions,
     studies,
+    studyCourses,
+    studyCheckpoints,
+    studySessions,
     projects,
     meals,
     logs,

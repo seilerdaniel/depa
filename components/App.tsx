@@ -366,6 +366,7 @@ function Shell() {
       if (isPaletteOpen) return;
       if (isTyping(event.target)) return;
       if (selectedItem || buyPromptItemId || isCategoryManagerOpen || isSettingsOpen) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
       if (event.key === 'Escape' || (event.altKey && event.key === 'ArrowLeft')) {
         if (view === 'home') return;
@@ -579,7 +580,7 @@ function Shell() {
           <ErrorBoundary key="estudios" label="Mis Estudios">
             <ModuleHeader
               title="Mis Estudios"
-              subtitle="Cursos online, materias de la universidad y apuntes personales."
+              subtitle="Cursos, rutas de aprendizaje, checkpoints y sesiones de estudio."
               onBack={() => setView('home')}
             />
             <StudiesSection />

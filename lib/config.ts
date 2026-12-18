@@ -386,7 +386,7 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
   {
     id: 'estudios',
     title: 'Mis Estudios',
-    description: 'Cursos online, materias de la universidad y apuntes.',
+    description: 'Cursos online, rutas de aprendizaje, checkpoints y sesiones.',
     status: 'active',
     defaultVisible: true,
     defaultIcon: 'list',

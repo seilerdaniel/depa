@@ -111,8 +111,17 @@ import type {
   RecipeItem,
   RecurringExpense,
   SavingsGoal,
+  StudyCheckpoint,
+  StudyCourse,
+  StudyCourseModality,
+  StudyCourseProvider,
+  StudyCourseStatus,
+  StudyCoursesData,
   StudyItem,
   StudyKind,
+  StudySession,
+  StudyTrack,
+  StudyTrackStatus,
   TaskItem,
   TaskList,
   Transaction,
@@ -146,6 +155,18 @@ import {
   saveCalendarOverlays,
 } from '@/lib/calendarAgenda';
 import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
+import {
+  STUDY_COURSE_MODALITIES,
+  STUDY_COURSE_PROVIDERS,
+  STUDY_COURSE_STATUSES,
+  STUDY_TRACK_STATUSES,
+  isStudyDateKey,
+  loadStudyCoursesData,
+  loadStudyCoursesDataSync,
+  migrateLegacyStudiesToCourses,
+  normalizeStudyCoursesData,
+  saveStudyCoursesData,
+} from '@/lib/studyCourses';
 import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
 import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
 
@@ -659,6 +680,12 @@ export interface BackupModulesData {
     meals?: MealLogEntry[];
     weeklyPlan?: WeeklyMealPlanSlot[];
   };
+  studyCourses?: {
+    tracks?: StudyTrack[];
+    courses?: StudyCourse[];
+    checkpoints?: StudyCheckpoint[];
+    sessions?: StudySession[];
+  };
 }
 
 export interface BackupExportData extends BackupModulesData {
@@ -676,6 +703,7 @@ export interface BackupExportData extends BackupModulesData {
     meals: MealLogEntry[];
     weeklyPlan: WeeklyMealPlanSlot[];
   };
+  studyCourses: StudyCoursesData;
   studies: StudyItem[];
   personalProjects: PersonalProject[];
   version: number;
@@ -827,6 +855,22 @@ export interface StudiesContextValue {
   addStudy: (input: Partial<StudyItem> & { title: string; kind: StudyKind }) => StudyItem;
   updateStudy: (id: string, patch: Partial<StudyItem>) => void;
   deleteStudy: (id: string) => void;
+  tracks: StudyTrack[];
+  courses: StudyCourse[];
+  checkpoints: StudyCheckpoint[];
+  sessions: StudySession[];
+  addTrack: (input: Partial<StudyTrack> & { title: string }) => StudyTrack;
+  updateTrack: (id: string, patch: Partial<StudyTrack>) => void;
+  deleteTrack: (id: string) => void;
+  addCourse: (input: Partial<StudyCourse> & { title: string }) => StudyCourse;
+  updateCourse: (id: string, patch: Partial<StudyCourse>) => void;
+  deleteCourse: (id: string) => void;
+  addCheckpoint: (courseId: string, input: Partial<StudyCheckpoint> & { title: string }) => StudyCheckpoint;
+  addCheckpoints: (courseId: string, titles: string[]) => StudyCheckpoint[];
+  updateCheckpoint: (id: string, patch: Partial<StudyCheckpoint>) => void;
+  deleteCheckpoint: (id: string) => void;
+  addSession: (input: Partial<StudySession> & { courseId: string; minutes: number }) => StudySession;
+  deleteSession: (id: string) => void;
 }
 
 export interface ProjectsContextValue {
@@ -1254,6 +1298,13 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       setStudies(Array.isArray(savedStudies) ? savedStudies : []);
       studiesHydrated.current = true;
 
+      const savedStudyCourses = loadStudyCoursesDataSync();
+      setStudyCoursesData(savedStudyCourses);
+      studyCoursesSavedSnapshot.current = JSON.stringify(savedStudyCourses);
+      studyCoursesHydrated.current = true;
+      studyCoursesMigrationChecked.current = true;
+      setIsStudyCoursesLoading(false);
+
       const savedProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
       setProjects(Array.isArray(savedProjects) ? savedProjects : []);
       projectsHydrated.current = true;
@@ -1560,15 +1611,463 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     setStudies((prev) => prev.filter((study) => study.id !== id));
   }, []);
 
+  const [studyCoursesData, setStudyCoursesData] = useState<StudyCoursesData>(() =>
+    loadStudyCoursesDataSync(),
+  );
+  const [isStudyCoursesLoading, setIsStudyCoursesLoading] = useState(true);
+  const studyCoursesHydrated = useRef(false);
+  const studyCoursesSavedSnapshot = useRef<string | null>(null);
+  const studyCoursesMigrationChecked = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadStudyCoursesData().then((loaded) => {
+      if (!alive) return;
+      studyCoursesSavedSnapshot.current = JSON.stringify(loaded);
+      setStudyCoursesData(loaded);
+      studyCoursesHydrated.current = true;
+      studyCoursesMigrationChecked.current =
+        loaded.tracks.length > 0 ||
+        loaded.courses.length > 0 ||
+        loaded.checkpoints.length > 0 ||
+        loaded.sessions.length > 0;
+      setIsStudyCoursesLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (studyCoursesMigrationChecked.current) return;
+    if (isStudiesLoading || isStudyCoursesLoading) return;
+    studyCoursesMigrationChecked.current = true;
+    if (
+      studyCoursesData.tracks.length > 0 ||
+      studyCoursesData.courses.length > 0 ||
+      studyCoursesData.checkpoints.length > 0 ||
+      studyCoursesData.sessions.length > 0
+    ) {
+      return;
+    }
+    const migrated = migrateLegacyStudiesToCourses(studies);
+    if (migrated.courses.length > 0) setStudyCoursesData(migrated);
+  }, [
+    isStudiesLoading,
+    isStudyCoursesLoading,
+    studies,
+    studyCoursesData,
+  ]);
+
+  useEffect(() => {
+    if (!studyCoursesHydrated.current) return;
+    const serialized = JSON.stringify(studyCoursesData);
+    if (studyCoursesSavedSnapshot.current === serialized) return;
+    studyCoursesSavedSnapshot.current = serialized;
+    void saveStudyCoursesData(studyCoursesData);
+  }, [studyCoursesData]);
+
+  const addTrack = useCallback(
+    (input: Partial<StudyTrack> & { title: string }): StudyTrack => {
+      const status: StudyTrackStatus =
+        input.status && STUDY_TRACK_STATUSES.includes(input.status)
+          ? input.status
+          : 'active';
+      const description = normalizeLabel(input.description, 600);
+      const targetDate = isStudyDateKey(input.targetDate) ? input.targetDate : undefined;
+      const created: StudyTrack = {
+        id: createId(),
+        title: normalizeLabel(input.title, 120) || 'Nueva ruta',
+        ...(description ? { description } : {}),
+        status,
+        ...(targetDate ? { targetDate } : {}),
+      };
+      setStudyCoursesData((prev) => ({ ...prev, tracks: [...prev.tracks, created] }));
+      return created;
+    },
+    [],
+  );
+
+  const updateTrack = useCallback((id: string, patch: Partial<StudyTrack>) => {
+    setStudyCoursesData((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((track) => {
+        if (track.id !== id) return track;
+        const next: StudyTrack = { ...track, ...patch, id: track.id };
+        if (patch.title !== undefined) {
+          next.title = normalizeLabel(patch.title, 120) || track.title;
+        }
+        if (patch.description !== undefined) {
+          const description = normalizeLabel(patch.description, 600);
+          if (description) next.description = description;
+          else delete next.description;
+        }
+        if (patch.status !== undefined) {
+          next.status = STUDY_TRACK_STATUSES.includes(patch.status)
+            ? patch.status
+            : track.status;
+        }
+        if ('targetDate' in patch) {
+          if (isStudyDateKey(patch.targetDate)) next.targetDate = patch.targetDate;
+          else delete next.targetDate;
+        }
+        return next;
+      }),
+    }));
+  }, []);
+
+  const deleteTrack = useCallback((id: string) => {
+    const now = Date.now();
+    setStudyCoursesData((prev) => ({
+      ...prev,
+      tracks: prev.tracks.filter((track) => track.id !== id),
+      courses: prev.courses.map((course) => {
+        if (course.trackId !== id) return course;
+        const next = { ...course, updatedAt: now };
+        delete next.trackId;
+        return next;
+      }),
+    }));
+  }, []);
+
+  const addCourse = useCallback(
+    (input: Partial<StudyCourse> & { title: string }): StudyCourse => {
+      const provider: StudyCourseProvider =
+        input.provider && STUDY_COURSE_PROVIDERS.includes(input.provider)
+          ? input.provider
+          : 'otro';
+      const modality: StudyCourseModality =
+        input.modality && STUDY_COURSE_MODALITIES.includes(input.modality)
+          ? input.modality
+          : 'recorded';
+      const status: StudyCourseStatus =
+        input.status && STUDY_COURSE_STATUSES.includes(input.status)
+          ? input.status
+          : 'pending';
+      const trackId = normalizeLabel(input.trackId, 120);
+      const scheduleHint = normalizeLabel(input.scheduleHint, 180);
+      const parsedProgress = Number(input.manualProgress);
+      const manualProgress =
+        input.manualProgress !== undefined &&
+        input.manualProgress !== null &&
+        Number.isFinite(parsedProgress)
+          ? Math.max(0, Math.min(100, Math.round(parsedProgress)))
+          : undefined;
+      const created: StudyCourse = {
+        id: createId(),
+        ...(trackId ? { trackId } : {}),
+        title: normalizeLabel(input.title, 160) || 'Nuevo curso',
+        provider,
+        modality,
+        status,
+        ...(scheduleHint ? { scheduleHint } : {}),
+        ...(manualProgress !== undefined ? { manualProgress } : {}),
+        updatedAt: Date.now(),
+      };
+      setStudyCoursesData((prev) => ({ ...prev, courses: [created, ...prev.courses] }));
+      return created;
+    },
+    [],
+  );
+
+  const updateCourse = useCallback((id: string, patch: Partial<StudyCourse>) => {
+    const now = Date.now();
+    setStudyCoursesData((prev) => ({
+      ...prev,
+      courses: prev.courses.map((course) => {
+        if (course.id !== id) return course;
+        const next: StudyCourse = {
+          ...course,
+          ...patch,
+          id: course.id,
+          updatedAt: now,
+        };
+        if (patch.title !== undefined) {
+          next.title = normalizeLabel(patch.title, 160) || course.title;
+        }
+        if (patch.provider !== undefined) {
+          next.provider = STUDY_COURSE_PROVIDERS.includes(patch.provider)
+            ? patch.provider
+            : course.provider;
+        }
+        if (patch.modality !== undefined) {
+          next.modality = STUDY_COURSE_MODALITIES.includes(patch.modality)
+            ? patch.modality
+            : course.modality;
+        }
+        if (patch.status !== undefined) {
+          next.status = STUDY_COURSE_STATUSES.includes(patch.status)
+            ? patch.status
+            : course.status;
+        }
+        if (patch.scheduleHint !== undefined) {
+          const scheduleHint = normalizeLabel(patch.scheduleHint, 180);
+          if (scheduleHint) next.scheduleHint = scheduleHint;
+          else delete next.scheduleHint;
+        }
+        if ('manualProgress' in patch) {
+          const parsed = Number(patch.manualProgress);
+          if (
+            patch.manualProgress !== undefined &&
+            patch.manualProgress !== null &&
+            Number.isFinite(parsed)
+          ) {
+            next.manualProgress = Math.max(0, Math.min(100, Math.round(parsed)));
+          } else {
+            delete next.manualProgress;
+          }
+        }
+        if ('trackId' in patch) {
+          const trackId = normalizeLabel(patch.trackId, 120);
+          if (trackId) next.trackId = trackId;
+          else delete next.trackId;
+        }
+        return next;
+      }),
+    }));
+  }, []);
+
+  const deleteCourse = useCallback((id: string) => {
+    setStudyCoursesData((prev) => ({
+      ...prev,
+      courses: prev.courses.filter((course) => course.id !== id),
+      checkpoints: prev.checkpoints.filter((checkpoint) => checkpoint.courseId !== id),
+      sessions: prev.sessions.filter((session) => session.courseId !== id),
+    }));
+  }, []);
+
+  const addCheckpoint = useCallback(
+    (courseId: string, input: Partial<StudyCheckpoint> & { title: string }): StudyCheckpoint => {
+      const existing = studyCoursesData.checkpoints.filter(
+        (checkpoint) => checkpoint.courseId === courseId,
+      );
+      const maxOrder = existing.reduce((max, checkpoint) => Math.max(max, checkpoint.order), 0);
+      const rawOrder = Number(input.order);
+      const order =
+        Number.isFinite(rawOrder) && rawOrder >= 0 ? Math.round(rawOrder) : maxOrder + 1;
+      const completed = input.completed === true;
+      const linkedTaskId = normalizeLabel(input.linkedTaskId, 120);
+      const created: StudyCheckpoint = {
+        id: createId(),
+        courseId,
+        title: normalizeLabel(input.title, 180) || 'Checkpoint',
+        order,
+        completed,
+        ...(completed
+          ? {
+              completedAt:
+                typeof input.completedAt === 'number' && Number.isFinite(input.completedAt)
+                  ? input.completedAt
+                  : Date.now(),
+            }
+          : {}),
+        ...(linkedTaskId ? { linkedTaskId } : {}),
+      };
+      const now = Date.now();
+      setStudyCoursesData((prev) => ({
+        ...prev,
+        checkpoints: [...prev.checkpoints, created],
+        courses: prev.courses.map((course) =>
+          course.id === courseId ? { ...course, updatedAt: now } : course,
+        ),
+      }));
+      return created;
+    },
+    [studyCoursesData.checkpoints],
+  );
+
+  const addCheckpoints = useCallback(
+    (courseId: string, titles: string[]): StudyCheckpoint[] => {
+      const cleanTitles = titles
+        .map((title) => normalizeLabel(title, 180))
+        .filter(Boolean)
+        .slice(0, 80);
+      if (cleanTitles.length === 0) return [];
+      const existing = studyCoursesData.checkpoints.filter(
+        (checkpoint) => checkpoint.courseId === courseId,
+      );
+      let nextOrder = existing.reduce((max, checkpoint) => Math.max(max, checkpoint.order), 0) + 1;
+      const now = Date.now();
+      const created: StudyCheckpoint[] = cleanTitles.map((title) => {
+        const checkpoint: StudyCheckpoint = {
+          id: createId(),
+          courseId,
+          title,
+          order: nextOrder,
+          completed: false,
+        };
+        nextOrder += 1;
+        return checkpoint;
+      });
+      setStudyCoursesData((prev) => ({
+        ...prev,
+        checkpoints: [...prev.checkpoints, ...created],
+        courses: prev.courses.map((course) =>
+          course.id === courseId ? { ...course, updatedAt: now } : course,
+        ),
+      }));
+      return created;
+    },
+    [studyCoursesData.checkpoints],
+  );
+
+  const updateCheckpoint = useCallback((id: string, patch: Partial<StudyCheckpoint>) => {
+    const now = Date.now();
+    setStudyCoursesData((prev) => {
+      const target = prev.checkpoints.find((checkpoint) => checkpoint.id === id);
+      if (!target) return prev;
+      const next: StudyCheckpoint = {
+        ...target,
+        ...patch,
+        id: target.id,
+        courseId: target.courseId,
+      };
+      if (patch.title !== undefined) {
+        next.title = normalizeLabel(patch.title, 180) || target.title;
+      }
+      if (patch.order !== undefined) {
+        const parsed = Number(patch.order);
+        if (Number.isFinite(parsed) && parsed >= 0) next.order = Math.round(parsed);
+      }
+      const completed = patch.completed !== undefined ? patch.completed : target.completed;
+      next.completed = completed;
+      if (completed) {
+        const completedAt =
+          patch.completedAt !== undefined
+            ? patch.completedAt
+            : target.completedAt ?? now;
+        if (typeof completedAt === 'number' && Number.isFinite(completedAt)) {
+          next.completedAt = completedAt;
+        } else {
+          next.completedAt = now;
+        }
+      } else {
+        delete next.completedAt;
+      }
+      if ('linkedTaskId' in patch) {
+        const linkedTaskId = normalizeLabel(patch.linkedTaskId, 120);
+        if (linkedTaskId) next.linkedTaskId = linkedTaskId;
+        else delete next.linkedTaskId;
+      }
+      return {
+        ...prev,
+        checkpoints: prev.checkpoints.map((checkpoint) =>
+          checkpoint.id === id ? next : checkpoint,
+        ),
+        courses: prev.courses.map((course) =>
+          course.id === target.courseId ? { ...course, updatedAt: now } : course,
+        ),
+      };
+    });
+  }, []);
+
+  const deleteCheckpoint = useCallback((id: string) => {
+    const now = Date.now();
+    setStudyCoursesData((prev) => {
+      const target = prev.checkpoints.find((checkpoint) => checkpoint.id === id);
+      return {
+        ...prev,
+        checkpoints: prev.checkpoints.filter((checkpoint) => checkpoint.id !== id),
+        sessions: prev.sessions.map((session) => {
+          if (session.checkpointId !== id) return session;
+          const next = { ...session };
+          delete next.checkpointId;
+          return next;
+        }),
+        courses: target
+          ? prev.courses.map((course) =>
+              course.id === target.courseId ? { ...course, updatedAt: now } : course,
+            )
+          : prev.courses,
+      };
+    });
+  }, []);
+
+  const addSession = useCallback(
+    (input: Partial<StudySession> & { courseId: string; minutes: number }): StudySession => {
+      const rawMinutes = Number(input.minutes);
+      const minutes =
+        Number.isFinite(rawMinutes) && rawMinutes > 0
+          ? Math.min(1440, Math.round(rawMinutes))
+          : 30;
+      const checkpointId = normalizeLabel(input.checkpointId, 120);
+      const nextStep = normalizeLabel(input.nextStep, 500);
+      const linkedNoteId = normalizeLabel(input.linkedNoteId, 120);
+      const created: StudySession = {
+        id: createId(),
+        courseId: input.courseId,
+        ...(checkpointId ? { checkpointId } : {}),
+        date: isStudyDateKey(input.date) ? input.date : currentDateKey(),
+        minutes,
+        summary: typeof input.summary === 'string' ? input.summary.trim().slice(0, 2000) : '',
+        ...(nextStep ? { nextStep } : {}),
+        ...(linkedNoteId ? { linkedNoteId } : {}),
+      };
+      const now = Date.now();
+      setStudyCoursesData((prev) => ({
+        ...prev,
+        sessions: [created, ...prev.sessions],
+        courses: prev.courses.map((course) =>
+          course.id === input.courseId ? { ...course, updatedAt: now } : course,
+        ),
+      }));
+      return created;
+    },
+    [],
+  );
+
+  const deleteSession = useCallback((id: string) => {
+    setStudyCoursesData((prev) => ({
+      ...prev,
+      sessions: prev.sessions.filter((session) => session.id !== id),
+    }));
+  }, []);
+
   const studiesValue = useMemo<StudiesContextValue>(
     () => ({
       studies,
-      isLoading: isStudiesLoading,
+      isLoading: isStudiesLoading || isStudyCoursesLoading,
       addStudy,
       updateStudy,
       deleteStudy,
+      tracks: studyCoursesData.tracks,
+      courses: studyCoursesData.courses,
+      checkpoints: studyCoursesData.checkpoints,
+      sessions: studyCoursesData.sessions,
+      addTrack,
+      updateTrack,
+      deleteTrack,
+      addCourse,
+      updateCourse,
+      deleteCourse,
+      addCheckpoint,
+      addCheckpoints,
+      updateCheckpoint,
+      deleteCheckpoint,
+      addSession,
+      deleteSession,
     }),
-    [studies, isStudiesLoading, addStudy, updateStudy, deleteStudy],
+    [
+      studies,
+      isStudiesLoading,
+      isStudyCoursesLoading,
+      addStudy,
+      updateStudy,
+      deleteStudy,
+      studyCoursesData,
+      addTrack,
+      updateTrack,
+      deleteTrack,
+      addCourse,
+      updateCourse,
+      deleteCourse,
+      addCheckpoint,
+      addCheckpoints,
+      updateCheckpoint,
+      deleteCheckpoint,
+      addSession,
+      deleteSession,
+    ],
   );
 
   const [projects, setProjects] = useState<PersonalProject[]>(() => {
@@ -2223,6 +2722,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       calendarEvents: loadCalendarEvents(),
       calendarOverlays: loadCalendarOverlays(),
       ...(notesData.length > 0 ? { notes: notesData } : {}),
+      studyCourses: loadStudyCoursesDataSync(),
       studies: Array.isArray(studies) ? studies : [],
       personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
       health: {
@@ -3610,6 +4110,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (Array.isArray(parsed.studies)) {
           writeJson(EXTRA_KEYS.STUDIES, parsed.studies);
           restoredLifestyle = true;
+        }
+
+        if (
+          parsed.studyCourses !== undefined &&
+          parsed.studyCourses !== null &&
+          typeof parsed.studyCourses === 'object'
+        ) {
+          await saveStudyCoursesData(normalizeStudyCoursesData(parsed.studyCourses));
+          restoredLifestyle = true;
+        } else if (Array.isArray(parsed.studies)) {
+          const currentStudyCourses = loadStudyCoursesDataSync();
+          if (
+            currentStudyCourses.tracks.length === 0 &&
+            currentStudyCourses.courses.length === 0 &&
+            currentStudyCourses.checkpoints.length === 0 &&
+            currentStudyCourses.sessions.length === 0
+          ) {
+            const migrated = migrateLegacyStudiesToCourses(parsed.studies as StudyItem[]);
+            if (migrated.courses.length > 0) {
+              await saveStudyCoursesData(migrated);
+              restoredLifestyle = true;
+            }
+          }
         }
 
         if (Array.isArray(parsed.personalProjects)) {
