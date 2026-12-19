@@ -222,8 +222,6 @@ interface AppState {
   savingsGoals: SavingsGoal[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
-  pantryItems: PantryItem[];
-  groceryReceipts: GroceryReceipt[];
   calendarEvents: CalendarEventItem[];
   calendarOverlays: CalendarOverlaySettings;
   view: View;
@@ -627,8 +625,6 @@ const initialState: AppState = {
   savingsGoals: [],
   recurringExpenses: [],
   debts: [],
-  pantryItems: [],
-  groceryReceipts: [],
   calendarEvents: [],
   calendarOverlays: { ...DEFAULT_CALENDAR_OVERLAYS },
   view: 'home',
@@ -743,8 +739,6 @@ export interface DataValue {
   tasks: TaskItem[];
   taskLists: TaskList[];
   habits: HabitItem[];
-  pantryItems: PantryItem[];
-  groceryReceipts: GroceryReceipt[];
 }
 
 export interface PrefsValue {
@@ -1247,6 +1241,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     [habits, addHabit, updateHabit, deleteHabit, toggleHabitDate, toggleHabitArchived],
   );
 
+  // Fuente única de verdad de despensa/tickets: localStorage `depa.grocery.v1`
+  // (el backup/import lee y escribe esta misma clave). No se espeja en SQLite.
   const [groceryState, setGroceryState] = useState<{
     pantryItems: PantryItem[];
     groceryReceipts: GroceryReceipt[];
@@ -2812,8 +2808,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           savingsGoals,
           recurringExpenses,
           debts,
-          pantryItems: [],
-          groceryReceipts: [],
           calendarEvents: loadCalendarEvents(),
           calendarOverlays: loadCalendarOverlays(),
           view: 'home',
@@ -2905,8 +2899,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     state.savingsGoals,
     state.recurringExpenses,
     state.debts,
-    state.pantryItems,
-    state.groceryReceipts,
     state.ready,
     silentAutoBackup,
   ]);
@@ -4247,8 +4239,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
             savingsGoals: validGoals,
             recurringExpenses: validRecurring,
             debts: validDebts,
-            pantryItems: stateRef.current.pantryItems,
-            groceryReceipts: stateRef.current.groceryReceipts,
             calendarEvents: nextCalendarEvents,
             calendarOverlays: nextCalendarOverlays,
             view: 'list',
@@ -4428,8 +4418,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       tasks: [],
       taskLists: [],
       habits: [],
-      pantryItems: [],
-      groceryReceipts: [],
     }),
     [
       state.items,

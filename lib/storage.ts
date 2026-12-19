@@ -23,13 +23,10 @@ import {
   normalizeDebt,
   cleanFilterValue,
 } from './utils';
-import { normalizePantryItem, normalizeGroceryReceipt } from './pantry';
 import type {
   Account,
   Debt,
-  GroceryReceipt,
   Item,
-  PantryItem,
   Prefs,
   RecurringExpense,
   SavingsGoal,
@@ -147,6 +144,15 @@ async function deleteRemovedRows(
   await deleteSqliteOrphans(db, table, column, keepValues);
 }
 
+function safeParseJson(raw: unknown): unknown {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function loadItems(): Promise<Item[]> {
   try {
     const db = await getDb();
@@ -156,32 +162,30 @@ export async function loadItems(): Promise<Item[]> {
 
     return rows
       .map((r) => {
-        let parsedOptions: unknown = [];
-        let selectedOptionId: string | null = null;
+        try {
+          const parsedOptionsRaw = safeParseJson(r.options);
+          let parsedOptions: unknown = [];
+          let selectedOptionId: string | null = null;
 
-        if (typeof r.options === 'string' && r.options) {
-          try {
-            const raw = JSON.parse(r.options);
-            if (Array.isArray(raw)) {
-              parsedOptions = raw;
-            } else if (raw && typeof raw === 'object') {
-              parsedOptions = (raw as { list?: unknown }).list ?? [];
-              selectedOptionId = (raw as { selectedId?: string | null }).selectedId ?? null;
-            }
-          } catch {
-            parsedOptions = [];
+          if (Array.isArray(parsedOptionsRaw)) {
+            parsedOptions = parsedOptionsRaw;
+          } else if (parsedOptionsRaw && typeof parsedOptionsRaw === 'object') {
+            parsedOptions = (parsedOptionsRaw as { list?: unknown }).list ?? [];
+            selectedOptionId = (parsedOptionsRaw as { selectedId?: string | null }).selectedId ?? null;
           }
-        }
 
-        return {
-          ...r,
-          bought: r.bought === 1,
-          wishlist: r.wishlist === 1,
-          dimensions: typeof r.dimensions === 'string' ? JSON.parse(r.dimensions) : null,
-          installments: typeof r.installments === 'string' ? JSON.parse(r.installments) : null,
-          options: parsedOptions,
-          selectedOptionId,
-        };
+          return {
+            ...r,
+            bought: r.bought === 1,
+            wishlist: r.wishlist === 1,
+            dimensions: safeParseJson(r.dimensions),
+            installments: safeParseJson(r.installments),
+            options: parsedOptions,
+            selectedOptionId,
+          };
+        } catch {
+          return null;
+        }
       })
       .map(normalizeItem)
       .filter((i): i is Item => i !== null);
@@ -193,7 +197,6 @@ export async function loadItems(): Promise<Item[]> {
 
 async function writeItemsDirect(items: Item[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'items', 'id', items.map((i) => i.id));
 
   const query = `
     INSERT INTO items (
@@ -255,6 +258,8 @@ async function writeItemsDirect(items: Item[]) {
       i.environment ?? null,
     ]);
   }
+
+  await deleteRemovedRows(db, 'items', 'id', items.map((i) => i.id));
 }
 
 export function saveItems(items: Item[]): Promise<SqliteSaveResult> {
@@ -275,11 +280,12 @@ export async function loadCategories(): Promise<string[]> {
 
 async function writeCategoriesDirect(categories: string[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'categories', 'name', categories);
 
   for (const c of categories) {
     await db.execute('INSERT INTO categories (name) VALUES ($1) ON CONFLICT(name) DO NOTHING', [c]);
   }
+
+  await deleteRemovedRows(db, 'categories', 'name', categories);
 }
 
 export function saveCategories(categories: string[]): Promise<SqliteSaveResult> {
@@ -300,7 +306,6 @@ export async function loadAccounts(): Promise<Account[]> {
 
 async function writeAccountsDirect(accounts: Account[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'accounts', 'id', accounts.map((a) => a.id));
 
   const query = `
     INSERT INTO accounts (id, name, type, balance, currency, color, closingDay, dueDay, createdAt) 
@@ -325,6 +330,8 @@ async function writeAccountsDirect(accounts: Account[]) {
       a.createdAt,
     ]);
   }
+
+  await deleteRemovedRows(db, 'accounts', 'id', accounts.map((a) => a.id));
 }
 
 export function saveAccounts(accounts: Account[]): Promise<SqliteSaveResult> {
@@ -345,7 +352,6 @@ export async function loadTransactions(): Promise<Transaction[]> {
 
 async function writeTransactionsDirect(transactions: Transaction[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'transactions', 'id', transactions.map((t) => t.id));
 
   const query = `
     INSERT INTO transactions (id, accountId, destinationAccountId, type, amount, date, category, notes, linkedItemId, recurringExpenseId, createdAt) 
@@ -372,6 +378,8 @@ async function writeTransactionsDirect(transactions: Transaction[]) {
       t.createdAt ?? t.date,
     ]);
   }
+
+  await deleteRemovedRows(db, 'transactions', 'id', transactions.map((t) => t.id));
 }
 
 export function saveTransactions(transactions: Transaction[]): Promise<SqliteSaveResult> {
@@ -392,7 +400,6 @@ export async function loadSavingsGoals(): Promise<SavingsGoal[]> {
 
 async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'savings_goals', 'id', goals.map((g) => g.id));
 
   const query = `
     INSERT INTO savings_goals (id, name, targetAmount, currentAmount, deadline, color, createdAt)
@@ -413,6 +420,8 @@ async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
       g.createdAt,
     ]);
   }
+
+  await deleteRemovedRows(db, 'savings_goals', 'id', goals.map((g) => g.id));
 }
 
 export function saveSavingsGoals(goals: SavingsGoal[]): Promise<SqliteSaveResult> {
@@ -433,7 +442,6 @@ export async function loadDebts(): Promise<Debt[]> {
 
 async function writeDebtsDirect(debts: Debt[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'debts', 'id', debts.map((d) => d.id));
 
   const query = `
     INSERT INTO debts (id, title, creditor, totalAmount, paidAmount, currency, dueDate, priority, notes, createdAt)
@@ -459,6 +467,8 @@ async function writeDebtsDirect(debts: Debt[]) {
       d.createdAt,
     ]);
   }
+
+  await deleteRemovedRows(db, 'debts', 'id', debts.map((d) => d.id));
 }
 
 export function saveDebts(debts: Debt[]): Promise<SqliteSaveResult> {
@@ -483,7 +493,6 @@ export async function loadRecurringExpenses(): Promise<RecurringExpense[]> {
 
 async function writeRecurringExpensesDirect(expenses: RecurringExpense[]) {
   const db = await getDb();
-  await deleteRemovedRows(db, 'recurring_expenses', 'id', expenses.map((e) => e.id));
 
   const query = `
     INSERT INTO recurring_expenses (id, name, category, amount, currency, taxPercent, dueDay, frequency, accountId, active, lastPaidMonth, notes, createdAt)
@@ -512,142 +521,16 @@ async function writeRecurringExpensesDirect(expenses: RecurringExpense[]) {
       e.createdAt,
     ]);
   }
+
+  await deleteRemovedRows(db, 'recurring_expenses', 'id', expenses.map((e) => e.id));
 }
 
 export function saveRecurringExpenses(expenses: RecurringExpense[]): Promise<SqliteSaveResult> {
   return enqueueSqliteSave(() => writeRecurringExpensesDirect(expenses));
 }
 
-export async function loadPantryItems(): Promise<PantryItem[]> {
-  try {
-    const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM pantry_items ORDER BY updatedAt DESC',
-    );
-    return rows.map(normalizePantryItem).filter((p): p is PantryItem => p !== null);
-  } catch {
-    return [];
-  }
-}
-
-async function writePantryItemsDirect(items: PantryItem[]) {
-  const db = await getDb();
-  await deleteRemovedRows(db, 'pantry_items', 'id', items.map((i) => i.id));
-
-  const query = `
-    INSERT INTO pantry_items (
-      id, name, aisle, status, quantity, unit, netContent,
-      healthProfile, dealType, regularPrice, unitPrice,
-      lastPaidPrice, bestPrice, bestPriceStore, preferredStore,
-      notes, updatedAt, createdAt
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
-    )
-    ON CONFLICT(id) DO UPDATE SET
-      name=excluded.name, aisle=excluded.aisle, status=excluded.status,
-      quantity=excluded.quantity, unit=excluded.unit, netContent=excluded.netContent,
-      healthProfile=excluded.healthProfile, dealType=excluded.dealType,
-      regularPrice=excluded.regularPrice, unitPrice=excluded.unitPrice,
-      lastPaidPrice=excluded.lastPaidPrice, bestPrice=excluded.bestPrice,
-      bestPriceStore=excluded.bestPriceStore, preferredStore=excluded.preferredStore,
-      notes=excluded.notes, updatedAt=excluded.updatedAt
-  `;
-
-  for (const p of items) {
-    await db.execute(query, [
-      p.id,
-      p.name,
-      p.aisle,
-      p.status,
-      p.quantity,
-      p.unit,
-      p.netContent ?? null,
-      p.healthProfile,
-      p.dealType,
-      p.regularPrice,
-      p.unitPrice,
-      p.lastPaidPrice ?? null,
-      p.bestPrice ?? null,
-      p.bestPriceStore,
-      p.preferredStore,
-      p.notes,
-      p.updatedAt,
-      p.createdAt,
-    ]);
-  }
-}
-
-export async function loadGroceryReceipts(): Promise<GroceryReceipt[]> {
-  try {
-    const db = await getDb();
-    const rows = await db.select<Record<string, unknown>[]>(
-      'SELECT * FROM grocery_receipts ORDER BY date DESC',
-    );
-
-    return rows
-      .map((r) => {
-        let parsedItems: unknown = [];
-        if (typeof r.itemsJson === 'string' && r.itemsJson) {
-          try {
-            parsedItems = JSON.parse(r.itemsJson);
-          } catch {
-            parsedItems = [];
-          }
-        }
-        return { ...r, items: parsedItems };
-      })
-      .map(normalizeGroceryReceipt)
-      .filter((rec): rec is GroceryReceipt => rec !== null);
-  } catch {
-    return [];
-  }
-}
-
-async function writeGroceryReceiptsDirect(receipts: GroceryReceipt[]) {
-  const db = await getDb();
-  await deleteRemovedRows(db, 'grocery_receipts', 'id', receipts.map((r) => r.id));
-
-  const query = `
-    INSERT INTO grocery_receipts (
-      id, store, date, accountId, transactionId,
-      subtotalRegular, subtotalAfterItemDeals, extraDiscount,
-      totalPaid, totalSaved, healthySpend, basicSpend, treatSpend,
-      itemsJson, notes, createdAt
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
-    )
-    ON CONFLICT(id) DO UPDATE SET
-      store=excluded.store, date=excluded.date, accountId=excluded.accountId,
-      transactionId=excluded.transactionId, subtotalRegular=excluded.subtotalRegular,
-      subtotalAfterItemDeals=excluded.subtotalAfterItemDeals,
-      extraDiscount=excluded.extraDiscount, totalPaid=excluded.totalPaid,
-      totalSaved=excluded.totalSaved, healthySpend=excluded.healthySpend,
-      basicSpend=excluded.basicSpend, treatSpend=excluded.treatSpend,
-      itemsJson=excluded.itemsJson, notes=excluded.notes
-  `;
-
-  for (const r of receipts) {
-    await db.execute(query, [
-      r.id,
-      r.store,
-      r.date,
-      r.accountId ?? null,
-      r.transactionId ?? null,
-      r.subtotalRegular,
-      r.subtotalAfterItemDeals,
-      r.extraDiscount,
-      r.totalPaid,
-      r.totalSaved,
-      r.healthySpend,
-      r.basicSpend,
-      r.treatSpend,
-      JSON.stringify(r.items ?? []),
-      r.notes,
-      r.createdAt,
-    ]);
-  }
-}
-
+// Despensa y tickets de compra viven en localStorage (`depa.grocery.v1`, en
+// `LifestyleModulesProvider`) y viajan por backup/import. No se duplican en SQLite.
 export function saveAllState(data: {
   items: Item[];
   categories: string[];
@@ -656,9 +539,6 @@ export function saveAllState(data: {
   transactions: Transaction[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
-  /** Solo se reescribe si se provee: evita borrar el espejo cuando el estado no lo carga. */
-  pantryItems?: PantryItem[];
-  groceryReceipts?: GroceryReceipt[];
 }): Promise<SqliteSaveResult> {
   return enqueueSqliteSave(async () => {
     await writeItemsDirect(data.items);
@@ -667,8 +547,6 @@ export function saveAllState(data: {
     await writeSavingsGoalsDirect(data.savingsGoals);
     await writeRecurringExpensesDirect(data.recurringExpenses);
     await writeDebtsDirect(data.debts);
-    if (data.pantryItems) await writePantryItemsDirect(data.pantryItems);
-    if (data.groceryReceipts) await writeGroceryReceiptsDirect(data.groceryReceipts);
     await writeTransactionsDirect(data.transactions);
   });
 }
