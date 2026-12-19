@@ -19,6 +19,18 @@ import { HOME_MODULES, PRIORITY, PRIORITY_LIST, DEFAULT_PREFS } from '@/lib/conf
 import { analyzePantryCart } from '@/lib/pantry';
 import { loadNotes } from '@/lib/notesStorage';
 import {
+  computeHabitStats,
+  formatHabitMinTarget,
+  getHabitDayMode,
+  getHabitMissedAlert,
+  getHabitWindowForHour,
+  getHabitWindowLabel,
+  isHabitPausedToday,
+  isHabitScheduledOnDate,
+  matchesHabitWindow,
+  toHabitDateKey,
+} from '@/lib/habits';
+import {
   CALENDAR_EVENTS_CHANGE_EVENT,
   loadCalendarEvents,
   toIsoDateLocal,
@@ -873,11 +885,24 @@ export function Home() {
       return dueStr <= todayIso;
     });
 
-    const habitsList = habits ?? [];
-    const habitsCompletedToday = habitsList.filter(
-      (h) => Array.isArray(h.completedDates) && h.completedDates.includes(todayIso),
-    ).length;
-    const bestStreak = 0;
+    const habitsList = habits.filter((h) => !h.archived);
+    const habitsCompletedToday = habitsList.filter((h) => {
+      const mode = getHabitDayMode(h, todayIso);
+      return mode === 'full' || mode === 'minimum';
+    }).length;
+    const habitStatsList = habitsList.map((h) => computeHabitStats(h, now));
+    const bestStreak = habitStatsList.reduce(
+      (acc, st) => Math.max(acc, st.bestStreak),
+      0,
+    );
+    const missedHabitEntry =
+      habitsList
+        .map((habit) => ({ habit, alert: getHabitMissedAlert(habit, now) }))
+        .filter(
+          (entry): entry is { habit: HabitItem; alert: NonNullable<ReturnType<typeof getHabitMissedAlert>> } =>
+            entry.alert !== null,
+        )
+        .sort((a, b) => b.alert.days - a.alert.days)[0] ?? null;
 
     const sortedPending = [...pendingItems].sort((a, b) => {
       const rankDiff = (PRIORITY[a.priority]?.rank ?? 99) - (PRIORITY[b.priority]?.rank ?? 99);
@@ -1001,6 +1026,17 @@ export function Home() {
       });
     }
 
+    if (missedHabitEntry) {
+      alerts.push({
+        id: `habit-missed-${missedHabitEntry.habit.id}`,
+        title: `${missedHabitEntry.alert.label}: ${missedHabitEntry.habit.name}`,
+        detail: missedHabitEntry.alert.detail,
+        tone: missedHabitEntry.alert.tone === 'red' ? 'urgent' : 'medium',
+        actionLabel: 'Ver hábitos',
+        onAction: () => setView('habitos'),
+      });
+    }
+
     const urgentPurchase =
       urgentPendingItem &&
       String(urgentPendingItem.priority ?? '').toLowerCase() === 'urgente'
@@ -1082,9 +1118,47 @@ export function Home() {
     setView,
   ]);
 
+  const setHabitCompletion = habitsState?.setHabitCompletion;
+  const clearHabitCompletion = habitsState?.clearHabitCompletion;
+
   const hour = new Date().getHours();
   const greeting =
     hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
+
+  const contextualHabits = useMemo(() => {
+    const now = new Date();
+    const todayKey = toHabitDateKey(now);
+    const window = getHabitWindowForHour(hour);
+    const active = habits.filter(
+      (habit) =>
+        !habit.archived &&
+        isHabitScheduledOnDate(habit, now) &&
+        matchesHabitWindow(habit, window) &&
+        !isHabitPausedToday(habit, now),
+    );
+    const pending: Array<{
+      habit: HabitItem;
+      stats: ReturnType<typeof computeHabitStats>;
+      alert: ReturnType<typeof getHabitMissedAlert>;
+    }> = [];
+    const done: Array<{
+      habit: HabitItem;
+      mode: 'full' | 'minimum';
+      stats: ReturnType<typeof computeHabitStats>;
+    }> = [];
+
+    for (const habit of active) {
+      const mode = getHabitDayMode(habit, todayKey);
+      const stats = computeHabitStats(habit, now);
+      if (mode === 'full' || mode === 'minimum') {
+        done.push({ habit, mode, stats });
+      } else {
+        pending.push({ habit, stats, alert: getHabitMissedAlert(habit, now) });
+      }
+    }
+
+    return { window, todayKey, pending, done };
+  }, [habits, hour]);
 
   const kpis: Record<HomeModuleId, ModuleKpi | null> = useMemo(() => {
     const flowTotal = summary.monthlyIncome + summary.monthlyExpenses;
@@ -1510,6 +1584,149 @@ export function Home() {
           </span>
         </button>
       </section>
+
+      {(contextualHabits.pending.length > 0 || contextualHabits.done.length > 0) && (
+        <section
+          aria-label={`Hábitos de la franja: ${getHabitWindowLabel(contextualHabits.window)}`}
+          className="mb-7 rounded-3xl border border-line bg-surface p-4 shadow-soft"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[0.68rem] font-bold uppercase tracking-wider text-muted">
+                Hábitos de la franja · {getHabitWindowLabel(contextualHabits.window)}
+              </h3>
+              <p className="mt-0.5 text-xs font-semibold text-ink">
+                {contextualHabits.done.length} de{' '}
+                {contextualHabits.pending.length + contextualHabits.done.length}{' '}
+                completados hoy
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setView('habitos')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface-2/40 px-3 py-1.5 text-xs font-semibold text-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              Ver todos
+              <Icon name="chevron" size={14} className="-rotate-90" />
+            </button>
+          </div>
+
+          {contextualHabits.pending.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {contextualHabits.pending.map(({ habit, stats, alert }) => {
+                const minLabel = formatHabitMinTarget(habit);
+                return (
+                  <li
+                    key={habit.id}
+                    className="rounded-2xl border border-line bg-surface-2/35 px-3.5 py-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-ink">
+                          {habit.name}
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.66rem] font-semibold text-muted tabular-nums">
+                          {minLabel && (
+                            <span className="rounded-full bg-medium-soft px-2 py-0.5 text-medium">
+                              Mínimo: {minLabel}
+                            </span>
+                          )}
+                          <span>14d {stats.last14Rate}%</span>
+                          <span>30d {stats.last30Rate}%</span>
+                          <span>Racha {stats.currentStreak}d</span>
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHabitCompletion?.(habit.id, contextualHabits.todayKey, 'full');
+                            showToast(`${habit.name}: cumplido`);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:border-line-strong hover:bg-surface-2"
+                        >
+                          <Icon name="check" size={14} />
+                          Cumplido
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHabitCompletion?.(
+                              habit.id,
+                              contextualHabits.todayKey,
+                              'minimum',
+                            );
+                            showToast(`${habit.name}: mínimo viable`);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-medium/40 bg-medium-soft/60 px-3 py-1.5 text-xs font-bold text-medium transition-colors hover:bg-medium-soft"
+                        >
+                          <Icon name="sparkles" size={13} />
+                          Mínimo viable
+                        </button>
+                      </div>
+                    </div>
+                    {alert && (
+                      <p
+                        className={`mt-2 flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[0.66rem] font-semibold ${
+                          alert.tone === 'red'
+                            ? 'border-danger/40 bg-danger-soft/50 text-danger'
+                            : 'border-medium/40 bg-medium-soft/50 text-medium'
+                        }`}
+                      >
+                        <Icon name="bell" size={12} />
+                        {alert.label} · {alert.detail}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-3 rounded-2xl border border-dashed border-line/70 px-3.5 py-2.5 text-xs font-semibold text-muted">
+              Todo listo en esta franja. Podés revisar los hábitos de otro momento del día.
+            </p>
+          )}
+
+          {contextualHabits.done.length > 0 && (
+            <details className="group mt-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between rounded-xl border border-line bg-surface-2/30 px-3 py-2 text-xs font-bold text-muted transition-colors hover:text-ink">
+                <span>Completados ({contextualHabits.done.length})</span>
+                <Icon
+                  name="chevron"
+                  size={14}
+                  className="transition-transform group-open:rotate-90"
+                />
+              </summary>
+              <ul className="mt-2 space-y-1.5">
+                {contextualHabits.done.map(({ habit, mode, stats }) => (
+                  <li
+                    key={habit.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-surface-2/20 px-3.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-ink">{habit.name}</p>
+                      <p className="mt-0.5 text-[0.64rem] font-semibold text-muted tabular-nums">
+                        {mode === 'minimum' ? 'Mínimo viable' : 'Cumplido'} · 14d{' '}
+                        {stats.last14Rate}% · 30d {stats.last30Rate}%
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearHabitCompletion?.(habit.id, contextualHabits.todayKey);
+                        showToast(`${habit.name}: marcado deshecho`);
+                      }}
+                      className="cursor-pointer rounded-xl border border-line bg-surface px-2.5 py-1 text-[0.66rem] font-bold text-muted transition-colors hover:border-line-strong hover:text-ink"
+                    >
+                      Deshacer
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
 
       {summary.alerts.length > 0 && (
         <section aria-label="Radar de alertas" className="mb-7 space-y-2">

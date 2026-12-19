@@ -95,7 +95,9 @@ import type {
   DebtItem,
   EffortLevel,
   GroceryReceipt,
+  HabitCompletionMode,
   HabitItem,
+  HabitSkipReason,
   HealthLog,
   HealthMeal,
   HealthMealType,
@@ -169,6 +171,19 @@ import {
 } from '@/lib/studyCourses';
 import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
 import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
+import {
+  applyHabitCompletion,
+  createHabitItem,
+  createStarterHabits,
+  isValidHabitDateKey,
+  normalizeHabitItem,
+  normalizeHabits,
+  readHabitStarterStatus,
+  toHabitDateKey,
+  toggleHabitDay,
+  writeHabitStarterStatus,
+  type HabitStarterStatus,
+} from '@/lib/habits';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -840,7 +855,17 @@ export interface HabitsContextValue {
   updateHabit: (id: string, patch: Partial<HabitItem>) => void;
   deleteHabit: (id: string) => void;
   toggleHabitDate: (id: string, dateStr: string) => void;
+  setHabitCompletion: (
+    id: string,
+    dateStr: string,
+    mode: HabitCompletionMode,
+    skipReason?: HabitSkipReason,
+  ) => void;
+  clearHabitCompletion: (id: string, dateStr: string) => void;
   toggleHabitArchived: (id: string) => void;
+  loadStarterHabits: () => boolean;
+  dismissStarterHabits: () => void;
+  starterHabitsDismissed: boolean;
 }
 
 export interface StudiesContextValue {
@@ -1171,29 +1196,41 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   const [habits, setHabits] = useState<HabitItem[]>(() => {
     const saved = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
-    return Array.isArray(saved) ? saved : [];
+    return normalizeHabits(saved);
   });
+
+  const [habitStarterStatus, setHabitStarterStatus] = useState<HabitStarterStatus | null>(
+    () => readHabitStarterStatus(),
+  );
+  const habitSeedChecked = useRef(false);
 
   useEffect(() => {
     writeJson(EXTRA_KEYS.HABITS, habits);
   }, [habits]);
 
+  useEffect(() => {
+    if (habitSeedChecked.current) return;
+    habitSeedChecked.current = true;
+    const currentStatus = readHabitStarterStatus();
+    if (currentStatus !== null) {
+      setHabitStarterStatus(currentStatus);
+      return;
+    }
+    if (habits.length > 0) {
+      writeHabitStarterStatus('seeded');
+      setHabitStarterStatus('seeded');
+      return;
+    }
+    const seeded = createStarterHabits();
+    writeJson(EXTRA_KEYS.HABITS, seeded);
+    writeHabitStarterStatus('seeded');
+    setHabitStarterStatus('seeded');
+    setHabits(seeded);
+  }, [habits]);
+
   const addHabit = useCallback(
     (input: Partial<HabitItem> & { name: string }): HabitItem => {
-      const now = Date.now();
-      const created: HabitItem = {
-        id: createId(),
-        name: normalizeLabel(input.name, 80) || 'Nuevo hábito',
-        description: normalizeLabel(input.description, 200),
-        color: input.color ?? 'accent',
-        frequencyMode: input.frequencyMode ?? 'daily',
-        daysOfWeek: Array.isArray(input.daysOfWeek) ? input.daysOfWeek : [1, 2, 3, 4, 5],
-        weeklyTarget: Math.max(1, Math.min(7, Number(input.weeklyTarget) || 3)),
-        completedDates: Array.isArray(input.completedDates) ? input.completedDates : [],
-        archived: Boolean(input.archived),
-        createdAt: now,
-        updatedAt: now,
-      };
+      const created = createHabitItem(input, Date.now());
       setHabits((prev) => [created, ...prev]);
       return created;
     },
@@ -1201,8 +1238,33 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   );
 
   const updateHabit = useCallback((id: string, patch: Partial<HabitItem>) => {
+    const now = Date.now();
     setHabits((prev) =>
-      prev.map((h) => (h.id === id ? { ...h, ...patch, updatedAt: Date.now() } : h)),
+      prev.map((h) => {
+        if (h.id !== id) return h;
+        const nextPatch: Partial<HabitItem> = { ...patch };
+        if ('pausedUntil' in patch) {
+          const until = isValidHabitDateKey(patch.pausedUntil) ? patch.pausedUntil : undefined;
+          if (!until) {
+            nextPatch.pausedUntil = undefined;
+            nextPatch.pausedFrom = undefined;
+          } else {
+            nextPatch.pausedUntil = until;
+            if (!('pausedFrom' in patch)) {
+              const todayKey = toHabitDateKey(new Date(now));
+              const keepExistingPause =
+                until === h.pausedUntil && isValidHabitDateKey(h.pausedFrom);
+              nextPatch.pausedFrom = keepExistingPause
+                ? h.pausedFrom
+                : until >= todayKey
+                  ? todayKey
+                  : until;
+            }
+          }
+        }
+        const candidate = { ...h, ...nextPatch, updatedAt: now };
+        return normalizeHabitItem(candidate, now) ?? candidate;
+      }),
     );
   }, []);
 
@@ -1211,15 +1273,38 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   }, []);
 
   const toggleHabitDate = useCallback((id: string, dateStr: string) => {
+    if (!isValidHabitDateKey(dateStr)) return;
+    const now = Date.now();
     setHabits((prev) =>
-      prev.map((h) => {
-        if (h.id !== id) return h;
-        const exists = h.completedDates.includes(dateStr);
-        const completedDates = exists
-          ? h.completedDates.filter((d) => d !== dateStr)
-          : [...h.completedDates, dateStr].sort();
-        return { ...h, completedDates, updatedAt: Date.now() };
-      }),
+      prev.map((h) => (h.id === id ? toggleHabitDay(h, dateStr, now) : h)),
+    );
+  }, []);
+
+  const setHabitCompletion = useCallback(
+    (
+      id: string,
+      dateStr: string,
+      mode: HabitCompletionMode,
+      skipReason?: HabitSkipReason,
+    ) => {
+      if (!isValidHabitDateKey(dateStr)) return;
+      const now = Date.now();
+      setHabits((prev) =>
+        prev.map((h) =>
+          h.id === id ? applyHabitCompletion(h, dateStr, mode, skipReason, now) : h,
+        ),
+      );
+    },
+    [],
+  );
+
+  const clearHabitCompletion = useCallback((id: string, dateStr: string) => {
+    if (!isValidHabitDateKey(dateStr)) return;
+    const now = Date.now();
+    setHabits((prev) =>
+      prev.map((h) =>
+        h.id === id ? applyHabitCompletion(h, dateStr, null, undefined, now) : h,
+      ),
     );
   }, []);
 
@@ -1229,6 +1314,21 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     );
   }, []);
 
+  const loadStarterHabits = useCallback((): boolean => {
+    if (habits.length > 0 || habitStarterStatus === 'dismissed') return false;
+    const seeded = createStarterHabits();
+    setHabits(seeded);
+    writeJson(EXTRA_KEYS.HABITS, seeded);
+    writeHabitStarterStatus('seeded');
+    setHabitStarterStatus('seeded');
+    return true;
+  }, [habits.length, habitStarterStatus]);
+
+  const dismissStarterHabits = useCallback(() => {
+    writeHabitStarterStatus('dismissed');
+    setHabitStarterStatus('dismissed');
+  }, []);
+
   const habitsValue = useMemo<HabitsContextValue>(
     () => ({
       habits,
@@ -1236,9 +1336,26 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       updateHabit,
       deleteHabit,
       toggleHabitDate,
+      setHabitCompletion,
+      clearHabitCompletion,
       toggleHabitArchived,
+      loadStarterHabits,
+      dismissStarterHabits,
+      starterHabitsDismissed: habitStarterStatus === 'dismissed',
     }),
-    [habits, addHabit, updateHabit, deleteHabit, toggleHabitDate, toggleHabitArchived],
+    [
+      habits,
+      addHabit,
+      updateHabit,
+      deleteHabit,
+      toggleHabitDate,
+      setHabitCompletion,
+      clearHabitCompletion,
+      toggleHabitArchived,
+      loadStarterHabits,
+      dismissStarterHabits,
+      habitStarterStatus,
+    ],
   );
 
   // Fuente única de verdad de despensa/tickets: localStorage `depa.grocery.v1`
@@ -1277,7 +1394,7 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       });
 
       const savedHabits = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
-      setHabits(Array.isArray(savedHabits) ? savedHabits : []);
+      setHabits(normalizeHabits(savedHabits));
 
       const savedGrocery = readJson<{
         pantryItems?: PantryItem[];
@@ -2666,7 +2783,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       EXTRA_KEYS.TASKS,
       {},
     );
-    const habits = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
+    const habits = normalizeHabits(readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []));
     const groceryState = readJson<{
       pantryItems?: PantryItem[];
       groceryReceipts?: GroceryReceipt[];
@@ -4078,7 +4195,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         if (Array.isArray(parsed.habits)) {
-          writeJson(EXTRA_KEYS.HABITS, parsed.habits);
+          const importedHabits = normalizeHabits(parsed.habits);
+          writeJson(EXTRA_KEYS.HABITS, importedHabits);
           restoredLifestyle = true;
         }
 

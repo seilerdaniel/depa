@@ -409,6 +409,15 @@ export interface Prefs {
 }
 
 export type HabitFrequencyMode = 'daily' | 'weekly_days' | 'weekly_target';
+export type HabitWindowOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+export type HabitCompletionMode = 'full' | 'minimum' | 'skipped';
+export type HabitSkipReason = 'time' | 'fatigue' | 'friction' | 'priority' | 'other';
+
+export interface HabitCompletionEntry {
+  mode: HabitCompletionMode;
+  skipReason?: HabitSkipReason;
+  updatedAt?: number;
+}
 
 export interface HabitItem {
   id: string;
@@ -419,6 +428,14 @@ export interface HabitItem {
   daysOfWeek: number[];
   weeklyTarget: number;
   completedDates: string[];
+  completionLog?: Record<string, HabitCompletionEntry>;
+  minTarget?: number;
+  minUnit?: string;
+  windowOfDay?: HabitWindowOfDay;
+  anchorHint?: string;
+  pausedUntil?: string;
+  pausedFrom?: string;
+  transitionNote?: string;
   archived: boolean;
   createdAt: number;
   updatedAt: number;
@@ -426,9 +443,18 @@ export interface HabitItem {
 
 export interface HabitStats {
   completedToday?: boolean;
+  completionModeToday?: HabitCompletionMode | null;
+  skipReasonToday?: HabitSkipReason | null;
   currentStreak: number;
   bestStreak: number;
+  last14Rate: number;
   last30Rate: number;
+  floorRate14: number;
+  floorRate30: number;
+  minimumCount14: number;
+  minimumCount30: number;
+  missedDays: number;
+  paused: boolean;
   weeklyProgress?: { done: number; target: number };
 }
 
