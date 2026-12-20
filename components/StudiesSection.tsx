@@ -40,6 +40,7 @@ import type {
   StudyTrackStatus,
   TaskItem,
 } from '@/lib/types';
+import { FocusTimer } from './FocusTimer';
 import { Icon } from './Icon';
 import { StudyLibrarySection } from './StudyLibrarySection';
 
@@ -2100,6 +2101,8 @@ export function StudiesSection() {
           </div>
         </div>
       </header>
+
+      <FocusTimer variant="panel" />
 
       <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3 shadow-soft">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

@@ -81,6 +81,7 @@ import type {
   WorkoutRoutine,
   WorkoutSession,
 } from '@/lib/types';
+import { FocusTimer } from './FocusTimer';
 import { Icon } from './Icon';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1584,6 +1585,8 @@ export function Home() {
           </span>
         </button>
       </section>
+
+      <FocusTimer variant="compact" className="mb-6" />
 
       {(contextualHabits.pending.length > 0 || contextualHabits.done.length > 0) && (
         <section

@@ -25,6 +25,7 @@ import type {
   HabitItem,
   HabitWindowOfDay,
 } from '@/lib/types';
+import { FocusTimer } from './FocusTimer';
 import { Icon } from './Icon';
 
 const WEEKDAY_OPTIONS: { day: number; short: string; label: string }[] = [
@@ -450,6 +451,8 @@ export function HabitsSection() {
           </button>
         </div>
       </div>
+
+      <FocusTimer variant="compact" />
 
       {/* FORMULARIO DE ALTA / EDICIÓN */}
       {formOpen && (
