@@ -49,7 +49,10 @@ const revertFromBalances = (accounts: Account[], t: Transaction): Account[] => {
 };
 
 const normalizeDeadline = (value: string | null | undefined): string | null =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+  typeof value === 'string' &&
+  /^\d{4}-(0[1-9]|1[0-2])(-([0-2]\d|3[0-1]))?$/.test(value)
+    ? value
+    : null;
 
 const todayIsoDate = (): string => new Date().toISOString().slice(0, 10);
 

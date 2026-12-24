@@ -16,6 +16,7 @@ import { Icon } from './Icon';
 import { SubscriptionsSection } from './SubscriptionsSection';
 import { RecurringExpensesSection } from './RecurringExpensesSection';
 import { DebtsSection } from './DebtsSection';
+import { SavingsGoalsSection } from './finance/SavingsGoalsSection';
 import { StatementImporterModal } from './StatementImporterModal';
 
 // ==========================================
@@ -925,6 +926,9 @@ export function FinanceSection() {
           )}
         </div>
       </section>
+
+      {/* ================= METAS DE AHORRO ================= */}
+      <SavingsGoalsSection />
 
       {/* ================= SUSCRIPCIONES ================= */}
       <SubscriptionsSection />

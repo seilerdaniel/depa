@@ -56,6 +56,7 @@ import {
   normalizeBillingDay,
   normalizeRecurringExpense,
   convertCurrency,
+  normalizeCurrency,
   normalizeUsdRate,
   normalizeDebt,
   normalizeCategoryNames,
@@ -2958,6 +2959,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         name,
         targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
         currentAmount: Number.isFinite(current) && current > 0 ? current : 0,
+        currency: normalizeCurrency(draft.currency),
+        notes: normalizeLabel(draft.notes, 200),
         color: normalizeLabel(draft.color, 20) || 'accent',
         deadline: normalizeDeadline(draft.deadline),
         createdAt: Date.now(),
@@ -2991,6 +2994,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           name,
           targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
           currentAmount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+          currency: normalizeCurrency(goal.currency),
+          notes: normalizeLabel(goal.notes, 200),
           color: normalizeLabel(goal.color, 20) || current.color,
           deadline: normalizeDeadline(goal.deadline),
         },
@@ -3036,7 +3041,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         const accountAmount = convertCurrency(
           effective,
-          'ARS',
+          goal.currency ?? 'ARS',
           account.currency ?? 'ARS',
           current.prefs.usdRate ?? undefined,
         );

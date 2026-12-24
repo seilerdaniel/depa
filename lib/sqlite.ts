@@ -130,7 +130,7 @@ export async function getDb(): Promise<Database> {
     const safePath = rawPath.replace(/\\/g, '/');
     const dbUrl = `sqlite:${safePath}`;
 
-    // El esquema lo gestionan las migraciones de `src-tauri/src/lib.rs` (v1..v16)
+    // El esquema lo gestionan las migraciones de `src-tauri/src/lib.rs` (v1..v17)
     // al cargar la base; las tablas de entrenamiento las asegura `lib/workoutStorage.ts`.
     // No duplicar `CREATE TABLE` aquí para evitar divergencias con esas migraciones.
     const db = await Database.load(dbUrl);

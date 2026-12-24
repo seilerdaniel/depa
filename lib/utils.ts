@@ -585,9 +585,12 @@ export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
     name,
     targetAmount: Number.isFinite(target) && target > 0 ? target : 0,
     currentAmount: Number.isFinite(current) && current > 0 ? current : 0,
+    currency: normalizeCurrency(r.currency),
+    notes: normalizeLabel(r.notes, 200),
     color: normalizeLabel(r.color, 20) || 'accent',
     deadline:
-      typeof r.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.deadline)
+      typeof r.deadline === 'string' &&
+      /^\d{4}-(0[1-9]|1[0-2])(-([0-2]\d|3[0-1]))?$/.test(r.deadline)
         ? r.deadline
         : null,
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),

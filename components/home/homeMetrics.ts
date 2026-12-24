@@ -20,6 +20,7 @@ import {
   currentDateKey,
   currentMonthKey,
   getInstallmentStatus,
+  moneyWithCurrency,
   summarizePurchases,
   toArs,
 } from '@/lib/utils';
@@ -135,7 +136,10 @@ export function buildHomeSummary({
   );
   const realLiquidity = liquidBalance - cuotasMes;
 
-  const savedTotal = savingsGoals.reduce((acc, g) => acc + (g.currentAmount ?? 0), 0);
+  const savedTotal = savingsGoals.reduce(
+    (acc, g) => acc + toArs(g.currentAmount ?? 0, g.currency ?? 'ARS', usdRate),
+    0,
+  );
 
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
@@ -261,6 +265,10 @@ export function buildHomeSummary({
   const goalDeadlineMs = (g: (typeof savingsGoals)[number]): number | null => {
     const rawGoal = g as typeof g & { deadline?: string | number | null };
     if (!rawGoal.deadline) return null;
+    if (typeof rawGoal.deadline === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawGoal.deadline)) {
+      const [year, month] = rawGoal.deadline.split('-').map(Number);
+      return new Date(year, month, 0, 23, 59, 59, 999).getTime();
+    }
     const targetMs =
       typeof rawGoal.deadline === 'number'
         ? rawGoal.deadline
@@ -285,8 +293,12 @@ export function buildHomeSummary({
       title: overdue
         ? `Meta vencida: ${dueSavingsGoal.goal.name}`
         : `Meta por vencer: ${dueSavingsGoal.goal.name}`,
-      detail: `${fmt(dueSavingsGoal.goal.currentAmount ?? 0)} de ${fmt(
+      detail: `${moneyWithCurrency(
+        dueSavingsGoal.goal.currentAmount ?? 0,
+        dueSavingsGoal.goal.currency ?? 'ARS',
+      )} de ${moneyWithCurrency(
         dueSavingsGoal.goal.targetAmount,
+        dueSavingsGoal.goal.currency ?? 'ARS',
       )}${overdue ? ' · plazo cumplido' : ` · ${diffDays} día${diffDays === 1 ? '' : 's'}`}.`,
       tone: overdue ? 'urgent' : 'medium',
       actionLabel: 'Ver metas',

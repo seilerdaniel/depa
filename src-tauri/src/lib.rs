@@ -372,6 +372,15 @@ fn migrations() -> Vec<Migration> {
     ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 17,
+            description: "add_savings_goal_currency_notes",
+            sql: "
+      ALTER TABLE savings_goals ADD COLUMN currency TEXT NOT NULL DEFAULT 'ARS';
+      ALTER TABLE savings_goals ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+    ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

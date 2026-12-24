@@ -402,11 +402,12 @@ async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
   const db = await getDb();
 
   const query = `
-    INSERT INTO savings_goals (id, name, targetAmount, currentAmount, deadline, color, createdAt)
-    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    INSERT INTO savings_goals (id, name, targetAmount, currentAmount, currency, notes, deadline, color, createdAt)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     ON CONFLICT(id) DO UPDATE SET
       name=excluded.name, targetAmount=excluded.targetAmount,
-      currentAmount=excluded.currentAmount, deadline=excluded.deadline, color=excluded.color
+      currentAmount=excluded.currentAmount, currency=excluded.currency,
+      notes=excluded.notes, deadline=excluded.deadline, color=excluded.color
   `;
 
   for (const g of goals) {
@@ -415,6 +416,8 @@ async function writeSavingsGoalsDirect(goals: SavingsGoal[]) {
       g.name,
       g.targetAmount,
       g.currentAmount,
+      g.currency ?? 'ARS',
+      g.notes ?? '',
       g.deadline ?? null,
       g.color,
       g.createdAt,
