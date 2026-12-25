@@ -591,7 +591,7 @@ function Shell() {
           <ErrorBoundary key="proyectos" label="Mis Proyectos Personales">
             <ModuleHeader
               title="Mis Proyectos Personales"
-              subtitle="Proyectos propios, stack técnico, checklist y próxima acción."
+              subtitle="Metas personales 2027, progreso, hitos y seguimiento."
               onBack={() => setView('home')}
             />
             <ProjectsSection />

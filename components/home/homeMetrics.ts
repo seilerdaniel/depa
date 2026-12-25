@@ -25,6 +25,7 @@ import {
   toArs,
 } from '@/lib/utils';
 import { selectSavingsGoalStats } from '@/state/financeSelectors';
+import { computeProjectProgress } from '@/lib/projects';
 import type {
   Account,
   CalendarEventItem,
@@ -477,6 +478,7 @@ export interface HomeKpisInput {
   studyCheckpoints: StudyCheckpoint[];
   studySessions: StudySession[];
   projects: PersonalProject[];
+  savingsGoals: SavingsGoal[];
   meals: HealthMeal[];
   logs: HealthLog[];
   records: HealthRecord[];
@@ -494,6 +496,7 @@ export function buildHomeKpis({
   studyCheckpoints,
   studySessions,
   projects,
+  savingsGoals,
   meals,
   logs,
   records,
@@ -716,25 +719,42 @@ export function buildHomeKpis({
       };
     })(),
     proyectos: (() => {
-      const active = projects.filter((project) => project.status === 'activo').length;
-      const maintenance = projects.filter(
-        (project) => project.status === 'mantenimiento',
-      ).length;
-      const pendingChecklist = projects.reduce(
-        (acc, project) => acc + project.checklist.filter((item) => !item.done).length,
+      const activeProjects = projects.filter((project) => project.status === 'activa');
+      const active = activeProjects.length;
+      const pendingMilestones = activeProjects.reduce(
+        (acc, project) =>
+          acc + project.milestones.filter((milestone) => !milestone.done).length,
         0,
       );
+      const avgProgress =
+        active > 0
+          ? Math.round(
+              activeProjects.reduce(
+                (acc, project) =>
+                  acc + computeProjectProgress(project, savingsGoals).pct,
+                0,
+              ) / active,
+            )
+          : 0;
       return {
         label: 'Activos',
         value: `${active} ${active === 1 ? 'proyecto' : 'proyectos'}`,
         secondary: [
           {
-            label: 'Tareas pendientes',
-            value: String(pendingChecklist),
-            tone: pendingChecklist > 0 ? ('danger' as const) : undefined,
+            label: 'Hitos pendientes',
+            value: String(pendingMilestones),
+            tone: pendingMilestones > 0 ? ('danger' as const) : undefined,
           },
-          { label: 'Mantenimiento', value: String(maintenance) },
+          { label: 'Progreso promedio', value: `${avgProgress}%` },
         ],
+        progress:
+          active > 0
+            ? {
+                ratio: avgProgress / 100,
+                tone: 'accent' as const,
+                label: `Progreso promedio: ${avgProgress}%`,
+              }
+            : undefined,
       };
     })(),
     salud: (() => {
@@ -809,7 +829,7 @@ export function buildHomeModuleActivity({
     habitos: habits.length > 0,
     entrenamiento: routines.length > 0 || sessions.length > 0,
     estudios: studies.length > 0 || studyCourses.length > 0 || studySessions.length > 0,
-    proyectos: projects.length > 0,
+    proyectos: projects.some((project) => project.status === 'activa'),
     salud: meals.length > 0 || logs.length > 0 || records.length > 0,
     agenda: calendarEvents.length > 0,
   };

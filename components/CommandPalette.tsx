@@ -163,7 +163,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         label: 'Mis Proyectos Personales',
         group: 'Navegación',
         icon: 'grid',
-        keywords: 'proyectos personales checklist',
+        keywords: 'proyectos metas personales 2027 ahorro salud lectura estudios musica',
         run: navigate('proyectos'),
       },
       {
@@ -346,12 +346,20 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     }
 
     for (const project of projects) {
-      if (!matches(project.name, project.description, project.stack.join(' '), project.nextAction)) {
+      if (
+        !matches(
+          project.title,
+          project.description,
+          project.notes,
+          project.unit ?? '',
+          project.milestones.map((milestone) => milestone.title).join(' '),
+        )
+      ) {
         continue;
       }
       push({
         id: `project-${project.id}`,
-        label: project.name,
+        label: project.title,
         hint: project.status,
         group: 'Mis Proyectos',
         icon: 'grid',

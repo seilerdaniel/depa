@@ -9,7 +9,6 @@ import type {
   Item,
   MealLogEntry,
   PantryItem,
-  PersonalProject,
   Prefs,
   RecipeItem,
   RecurringExpense,
@@ -78,6 +77,7 @@ import {
   saveStudyCoursesData,
 } from '@/lib/studyCourses';
 import { normalizeHabits } from '@/lib/habits';
+import { normalizeProjectList } from '@/lib/projectsStorage';
 import {
   deleteDiskImage,
   isLocalImageRef,
@@ -134,7 +134,9 @@ export async function buildBackupPayload(
     groceryReceipts?: GroceryReceipt[];
   }>(EXTRA_KEYS.GROCERY, {});
   const studies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
-  const personalProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
+  const personalProjects = normalizeProjectList(
+    readJson<unknown>(EXTRA_KEYS.PROJECTS, []),
+  );
   const healthData = readJson<HealthData>(EXTRA_KEYS.HEALTH, {
     meals: [],
     logs: [],
@@ -325,7 +327,7 @@ export async function importBackupPayload(
     }
 
     if (Array.isArray(parsed.personalProjects)) {
-      writeJson(EXTRA_KEYS.PROJECTS, parsed.personalProjects);
+      writeJson(EXTRA_KEYS.PROJECTS, normalizeProjectList(parsed.personalProjects));
       restoredLifestyle = true;
     }
 

@@ -170,7 +170,12 @@ import {
   normalizeStudyCoursesData,
   saveStudyCoursesData,
 } from '@/lib/studyCourses';
-import { loadProjects, saveProjects, LS_PROJECTS_KEY } from '@/lib/projectsStorage';
+import {
+  loadProjects,
+  normalizeProject,
+  normalizeProjectList,
+  saveProjects,
+} from '@/lib/projectsStorage';
 import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
 import {
   applyHabitCompletion,
@@ -391,9 +396,13 @@ export interface StudiesContextValue {
 export interface ProjectsContextValue {
   projects: PersonalProject[];
   isLoading: boolean;
-  addProject: (input: Partial<PersonalProject> & { name: string }) => PersonalProject;
+  addProject: (input: Partial<PersonalProject> & { title?: string; name?: string }) => PersonalProject;
   updateProject: (id: string, patch: Partial<PersonalProject>) => void;
   deleteProject: (id: string) => void;
+  addProjectMilestone: (projectId: string, title: string, dueDate?: string) => void;
+  toggleProjectMilestone: (projectId: string, milestoneId: string) => void;
+  deleteProjectMilestone: (projectId: string, milestoneId: string) => void;
+  /** Alias heredados del modelo de checklist técnico. */
   addProjectChecklistItem: (projectId: string, title: string) => void;
   toggleProjectChecklistItem: (projectId: string, itemId: string) => void;
   deleteProjectChecklistItem: (projectId: string, itemId: string) => void;
@@ -880,8 +889,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       studyCoursesMigrationChecked.current = true;
       setIsStudyCoursesLoading(false);
 
-      const savedProjects = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
-      setProjects(Array.isArray(savedProjects) ? savedProjects : []);
+      const savedProjects = readJson<unknown>(EXTRA_KEYS.PROJECTS, []);
+      setProjects(normalizeProjectList(savedProjects));
       projectsHydrated.current = true;
 
       const savedHealth = readJson<HealthData>(EXTRA_KEYS.HEALTH, {
@@ -1646,8 +1655,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   );
 
   const [projects, setProjects] = useState<PersonalProject[]>(() => {
-    const saved = readJson<PersonalProject[]>(EXTRA_KEYS.PROJECTS, []);
-    return Array.isArray(saved) ? saved : [];
+    const saved = readJson<unknown>(EXTRA_KEYS.PROJECTS, []);
+    return normalizeProjectList(saved);
   });
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const projectsHydrated = useRef(false);
@@ -1676,35 +1685,64 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   }, [projects]);
 
   const addProject = useCallback(
-    (input: Partial<PersonalProject> & { name: string }): PersonalProject => {
+    (input: Partial<PersonalProject> & { title?: string; name?: string }): PersonalProject => {
       const now = Date.now();
+      const rawTitle = input.title ?? input.name ?? '';
+      const milestones = Array.isArray(input.milestones)
+        ? input.milestones
+          .map((entry) => ({
+            id: entry.id || createId(),
+            title: normalizeLabel(entry.title, 200),
+            done: entry.done === true,
+            ...(entry.dueDate ? { dueDate: entry.dueDate } : {}),
+          }))
+          .filter((entry) => Boolean(entry.title))
+          .slice(0, 80)
+        : [];
+      const linkedSavingsGoalId = input.linkedSavingsGoalId?.trim() || undefined;
+      const progressMode =
+        input.progressMode ??
+        (linkedSavingsGoalId
+          ? 'linked_savings'
+          : milestones.length > 0
+            ? 'milestones'
+            : 'manual');
+      const unit = normalizeLabel(input.unit ?? '', 24);
+
       const created: PersonalProject = {
         id: createId(),
-        name: normalizeLabel(input.name, 160) || 'Nuevo proyecto',
+        title: normalizeLabel(rawTitle, 160) || 'Nueva meta personal',
         description:
           typeof input.description === 'string' ? input.description.trim().slice(0, 2000) : '',
-        stack: Array.isArray(input.stack)
-          ? input.stack.map((entry) => normalizeLabel(entry, 40)).filter(Boolean).slice(0, 20)
-          : [],
-        status: input.status ?? 'activo',
-        priority: input.priority ?? 'media',
-        localPath: normalizeLabel(input.localPath, 1024),
-        repoUrl: normalizeLabel(input.repoUrl, 2048),
-        liveUrl: normalizeLabel(input.liveUrl, 2048),
-        nextAction: normalizeLabel(input.nextAction, 300),
-        checklist: Array.isArray(input.checklist)
-          ? input.checklist
-            .map((entry) => ({
-              id: entry.id || createId(),
-              title: normalizeLabel(entry.title, 200),
-              done: entry.done === true,
-            }))
-            .filter((entry) => Boolean(entry.title))
-            .slice(0, 60)
-          : [],
+        category: input.category ?? 'otro',
+        status: input.status ?? 'activa',
+        ...(input.targetDate ? { targetDate: input.targetDate } : {}),
+        progressMode,
+        ...(input.progressPct !== undefined
+          ? { progressPct: Math.min(100, Math.max(0, Math.round(input.progressPct))) }
+          : {}),
+        ...(input.currentValue !== undefined && Number.isFinite(input.currentValue)
+          ? { currentValue: Math.max(0, input.currentValue) }
+          : {}),
+        ...(input.targetValue !== undefined &&
+        Number.isFinite(input.targetValue) &&
+        input.targetValue > 0
+          ? { targetValue: input.targetValue }
+          : {}),
+        ...(unit ? { unit } : {}),
+        ...(linkedSavingsGoalId ? { linkedSavingsGoalId } : {}),
+        milestones,
         notes: typeof input.notes === 'string' ? input.notes.slice(0, 20000) : '',
         createdAt: now,
         updatedAt: now,
+        priority: input.priority ?? 'media',
+        stack: Array.isArray(input.stack)
+          ? input.stack.map((entry) => normalizeLabel(entry, 40)).filter(Boolean).slice(0, 20)
+          : [],
+        localPath: normalizeLabel(input.localPath ?? '', 1024),
+        repoUrl: normalizeLabel(input.repoUrl ?? '', 2048),
+        liveUrl: normalizeLabel(input.liveUrl ?? '', 2048),
+        nextAction: normalizeLabel(input.nextAction ?? '', 300),
       };
       setProjects((prev) => [created, ...prev]);
       return created;
@@ -1714,9 +1752,16 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   const updateProject = useCallback((id: string, patch: Partial<PersonalProject>) => {
     setProjects((prev) =>
-      prev.map((project) =>
-        project.id === id ? { ...project, ...patch, id: project.id, updatedAt: Date.now() } : project,
-      ),
+      prev.map((project) => {
+        if (project.id !== id) return project;
+        const merged: PersonalProject = {
+          ...project,
+          ...patch,
+          id: project.id,
+          updatedAt: Date.now(),
+        };
+        return normalizeProject(merged) ?? merged;
+      }),
     );
   }, []);
 
@@ -1724,17 +1769,43 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     setProjects((prev) => prev.filter((project) => project.id !== id));
   }, []);
 
-  const addProjectChecklistItem = useCallback((projectId: string, title: string) => {
-    const clean = normalizeLabel(title, 200);
-    if (!clean) return;
+  const addProjectMilestone = useCallback(
+    (projectId: string, title: string, dueDate?: string) => {
+      const clean = normalizeLabel(title, 200);
+      if (!clean) return;
+      setProjects((prev) =>
+        prev.map((project) =>
+          project.id === projectId
+            ? {
+              ...project,
+              milestones: [
+                ...project.milestones,
+                {
+                  id: createId(),
+                  title: clean,
+                  done: false,
+                  ...(dueDate ? { dueDate } : {}),
+                },
+              ].slice(0, 80),
+              updatedAt: Date.now(),
+            }
+            : project,
+        ),
+      );
+    },
+    [],
+  );
+
+  const toggleProjectMilestone = useCallback((projectId: string, milestoneId: string) => {
     setProjects((prev) =>
       prev.map((project) =>
         project.id === projectId
           ? {
             ...project,
-            checklist: [...project.checklist, { id: createId(), title: clean, done: false }].slice(
-              0,
-              60,
+            milestones: project.milestones.map((milestone) =>
+              milestone.id === milestoneId
+                ? { ...milestone, done: !milestone.done }
+                : milestone,
             ),
             updatedAt: Date.now(),
           }
@@ -1743,14 +1814,14 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     );
   }, []);
 
-  const toggleProjectChecklistItem = useCallback((projectId: string, itemId: string) => {
+  const deleteProjectMilestone = useCallback((projectId: string, milestoneId: string) => {
     setProjects((prev) =>
       prev.map((project) =>
         project.id === projectId
           ? {
             ...project,
-            checklist: project.checklist.map((item) =>
-              item.id === itemId ? { ...item, done: !item.done } : item,
+            milestones: project.milestones.filter(
+              (milestone) => milestone.id !== milestoneId,
             ),
             updatedAt: Date.now(),
           }
@@ -1759,19 +1830,10 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     );
   }, []);
 
-  const deleteProjectChecklistItem = useCallback((projectId: string, itemId: string) => {
-    setProjects((prev) =>
-      prev.map((project) =>
-        project.id === projectId
-          ? {
-            ...project,
-            checklist: project.checklist.filter((item) => item.id !== itemId),
-            updatedAt: Date.now(),
-          }
-          : project,
-      ),
-    );
-  }, []);
+  // Alias retrocompatibles para el antiguo modelo de checklist.
+  const addProjectChecklistItem = addProjectMilestone;
+  const toggleProjectChecklistItem = toggleProjectMilestone;
+  const deleteProjectChecklistItem = deleteProjectMilestone;
 
   const projectsValue = useMemo<ProjectsContextValue>(
     () => ({
@@ -1780,6 +1842,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       addProject,
       updateProject,
       deleteProject,
+      addProjectMilestone,
+      toggleProjectMilestone,
+      deleteProjectMilestone,
       addProjectChecklistItem,
       toggleProjectChecklistItem,
       deleteProjectChecklistItem,
@@ -1790,6 +1855,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       addProject,
       updateProject,
       deleteProject,
+      addProjectMilestone,
+      toggleProjectMilestone,
+      deleteProjectMilestone,
       addProjectChecklistItem,
       toggleProjectChecklistItem,
       deleteProjectChecklistItem,

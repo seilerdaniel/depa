@@ -538,30 +538,51 @@ export interface StudyCoursesData {
   sessions: StudySession[];
 }
 
-export type ProjectStatus = 'activo' | 'pausado' | 'idea' | 'mantenimiento' | 'completado';
+export type ProjectCategory =
+  | 'finanzas'
+  | 'salud'
+  | 'lectura'
+  | 'estudios'
+  | 'musica'
+  | 'otro';
+
+export type ProjectStatus = 'activa' | 'pausada' | 'completada';
+
+export type ProjectProgressMode = 'manual' | 'milestones' | 'linked_savings';
+
 export type ProjectPriority = 'alta' | 'media' | 'baja';
 
-export interface ProjectChecklistItem {
+export interface ProjectMilestone {
   id: string;
   title: string;
   done: boolean;
+  dueDate?: string;
 }
 
 export interface PersonalProject {
   id: string;
-  name: string;
+  title: string;
   description: string;
-  stack: string[];
+  category: ProjectCategory;
   status: ProjectStatus;
-  priority: ProjectPriority;
-  localPath: string;
-  repoUrl: string;
-  liveUrl: string;
-  nextAction: string;
-  checklist: ProjectChecklistItem[];
+  targetDate?: string;
+  progressMode: ProjectProgressMode;
+  progressPct?: number;
+  currentValue?: number;
+  targetValue?: number;
+  unit?: string;
+  linkedSavingsGoalId?: string;
+  milestones: ProjectMilestone[];
   notes: string;
   createdAt: number;
   updatedAt: number;
+  /** Campos heredados del módulo técnico anterior; se conservan por compatibilidad. */
+  priority?: ProjectPriority;
+  stack?: string[];
+  localPath?: string;
+  repoUrl?: string;
+  liveUrl?: string;
+  nextAction?: string;
 }
 
 export type HealthMealType = 'desayuno' | 'almuerzo' | 'merienda' | 'cena' | 'snack';

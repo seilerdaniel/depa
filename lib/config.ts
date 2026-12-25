@@ -13,7 +13,9 @@ import type {
   NoteColorId,
   Prefs,
   Priority,
+  ProjectCategory,
   ProjectPriority,
+  ProjectProgressMode,
   ProjectStatus,
   SortMode,
   StartView,
@@ -396,7 +398,7 @@ export const HOME_MODULES: readonly HomeModuleMeta[] = [
   {
     id: 'proyectos',
     title: 'Mis Proyectos Personales',
-    description: 'Proyectos propios, stack técnico, checklist y próxima acción.',
+    description: 'Metas personales 2027, progreso, hitos y seguimiento.',
     status: 'active',
     defaultVisible: true,
     defaultIcon: 'grid',
@@ -448,21 +450,47 @@ export const STUDY_STATUS_LABELS: Record<StudyStatus, string> = {
 };
 
 export const PROJECT_STATUSES: readonly ProjectStatus[] = [
-  'activo',
-  'pausado',
-  'idea',
-  'mantenimiento',
-  'completado',
+  'activa',
+  'pausada',
+  'completada',
+];
+
+export const PROJECT_CATEGORIES: readonly ProjectCategory[] = [
+  'finanzas',
+  'salud',
+  'lectura',
+  'estudios',
+  'musica',
+  'otro',
+];
+
+export const PROJECT_PROGRESS_MODES: readonly ProjectProgressMode[] = [
+  'manual',
+  'milestones',
+  'linked_savings',
 ];
 
 export const PROJECT_PRIORITIES: readonly ProjectPriority[] = ['alta', 'media', 'baja'];
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
-  activo: 'Activo',
-  pausado: 'Pausado',
-  idea: 'Idea',
-  mantenimiento: 'Mantenimiento',
-  completado: 'Completado',
+  activa: 'Activa',
+  pausada: 'Pausada',
+  completada: 'Completada',
+};
+
+export const PROJECT_CATEGORY_LABELS: Record<ProjectCategory, string> = {
+  finanzas: 'Finanzas',
+  salud: 'Salud',
+  lectura: 'Lectura',
+  estudios: 'Estudios',
+  musica: 'Música',
+  otro: 'Otro',
+};
+
+export const PROJECT_PROGRESS_MODE_LABELS: Record<ProjectProgressMode, string> = {
+  manual: 'Manual (porcentaje o valor)',
+  milestones: 'Por hitos',
+  linked_savings: 'Vinculado a meta de ahorro',
 };
 
 export const PROJECT_PRIORITY_LABELS: Record<ProjectPriority, string> = {
