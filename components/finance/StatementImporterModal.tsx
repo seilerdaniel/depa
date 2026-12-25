@@ -20,7 +20,7 @@ import {
   type RawStatementTable,
   type StatementColumnMapping,
 } from '@/lib/statementImporter';
-import { Icon } from './Icon';
+import { Icon } from '../Icon';
 
 // ==========================================
 // IMPORTADOR DE EXTRACTOS · MODAL EN 3 PASOS
@@ -30,6 +30,8 @@ const INPUT_CLASS =
   'w-full min-h-[42px] rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted transition-colors focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20';
 
 const LABEL_CLASS = 'text-[0.68rem] font-bold uppercase tracking-wider text-muted';
+
+const SUPPORTED_FILE_RE = /\.(csv|tsv|txt|xlsx|xls)$/i;
 
 const DATE_FORMAT = new Intl.DateTimeFormat('es-AR', {
   day: '2-digit',
@@ -135,7 +137,17 @@ export function StatementImporterModal({
 
   const handleFile = useCallback(async (file: File) => {
     setError('');
+
+    if (!SUPPORTED_FILE_RE.test(file.name)) {
+      setError('Formato no soportado. Usá CSV, TSV, TXT, XLSX o XLS.');
+      return;
+    }
+
     setBusy(true);
+    setTable(null);
+    setMapping(null);
+    setRows([]);
+    setFileName('');
 
     try {
       const parsed = await parseStatementFile(file);
@@ -153,7 +165,7 @@ export function StatementImporterModal({
       setStep(2);
     } catch (readError) {
       console.warn('No se pudo leer el extracto.', readError);
-      setError('No se pudo leer el archivo. Formatos soportados: CSV, TXT, XLSX y XLS.');
+      setError('No se pudo leer el archivo. Formatos soportados: CSV, TSV, TXT, XLSX y XLS.');
     } finally {
       setBusy(false);
     }
@@ -285,7 +297,7 @@ export function StatementImporterModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.xlsx,.xls,.txt,text/csv"
+          accept=".csv,.tsv,.xlsx,.xls,.txt,text/csv,text/tab-separated-values"
           onChange={onInputChange}
           className="hidden"
         />
@@ -394,7 +406,7 @@ export function StatementImporterModal({
               >
                 <Icon name="upload" size={22} className="text-muted" />
                 <p className="text-sm font-bold text-ink">Arrastrá el extracto acá</p>
-                <p className="text-xs text-muted">CSV, TXT, XLSX o XLS · hasta 4 MB recomendados</p>
+                <p className="text-xs text-muted">CSV, TSV, TXT, XLSX o XLS · hasta 4 MB recomendados</p>
 
                 <button
                   type="button"
@@ -403,7 +415,7 @@ export function StatementImporterModal({
                   className="mt-2 inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-ink px-5 text-xs font-bold text-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Icon name="archive" size={14} />
-                  {busy ? 'Leyendo…' : 'Seleccionar archivo (.csv, .xlsx, .xls, .txt)'}
+                  {busy ? 'Leyendo…' : 'Seleccionar archivo (.csv, .tsv, .xlsx, .xls, .txt)'}
                 </button>
 
                 {fileName && table && (
@@ -563,6 +575,17 @@ export function StatementImporterModal({
 
           {step === 3 && (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2 text-[0.72rem] text-muted">
+                <span>
+                  Cuenta destino:{' '}
+                  <span className="font-semibold text-ink">
+                    {targetAccount?.name ?? 'Sin cuenta'}
+                  </span>{' '}
+                  · {targetCurrency}
+                </span>
+                <span>Revisá los movimientos y confirmá la importación en lote.</span>
+              </div>
+
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
                   { label: 'Filas válidas', value: String(rows.length), tone: 'text-ink' },

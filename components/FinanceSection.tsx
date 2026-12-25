@@ -16,7 +16,7 @@ import { SubscriptionsSection } from './SubscriptionsSection';
 import { RecurringExpensesSection } from './RecurringExpensesSection';
 import { DebtsSection } from './DebtsSection';
 import { SavingsGoalsSection } from './finance/SavingsGoalsSection';
-import { StatementImporterModal } from './StatementImporterModal';
+import { StatementImporterModal } from './finance/StatementImporterModal';
 import { AccountCard } from './finance/AccountCard';
 import { AccountForm } from './finance/AccountForm';
 import { MovementForm } from './finance/MovementForm';

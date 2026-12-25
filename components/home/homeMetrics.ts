@@ -25,7 +25,10 @@ import {
   toArs,
 } from '@/lib/utils';
 import { selectSavingsGoalStats } from '@/state/financeSelectors';
-import { computeProjectProgress } from '@/lib/projects';
+import {
+  computeProjectProgress,
+  getProjectHorizon,
+} from '@/lib/projects';
 import type {
   Account,
   CalendarEventItem,
@@ -736,6 +739,16 @@ export function buildHomeKpis({
               ) / active,
             )
           : 0;
+      const horizonCounts = { '2027': 0, '2028+': 0 };
+      for (const project of activeProjects) {
+        const horizon = getProjectHorizon(project);
+        if (horizon === '2027' || horizon === '2028+') {
+          horizonCounts[horizon] += 1;
+        }
+      }
+      const horizonParts: string[] = [];
+      if (horizonCounts['2027'] > 0) horizonParts.push(`2027: ${horizonCounts['2027']}`);
+      if (horizonCounts['2028+'] > 0) horizonParts.push(`2028+: ${horizonCounts['2028+']}`);
       return {
         label: 'Activos',
         value: `${active} ${active === 1 ? 'proyecto' : 'proyectos'}`,
@@ -747,6 +760,14 @@ export function buildHomeKpis({
           },
           { label: 'Progreso promedio', value: `${avgProgress}%` },
         ],
+        ...(horizonParts.length > 0
+          ? {
+              micro: {
+                label: 'Horizontes',
+                value: horizonParts.join(' · '),
+              },
+            }
+          : {}),
         progress:
           active > 0
             ? {
