@@ -24,6 +24,7 @@ import {
   summarizePurchases,
   toArs,
 } from '@/lib/utils';
+import { selectSavingsGoalStats } from '@/state/financeSelectors';
 import type {
   Account,
   CalendarEventItem,
@@ -64,6 +65,9 @@ export interface HomeSummary {
   latestTxAmount: number;
   savedTotal: number;
   savingsGoalsCount: number;
+  savingsActiveCount: number;
+  savingsActiveTargetArs: number;
+  savingsActiveProgress: number;
   pendingCount: number;
   totalPendingValue: number;
   boughtTotal: number;
@@ -136,10 +140,8 @@ export function buildHomeSummary({
   );
   const realLiquidity = liquidBalance - cuotasMes;
 
-  const savedTotal = savingsGoals.reduce(
-    (acc, g) => acc + toArs(g.currentAmount ?? 0, g.currency ?? 'ARS', usdRate),
-    0,
-  );
+  const savingsStats = selectSavingsGoalStats(savingsGoals, usdRate);
+  const savedTotal = savingsStats.savedArs;
 
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
@@ -407,6 +409,9 @@ export function buildHomeSummary({
     latestTxAmount,
     savedTotal,
     savingsGoalsCount: savingsGoals.length,
+    savingsActiveCount: savingsStats.activeCount,
+    savingsActiveTargetArs: savingsStats.activeTargetArs,
+    savingsActiveProgress: savingsStats.activeProgress,
     pendingCount: pendingItems.length,
     totalPendingValue,
     boughtTotal,
@@ -751,5 +756,61 @@ export function buildHomeKpis({
         ],
       };
     })(),
+  };
+}
+
+export interface HomeModuleActivityInput {
+  accounts: Account[];
+  transactions: Transaction[];
+  savingsGoals: SavingsGoal[];
+  items: Item[];
+  pantryItems: PantryItem[];
+  notes: Note[];
+  tasks: TaskItem[];
+  habits: HabitItem[];
+  routines: WorkoutRoutine[];
+  sessions: WorkoutSession[];
+  studies: StudyItem[];
+  studyCourses: StudyCourse[];
+  studySessions: StudySession[];
+  projects: PersonalProject[];
+  meals: HealthMeal[];
+  logs: HealthLog[];
+  records: HealthRecord[];
+  calendarEvents: CalendarEventItem[];
+}
+
+export function buildHomeModuleActivity({
+  accounts,
+  transactions,
+  savingsGoals,
+  items,
+  pantryItems,
+  notes,
+  tasks,
+  habits,
+  routines,
+  sessions,
+  studies,
+  studyCourses,
+  studySessions,
+  projects,
+  meals,
+  logs,
+  records,
+  calendarEvents,
+}: HomeModuleActivityInput): Record<HomeModuleId, boolean> {
+  return {
+    finanzas: accounts.length > 0 || transactions.length > 0 || savingsGoals.length > 0,
+    compras: items.length > 0,
+    hogar: pantryItems.length > 0,
+    notas: notes.length > 0,
+    tareas: tasks.length > 0,
+    habitos: habits.length > 0,
+    entrenamiento: routines.length > 0 || sessions.length > 0,
+    estudios: studies.length > 0 || studyCourses.length > 0 || studySessions.length > 0,
+    proyectos: projects.length > 0,
+    salud: meals.length > 0 || logs.length > 0 || records.length > 0,
+    agenda: calendarEvents.length > 0,
   };
 }

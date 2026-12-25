@@ -198,6 +198,10 @@ import {
   importBackupPayload,
 } from './backupTransfer';
 import {
+  buildTransactionFromDraft,
+  buildTransactionsBatch,
+} from './financeDraftBuilders';
+import {
   DEFAULT_TASK_LISTS,
   EXTRA_KEYS,
   readJson,
@@ -2803,65 +2807,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const addTransaction = useCallback<FinanceValue['addTransaction']>(
     (draft, source) => {
-      const accounts = stateRef.current.accounts;
-      const account = accounts.find((a) => a.id === draft.accountId);
-      if (!account) return false;
-
-      const accountCurrency = account.currency ?? 'ARS';
-      const amount = convertCurrency(
-        Number(draft.amount),
-        source?.currency ?? accountCurrency,
-        accountCurrency,
-        stateRef.current.prefs.usdRate ?? undefined,
-        source?.taxPercent ?? 0,
-      );
-      if (!Number.isFinite(amount) || amount <= 0) return false;
-
-      let destinationAccountId: string | null = null;
-      let destinationAmount: number | null = null;
-      let exchangeRate: number | null = null;
-      if (draft.type === 'transferencia') {
-        if (!draft.destinationAccountId) return false;
-        if (draft.destinationAccountId === draft.accountId) return false;
-
-        const destination = accounts.find((a) => a.id === draft.destinationAccountId);
-        if (!destination) return false;
-
-        destinationAccountId = draft.destinationAccountId;
-        const destinationCurrency = destination.currency ?? 'ARS';
-        if (destinationCurrency !== accountCurrency) {
-          const rawRate = Number(draft.exchangeRate);
-          exchangeRate =
-            Number.isFinite(rawRate) && rawRate > 0
-              ? Math.round(rawRate * 1e6) / 1e6
-              : normalizeUsdRate(stateRef.current.prefs.usdRate);
-          destinationAmount = convertCurrency(
-            amount,
-            accountCurrency,
-            destinationCurrency,
-            exchangeRate,
-          );
-          if (!Number.isFinite(destinationAmount) || destinationAmount <= 0) {
-            return false;
-          }
-        }
-      }
-
-      const transaction: Transaction = {
-        id: createId(),
-        accountId: draft.accountId,
-        destinationAccountId,
-        destinationAmount,
-        exchangeRate,
-        type: draft.type,
-        amount,
-        date: typeof draft.date === 'number' && Number.isFinite(draft.date) ? draft.date : Date.now(),
-        category: normalizeLabel(draft.category, 40),
-        notes: normalizeLabel(draft.notes, 250),
-        linkedItemId: draft.linkedItemId ?? null,
-        recurringExpenseId: draft.recurringExpenseId ?? null,
-        createdAt: Date.now(),
-      };
+      const transaction = buildTransactionFromDraft(draft, source, {
+        accounts: stateRef.current.accounts,
+        usdRate: stateRef.current.prefs.usdRate,
+      });
+      if (!transaction) return false;
 
       dispatch({ type: 'add-transaction', transaction });
       announce('Movimiento registrado');
@@ -2873,75 +2823,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const addTransactionsBatch = useCallback<FinanceValue['addTransactionsBatch']>(
     (drafts, source) => {
-      const accounts = stateRef.current.accounts;
-      const byId = new Map(accounts.map((account) => [account.id, account] as const));
-      const valid: Transaction[] = [];
-
-      for (const draft of drafts) {
-        const account = byId.get(draft.accountId);
-        if (!account) continue;
-
-        const accountCurrency = account.currency ?? 'ARS';
-        const amount = convertCurrency(
-          Number(draft.amount),
-          source?.currency ?? accountCurrency,
-          accountCurrency,
-          stateRef.current.prefs.usdRate ?? undefined,
-          source?.taxPercent ?? 0,
-        );
-        if (!Number.isFinite(amount) || amount <= 0) continue;
-
-        let destinationAccountId: string | null = null;
-        let destinationAmount: number | null = null;
-        let exchangeRate: number | null = null;
-
-        if (draft.type === 'transferencia') {
-          if (!draft.destinationAccountId) continue;
-          if (draft.destinationAccountId === draft.accountId) continue;
-          const destination = byId.get(draft.destinationAccountId);
-          if (!destination) continue;
-
-          destinationAccountId = draft.destinationAccountId;
-          const destinationCurrency = destination.currency ?? 'ARS';
-          if (destinationCurrency !== accountCurrency) {
-            const rawRate = Number(draft.exchangeRate);
-            exchangeRate =
-              Number.isFinite(rawRate) && rawRate > 0
-                ? Math.round(rawRate * 1e6) / 1e6
-                : normalizeUsdRate(stateRef.current.prefs.usdRate);
-            destinationAmount = convertCurrency(
-              amount,
-              accountCurrency,
-              destinationCurrency,
-              exchangeRate,
-            );
-            if (!Number.isFinite(destinationAmount) || destinationAmount <= 0) {
-              continue;
-            }
-          }
-        } else if (draft.type !== 'ingreso' && draft.type !== 'gasto') {
-          continue;
-        }
-
-        valid.push({
-          id: createId(),
-          accountId: draft.accountId,
-          destinationAccountId,
-          destinationAmount,
-          exchangeRate,
-          type: draft.type,
-          amount,
-          date:
-            typeof draft.date === 'number' && Number.isFinite(draft.date)
-              ? draft.date
-              : Date.now(),
-          category: normalizeLabel(draft.category, 40) || 'Otros',
-          notes: normalizeLabel(draft.notes, 250),
-          linkedItemId: draft.linkedItemId ?? null,
-          recurringExpenseId: draft.recurringExpenseId ?? null,
-          createdAt: Date.now(),
-        });
-      }
+      const valid = buildTransactionsBatch(drafts, source, {
+        accounts: stateRef.current.accounts,
+        usdRate: stateRef.current.prefs.usdRate,
+      });
 
       if (valid.length === 0) return 0;
 

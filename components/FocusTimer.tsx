@@ -266,7 +266,7 @@ export function FocusTimer({
       className={`${
         variant === 'panel'
           ? 'rounded-2xl border border-line bg-surface p-3 shadow-soft'
-          : 'rounded-2xl border border-line bg-surface-2/40 px-3 py-2.5 shadow-sm'
+          : 'rounded-2xl border border-line bg-surface-2/40 px-3 py-2 shadow-sm'
       } ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -334,15 +334,17 @@ export function FocusTimer({
         </div>
       </div>
 
-      <div
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"
-        aria-hidden="true"
-      >
+      {(variant === 'panel' || expanded || isRunning) && (
         <div
-          className={`h-full rounded-full transition-[width] duration-500 ${phaseBar}`}
-          style={{ width: `${Math.round(progress * 100)}%` }}
-        />
-      </div>
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"
+          aria-hidden="true"
+        >
+          <div
+            className={`h-full rounded-full transition-[width] duration-500 ${phaseBar}`}
+            style={{ width: `${Math.round(progress * 100)}%` }}
+          />
+        </div>
+      )}
 
       {completion && (
         <div

@@ -112,22 +112,34 @@ export function LargeModuleCard({ module }: { module: HomeModuleView }) {
   );
 }
 
-export function CompactModuleCard({ module }: { module: HomeModuleView }) {
+export function CompactModuleCard({
+  module,
+  featured = false,
+}: {
+  module: HomeModuleView;
+  featured?: boolean;
+}) {
   const { kpi } = module;
 
   return (
     <button
       type="button"
       onClick={module.onOpen}
-      className={`group flex w-full cursor-pointer flex-col gap-3 rounded-2xl p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg ${cardClasses(
-        module.config,
-      )}`}
+      className={`group flex w-full cursor-pointer flex-col gap-3 rounded-2xl text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg ${
+        featured ? 'p-5 sm:p-6' : 'p-5'
+      } ${cardClasses(module.config)}`}
     >
       <span className="flex w-full items-center gap-3">
-        <CardIcon config={module.config} />
+        <CardIcon config={module.config} large={featured} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-base font-bold text-ink">{module.title}</span>
+            <span
+              className={`truncate font-bold text-ink ${
+                featured ? 'text-base sm:text-lg' : 'text-base'
+              }`}
+            >
+              {module.title}
+            </span>
             {module.status === 'soon' && <SoonBadge />}
           </span>
         </span>
@@ -146,9 +158,9 @@ export function CompactModuleCard({ module }: { module: HomeModuleView }) {
                 {kpi.label}
               </span>
               <span
-                className={`text-base font-bold tabular-nums ${
-                  kpi.danger ? 'text-danger' : 'text-ink'
-                }`}
+                className={`font-bold tabular-nums ${
+                  featured ? 'text-lg' : 'text-base'
+                } ${kpi.danger ? 'text-danger' : 'text-ink'}`}
               >
                 {kpi.value}
               </span>
@@ -190,16 +202,22 @@ export function CompactModuleCard({ module }: { module: HomeModuleView }) {
   );
 }
 
-export function ListModuleCard({ module }: { module: HomeModuleView }) {
+export function ListModuleCard({
+  module,
+  featured = false,
+}: {
+  module: HomeModuleView;
+  featured?: boolean;
+}) {
   const { kpi } = module;
 
   return (
     <button
       type="button"
       onClick={module.onOpen}
-      className={`group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl px-4 py-3.5 text-left transition-colors hover:bg-surface-2 ${cardClasses(
-        module.config,
-      )}`}
+      className={`group flex w-full cursor-pointer items-center gap-3.5 rounded-2xl px-4 text-left transition-colors hover:bg-surface-2 ${
+        featured ? 'py-4' : 'py-3.5'
+      } ${cardClasses(module.config)}`}
     >
       <CardIcon config={module.config} />
 

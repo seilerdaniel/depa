@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useFinance, usePrefs } from '@/state/AppProvider';
 import { moneyWithCurrency, toArs } from '@/lib/utils';
+import { selectSavingsGoalStats } from '@/state/financeSelectors';
 import type { SavingsGoal } from '@/lib/types';
 import { Icon } from '../Icon';
 import {
@@ -44,27 +45,10 @@ export function SavingsGoalsSection() {
   );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const stats = useMemo(() => {
-    let savedArs = 0;
-    let targetArs = 0;
-    let activeCount = 0;
-    let completedCount = 0;
-
-    for (const goal of savingsGoals) {
-      const currency = goal.currency ?? 'ARS';
-      const current = goal.currentAmount ?? 0;
-      const target = goal.targetAmount ?? 0;
-      savedArs += toArs(current, currency, usdRate);
-      targetArs += toArs(target, currency, usdRate);
-      if (target > 0 && current >= target) completedCount += 1;
-      else activeCount += 1;
-    }
-
-    const progress =
-      targetArs > 0 ? Math.min(100, Math.round((savedArs / targetArs) * 100)) : 0;
-
-    return { savedArs, targetArs, activeCount, completedCount, progress };
-  }, [savingsGoals, usdRate]);
+  const stats = useMemo(
+    () => selectSavingsGoalStats(savingsGoals, usdRate),
+    [savingsGoals, usdRate],
+  );
 
   const handleSave = (draft: SavingsGoalDraft) => {
     const ok = formState?.goal

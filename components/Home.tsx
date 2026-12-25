@@ -45,7 +45,6 @@ import type {
   WorkoutRoutine,
   WorkoutSession,
 } from '@/lib/types';
-import { FocusTimer } from './FocusTimer';
 import {
   formatCurrencyValue,
   normalizeCardConfig,
@@ -56,9 +55,12 @@ import {
 import {
   buildContextualHabits,
   buildHomeKpis,
+  buildHomeModuleActivity,
   buildHomeSummary,
 } from './home/homeMetrics';
 import { HomeHeader } from './home/HomeHeader';
+import { HomePulse } from './home/HomePulse';
+import { HomeFocusRow } from './home/HomeFocusRow';
 import { HomeDailySummary } from './home/HomeDailySummary';
 import { HomeHabitsSection } from './home/HomeHabitsSection';
 import { HomeAlertsRadar } from './home/HomeAlertsRadar';
@@ -406,6 +408,50 @@ export function Home() {
     else showToast('Módulo en desarrollo — disponible en próximas etapas');
   };
 
+  const moduleActivity = useMemo(
+    () =>
+      buildHomeModuleActivity({
+        accounts,
+        transactions,
+        savingsGoals,
+        items,
+        pantryItems,
+        notes,
+        tasks,
+        habits,
+        routines,
+        sessions,
+        studies,
+        studyCourses,
+        studySessions,
+        projects,
+        meals,
+        logs,
+        records,
+        calendarEvents,
+      }),
+    [
+      accounts,
+      transactions,
+      savingsGoals,
+      items,
+      pantryItems,
+      notes,
+      tasks,
+      habits,
+      routines,
+      sessions,
+      studies,
+      studyCourses,
+      studySessions,
+      projects,
+      meals,
+      logs,
+      records,
+      calendarEvents,
+    ],
+  );
+
   const visibleModules: HomeModuleView[] = HOME_MODULES.filter(
     (module) => prefs.homeCards?.[module.id]?.visible ?? module.defaultVisible,
   ).map((module) => ({
@@ -415,6 +461,7 @@ export function Home() {
     status: module.status,
     config: normalizeCardConfig(prefs.homeCards?.[module.id], module),
     kpi: kpis[module.id],
+    hasActivity: moduleActivity[module.id],
     onOpen: () => openModule(module.id),
   }));
 
@@ -430,16 +477,22 @@ export function Home() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-1 pt-6 pb-12">
-      <HomeHeader
-        greeting={greeting}
-        userName={prefs.userName}
+      <HomeHeader greeting={greeting} userName={prefs.userName} />
+
+      {summary.alerts.length > 0 && <HomeAlertsRadar alerts={summary.alerts} />}
+
+      <HomePulse
+        summary={summary}
+        accountsCount={accounts.length}
+        fmt={fmt}
+        onOpenSavings={() => setView('finance')}
+      />
+
+      <HomeFocusRow
         onOpenExpense={openQuickExpense}
         onOpenPurchase={openQuickPurchase}
         onOpenAgenda={() => setView('agenda')}
         onOpenNutrition={() => setView('nutrition')}
-        summary={summary}
-        accountsCount={accounts.length}
-        fmt={fmt}
       />
 
       <HomeDailySummary
@@ -452,8 +505,6 @@ export function Home() {
         onOpenPantry={() => openModule('hogar')}
       />
 
-      <FocusTimer variant="compact" className="mb-6" />
-
       {(contextualHabits.pending.length > 0 || contextualHabits.done.length > 0) && (
         <HomeHabitsSection
           contextualHabits={contextualHabits}
@@ -462,8 +513,6 @@ export function Home() {
           onView={() => setView('habitos')}
         />
       )}
-
-      {summary.alerts.length > 0 && <HomeAlertsRadar alerts={summary.alerts} />}
 
       <HomeModuleGrid
         visibleModules={visibleModules}

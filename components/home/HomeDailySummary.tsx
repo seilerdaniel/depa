@@ -20,7 +20,7 @@ export function HomeDailySummary({
   return (
     <section
       aria-label="Resumen rápido del día"
-      className="mb-6 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+      className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
     >
       <button
         type="button"

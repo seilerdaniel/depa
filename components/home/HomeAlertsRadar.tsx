@@ -4,7 +4,7 @@ import { ALERT_STYLES, type RadarAlert } from './homeUi';
 
 export function HomeAlertsRadar({ alerts }: { alerts: RadarAlert[] }) {
   return (
-    <section aria-label="Radar de alertas" className="mb-7 space-y-2">
+    <section aria-label="Radar de alertas" className="mb-4 space-y-2">
       <h3 className="text-[0.68rem] font-bold uppercase tracking-wider text-muted">
         Radar contextual
       </h3>

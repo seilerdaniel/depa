@@ -40,6 +40,7 @@ export interface HomeModuleView {
   status: 'active' | 'soon';
   config: HomeCardConfig;
   kpi: ModuleKpi | null;
+  hasActivity?: boolean;
   onOpen: () => void;
 }
 
