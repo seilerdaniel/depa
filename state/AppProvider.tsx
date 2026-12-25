@@ -2818,21 +2818,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!Number.isFinite(amount) || amount <= 0) return false;
 
       let destinationAccountId: string | null = null;
+      let destinationAmount: number | null = null;
+      let exchangeRate: number | null = null;
       if (draft.type === 'transferencia') {
         if (!draft.destinationAccountId) return false;
         if (draft.destinationAccountId === draft.accountId) return false;
 
         const destination = accounts.find((a) => a.id === draft.destinationAccountId);
         if (!destination) return false;
-        if ((destination.currency ?? 'ARS') !== accountCurrency) return false;
 
         destinationAccountId = draft.destinationAccountId;
+        const destinationCurrency = destination.currency ?? 'ARS';
+        if (destinationCurrency !== accountCurrency) {
+          const rawRate = Number(draft.exchangeRate);
+          exchangeRate =
+            Number.isFinite(rawRate) && rawRate > 0
+              ? Math.round(rawRate * 1e6) / 1e6
+              : normalizeUsdRate(stateRef.current.prefs.usdRate);
+          destinationAmount = convertCurrency(
+            amount,
+            accountCurrency,
+            destinationCurrency,
+            exchangeRate,
+          );
+          if (!Number.isFinite(destinationAmount) || destinationAmount <= 0) {
+            return false;
+          }
+        }
       }
 
       const transaction: Transaction = {
         id: createId(),
         accountId: draft.accountId,
         destinationAccountId,
+        destinationAmount,
+        exchangeRate,
         type: draft.type,
         amount,
         date: typeof draft.date === 'number' && Number.isFinite(draft.date) ? draft.date : Date.now(),
@@ -2872,14 +2892,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!Number.isFinite(amount) || amount <= 0) continue;
 
         let destinationAccountId: string | null = null;
+        let destinationAmount: number | null = null;
+        let exchangeRate: number | null = null;
 
         if (draft.type === 'transferencia') {
           if (!draft.destinationAccountId) continue;
           if (draft.destinationAccountId === draft.accountId) continue;
           const destination = byId.get(draft.destinationAccountId);
           if (!destination) continue;
-          if ((destination.currency ?? 'ARS') !== accountCurrency) continue;
+
           destinationAccountId = draft.destinationAccountId;
+          const destinationCurrency = destination.currency ?? 'ARS';
+          if (destinationCurrency !== accountCurrency) {
+            const rawRate = Number(draft.exchangeRate);
+            exchangeRate =
+              Number.isFinite(rawRate) && rawRate > 0
+                ? Math.round(rawRate * 1e6) / 1e6
+                : normalizeUsdRate(stateRef.current.prefs.usdRate);
+            destinationAmount = convertCurrency(
+              amount,
+              accountCurrency,
+              destinationCurrency,
+              exchangeRate,
+            );
+            if (!Number.isFinite(destinationAmount) || destinationAmount <= 0) {
+              continue;
+            }
+          }
         } else if (draft.type !== 'ingreso' && draft.type !== 'gasto') {
           continue;
         }
@@ -2888,6 +2927,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           id: createId(),
           accountId: draft.accountId,
           destinationAccountId,
+          destinationAmount,
+          exchangeRate,
           type: draft.type,
           amount,
           date:

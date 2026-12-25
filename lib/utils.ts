@@ -516,6 +516,43 @@ export function normalizeAccount(raw: unknown): Account | null {
   };
 }
 
+const FX_NOTES_PATTERN = /^\[fx:dest=([0-9]+(?:\.[0-9]+)?);rate=([0-9]+(?:\.[0-9]+)?)\]\s?/;
+
+export function encodeTransactionNotes(
+  notes: string,
+  destinationAmount?: number | null,
+  exchangeRate?: number | null,
+): string {
+  const dest = Number(destinationAmount);
+  const rate = Number(exchangeRate);
+  if (!Number.isFinite(dest) || dest <= 0 || !Number.isFinite(rate) || rate <= 0) {
+    return notes;
+  }
+  const meta = `[fx:dest=${roundMoney(dest)};rate=${Math.round(rate * 1e6) / 1e6}]`;
+  return notes ? `${meta} ${notes}` : meta;
+}
+
+export function decodeTransactionNotes(raw: unknown): {
+  notes: string;
+  destinationAmount: number | null;
+  exchangeRate: number | null;
+} {
+  const text = typeof raw === 'string' ? raw : '';
+  const match = FX_NOTES_PATTERN.exec(text);
+  if (!match) return { notes: text, destinationAmount: null, exchangeRate: null };
+  const destinationAmount = Number(match[1]);
+  const exchangeRate = Number(match[2]);
+  return {
+    notes: text.slice(match[0].length),
+    destinationAmount:
+      Number.isFinite(destinationAmount) && destinationAmount > 0
+        ? roundMoney(destinationAmount)
+        : null,
+    exchangeRate:
+      Number.isFinite(exchangeRate) && exchangeRate > 0 ? exchangeRate : null,
+  };
+}
+
 export function normalizeTransaction(raw: unknown): Transaction | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -540,15 +577,34 @@ export function normalizeTransaction(raw: unknown): Transaction | null {
 
   const date = Number.isFinite(r.date) ? (r.date as number) : Date.now();
 
+  const decodedNotes = decodeTransactionNotes(r.notes);
+  const rawDestinationAmount = r.destinationAmount ?? decodedNotes.destinationAmount;
+  const rawExchangeRate = r.exchangeRate ?? decodedNotes.exchangeRate;
+  const destinationAmountNumber = Number(rawDestinationAmount);
+  const exchangeRateNumber = Number(rawExchangeRate);
+  const hasDestination = type === 'transferencia' && !!destination;
+  const destinationAmount =
+    hasDestination &&
+    Number.isFinite(destinationAmountNumber) &&
+    destinationAmountNumber > 0
+      ? roundMoney(destinationAmountNumber)
+      : null;
+  const exchangeRate =
+    hasDestination && Number.isFinite(exchangeRateNumber) && exchangeRateNumber > 0
+      ? Math.round(exchangeRateNumber * 1e6) / 1e6
+      : null;
+
   return {
     id: typeof r.id === 'string' && r.id ? r.id : createId(),
     accountId,
     destinationAccountId: type === 'transferencia' ? destination : null,
+    destinationAmount,
+    exchangeRate,
     type,
     amount: roundMoney(amount),
     date,
     category: normalizeLabel(r.category, 40),
-    notes: normalizeLabel(r.notes, 250),
+    notes: normalizeLabel(decodedNotes.notes, 250),
     linkedItemId,
     recurringExpenseId:
       typeof r.recurringExpenseId === 'string' && r.recurringExpenseId

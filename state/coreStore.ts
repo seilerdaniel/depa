@@ -30,12 +30,21 @@ const adjustBalance = (accounts: Account[], id: string, delta: number): Account[
     acc.id === id ? { ...acc, balance: roundMoney(acc.balance + delta) } : acc,
   );
 
+const transferCreditAmount = (t: Transaction): number =>
+  typeof t.destinationAmount === 'number' &&
+  Number.isFinite(t.destinationAmount) &&
+  t.destinationAmount > 0
+    ? t.destinationAmount
+    : t.amount;
+
 const applyToBalances = (accounts: Account[], t: Transaction): Account[] => {
   if (t.type === 'ingreso') return adjustBalance(accounts, t.accountId, t.amount);
   if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, -t.amount);
 
   let next = adjustBalance(accounts, t.accountId, -t.amount);
-  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, t.amount);
+  if (t.destinationAccountId) {
+    next = adjustBalance(next, t.destinationAccountId, transferCreditAmount(t));
+  }
   return next;
 };
 
@@ -44,7 +53,9 @@ const revertFromBalances = (accounts: Account[], t: Transaction): Account[] => {
   if (t.type === 'gasto') return adjustBalance(accounts, t.accountId, t.amount);
 
   let next = adjustBalance(accounts, t.accountId, t.amount);
-  if (t.destinationAccountId) next = adjustBalance(next, t.destinationAccountId, -t.amount);
+  if (t.destinationAccountId) {
+    next = adjustBalance(next, t.destinationAccountId, -transferCreditAmount(t));
+  }
   return next;
 };
 
@@ -323,7 +334,7 @@ const reducer = (s: AppState, a: Action): AppState => {
           bump(transaction.accountId, -transaction.amount);
         } else if (transaction.destinationAccountId) {
           bump(transaction.accountId, -transaction.amount);
-          bump(transaction.destinationAccountId, transaction.amount);
+          bump(transaction.destinationAccountId, transferCreditAmount(transaction));
         }
       }
       return {

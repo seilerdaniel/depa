@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState, type SubmitEvent } from 'react';
 import { useFinance, usePrefs, useToast } from '@/state/AppProvider';
 import {
   analyzeCreditCardStatement,
+  convertCurrency,
   money,
   moneyWithCurrency,
   parsePrice,
   toArs,
   normalizeLabel,
 } from '@/lib/utils';
-import { CURRENCY_OPTIONS, ACCOUNT_SORT_OPTIONS } from '@/lib/config';
+import { CURRENCY_OPTIONS, ACCOUNT_SORT_OPTIONS, DEFAULT_USD_RATE } from '@/lib/config';
 import type { Account, AccountSortMode, AccountType, Currency, TransactionType } from '@/lib/types';
 import { Icon } from './Icon';
 import { SubscriptionsSection } from './SubscriptionsSection';
@@ -251,6 +252,9 @@ export function FinanceSection() {
   const [txAmount, setTxAmount] = useState('');
   const [txAccountId, setTxAccountId] = useState('');
   const [txDestinationId, setTxDestinationId] = useState('');
+  const [txExchangeRate, setTxExchangeRate] = useState(() =>
+    String(prefs.usdRate ?? DEFAULT_USD_RATE),
+  );
   const [txCategory, setTxCategory] = useState('');
   const [txDate, setTxDate] = useState(todayInputValue);
   const [txNotes, setTxNotes] = useState('');
@@ -273,6 +277,35 @@ export function FinanceSection() {
     [accounts, effectiveTxAccountId],
   );
 
+  const txDestination = useMemo(
+    () =>
+      accounts.find(
+        (account) => account.id === txDestinationId && account.id !== effectiveTxAccountId,
+      ) ?? null,
+    [accounts, txDestinationId, effectiveTxAccountId],
+  );
+
+  const txDestinationCurrency: Currency = txDestination?.currency ?? 'ARS';
+  const isCrossCurrencyTransfer =
+    txType === 'transferencia' &&
+    !!txDestination &&
+    txDestinationCurrency !== txAccountCurrency;
+
+  const parsedTxRate = parsePrice(txExchangeRate);
+  const txRateValue = Number.isFinite(parsedTxRate) && parsedTxRate > 0 ? parsedTxRate : null;
+  const parsedTxAmount = parsePrice(txAmount);
+  const convertedPreview =
+    isCrossCurrencyTransfer &&
+    txRateValue !== null &&
+    Number.isFinite(parsedTxAmount) &&
+    parsedTxAmount > 0
+      ? convertCurrency(parsedTxAmount, txAccountCurrency, txDestinationCurrency, txRateValue)
+      : null;
+  const txConvertedPreview =
+    convertedPreview !== null && Number.isFinite(convertedPreview) && convertedPreview > 0
+      ? convertedPreview
+      : null;
+
   const cardStatements = useMemo(
     () =>
       new Map(
@@ -289,17 +322,19 @@ export function FinanceSection() {
   // Abrir formulario al disparar "+ Nuevo movimiento" desde el header de Mis Finanzas
   useEffect(() => {
     const onOpenNewTx = () => {
+      setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
       setIsTxFormOpen(true);
     };
     window.addEventListener('depa:open-new-movement', onOpenNewTx);
     return () => window.removeEventListener('depa:open-new-movement', onOpenNewTx);
-  }, []);
+  }, [prefs.usdRate]);
 
   const openTxForAccount = (account: Account, type: TransactionType) => {
     setTxType(type);
     setTxAccountId(account.id);
     setTxDestinationId('');
     setTxAmount('');
+    setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
     setTxCategory('');
     setTxNotes('');
     setTxDate(todayInputValue());
@@ -395,18 +430,26 @@ export function FinanceSection() {
       return;
     }
     if (txType === 'transferencia') {
-      if (!txDestinationId) return setTxError('Seleccioná la cuenta de destino.');
-      if (txDestinationId === effectiveTxAccountId) {
+      if (!txDestination) return setTxError('Seleccioná la cuenta de destino.');
+      if (txDestination.id === effectiveTxAccountId) {
         return setTxError('La cuenta de destino debe ser distinta a la de origen.');
+      }
+      if (isCrossCurrencyTransfer) {
+        if (txRateValue === null) {
+          return setTxError('Ingresá un tipo de cambio mayor a 0.');
+        }
+        if (txConvertedPreview === null) {
+          return setTxError('El monto convertido debe ser mayor a 0.');
+        }
       }
     }
 
     const success = addTransaction({
       accountId: effectiveTxAccountId,
-      destinationAccountId: txType === 'transferencia' ? txDestinationId : null,
+      destinationAccountId: txType === 'transferencia' ? txDestination?.id ?? null : null,
+      exchangeRate: isCrossCurrencyTransfer ? txRateValue : null,
       type: txType,
       amount,
-      createdAt: Date.now(),
       date: new Date(`${txDate}T12:00:00`).getTime(),
       category: txCategory.trim(),
       notes: txNotes.trim(),
@@ -417,6 +460,7 @@ export function FinanceSection() {
       setTxAmount('');
       setTxCategory('');
       setTxNotes('');
+      setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
       setIsTxFormOpen(false);
       showToast('Movimiento registrado');
     } else {
@@ -958,7 +1002,12 @@ export function FinanceSection() {
             </button>
             <button
               type="button"
-              onClick={() => setIsTxFormOpen(!isTxFormOpen)}
+              onClick={() => {
+                if (!isTxFormOpen) {
+                  setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
+                }
+                setIsTxFormOpen(!isTxFormOpen);
+              }}
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-bold text-accent-on transition-colors hover:bg-accent-ink"
             >
               <Icon name="plus" size={14} />{' '}
@@ -982,6 +1031,9 @@ export function FinanceSection() {
                     type="button"
                     onClick={() => {
                       setTxType(t);
+                      if (t === 'transferencia') {
+                        setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
+                      }
                       setTxError('');
                     }}
                     className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${txType === t ? 'bg-surface-2 text-ink shadow-sm' : 'text-muted hover:text-ink'
@@ -995,7 +1047,7 @@ export function FinanceSection() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="grid gap-1.5">
                   <label htmlFor="tx-amount" className={LABEL_CLASS}>
-                    Monto
+                    {txType === 'transferencia' ? `Monto en ${txAccountCurrency}` : 'Monto'}
                   </label>
                   <input
                     id="tx-amount"
@@ -1034,7 +1086,13 @@ export function FinanceSection() {
                   <select
                     id="tx-account"
                     value={effectiveTxAccountId}
-                    onChange={(e) => setTxAccountId(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setTxAccountId(next);
+                      if (txDestinationId === next) setTxDestinationId('');
+                      setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
+                      setTxError('');
+                    }}
                     className={`${INPUT_CLASS} appearance-none cursor-pointer`}
                   >
                     {accounts.map((a) => (
@@ -1051,20 +1109,20 @@ export function FinanceSection() {
                     </label>
                     <select
                       id="tx-destination"
-                      value={txDestinationId}
-                      onChange={(e) => setTxDestinationId(e.target.value)}
+                      value={txDestination?.id ?? ''}
+                      onChange={(e) => {
+                        setTxDestinationId(e.target.value);
+                        setTxExchangeRate(String(prefs.usdRate ?? DEFAULT_USD_RATE));
+                        setTxError('');
+                      }}
                       className={`${INPUT_CLASS} appearance-none cursor-pointer`}
                     >
                       <option value="">Elegí una cuenta</option>
                       {accounts
-                        .filter(
-                          (a) =>
-                            a.id !== effectiveTxAccountId &&
-                            (a.currency ?? 'ARS') === txAccountCurrency,
-                        )
+                        .filter((a) => a.id !== effectiveTxAccountId)
                         .map((a) => (
                           <option key={a.id} value={a.id}>
-                            {a.name}
+                            {a.name} · {a.currency ?? 'ARS'}
                           </option>
                         ))}
                     </select>
@@ -1085,6 +1143,49 @@ export function FinanceSection() {
                   </div>
                 )}
               </div>
+
+              {isCrossCurrencyTransfer && (
+                <div className="grid gap-3 rounded-2xl border border-line bg-surface p-3 sm:grid-cols-2 sm:items-end">
+                  <div className="grid gap-1.5">
+                    <label htmlFor="tx-exchange-rate" className={LABEL_CLASS}>
+                      Tipo de cambio (1 USD = $ ARS)
+                    </label>
+                    <input
+                      id="tx-exchange-rate"
+                      type="text"
+                      inputMode="decimal"
+                      value={txExchangeRate}
+                      onChange={(e) => {
+                        setTxExchangeRate(e.target.value);
+                        setTxError('');
+                      }}
+                      placeholder={String(prefs.usdRate ?? DEFAULT_USD_RATE)}
+                      className={INPUT_CLASS}
+                      required
+                    />
+                  </div>
+                  <div className="rounded-xl bg-accent-soft px-3 py-2.5 text-xs text-accent-ink">
+                    {txConvertedPreview !== null && txDestination ? (
+                      <>
+                        <span className="block text-[0.65rem] font-bold uppercase tracking-wider text-muted">
+                          Monto acreditado
+                        </span>
+                        <span className="mt-0.5 block text-sm font-bold tabular-nums">
+                          {moneyWithCurrency(txConvertedPreview, txDestinationCurrency)}
+                        </span>
+                        <span className="mt-0.5 block text-[0.7rem] text-muted">
+                          en {txDestination.name} · TC {money(txRateValue ?? 0)} por USD
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted">
+                        Ingresá monto y tipo de cambio para ver el monto acreditado en{' '}
+                        {txDestination?.name ?? 'la cuenta destino'}.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="grid gap-1.5">
                 <label htmlFor="tx-notes" className={LABEL_CLASS}>
@@ -1135,6 +1236,20 @@ export function FinanceSection() {
                 {transactions.slice(0, 10).map((t) => {
                   const account = accounts.find((a) => a.id === t.accountId);
                   const destAccount = accounts.find((a) => a.id === t.destinationAccountId);
+                  const originCurrency = account?.currency ?? 'ARS';
+                  const destCurrency = destAccount?.currency ?? 'ARS';
+                  const crossCurrencyTransfer =
+                    t.type === 'transferencia' &&
+                    destAccount &&
+                    destCurrency !== originCurrency &&
+                    typeof t.destinationAmount === 'number' &&
+                    t.destinationAmount > 0
+                      ? {
+                          credited: t.destinationAmount,
+                          originCurrency,
+                          destCurrency,
+                        }
+                      : null;
 
                   return (
                     <div
@@ -1172,17 +1287,30 @@ export function FinanceSection() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
-                        <span
-                          className={`text-sm font-bold tabular-nums ${t.type === 'ingreso'
-                              ? 'text-low'
-                              : t.type === 'gasto'
-                                ? 'text-danger'
-                                : 'text-ink'
-                            }`}
-                        >
-                          {t.type === 'ingreso' ? '+' : t.type === 'gasto' ? '-' : ''}
-                          {money(t.amount)}
-                        </span>
+                        {crossCurrencyTransfer ? (
+                          <span className="text-right text-sm font-bold tabular-nums text-ink">
+                            {moneyWithCurrency(t.amount, crossCurrencyTransfer.originCurrency)}
+                            <span className="block text-[0.65rem] font-semibold text-muted">
+                              →{' '}
+                              {moneyWithCurrency(
+                                crossCurrencyTransfer.credited,
+                                crossCurrencyTransfer.destCurrency,
+                              )}
+                            </span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-sm font-bold tabular-nums ${t.type === 'ingreso'
+                                ? 'text-low'
+                                : t.type === 'gasto'
+                                  ? 'text-danger'
+                                  : 'text-ink'
+                              }`}
+                          >
+                            {t.type === 'ingreso' ? '+' : t.type === 'gasto' ? '-' : ''}
+                            {money(t.amount)}
+                          </span>
+                        )}
 
                         <button
                           type="button"

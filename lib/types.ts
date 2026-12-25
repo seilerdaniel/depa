@@ -251,6 +251,8 @@ export interface Transaction {
   id: string;
   accountId: string;
   destinationAccountId?: string | null;
+  destinationAmount?: number | null;
+  exchangeRate?: number | null;
   toAccountId?: string;
   type: TransactionType;
   amount: number;
