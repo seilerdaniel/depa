@@ -1,6 +1,34 @@
 import type { PersonalProject, ProjectMilestone, SavingsGoal } from './types';
 import { moneyWithCurrency } from './utils';
 
+export type ProjectHorizon = '2027' | '2028+' | 'Sin fecha' | 'Completados';
+
+export const PROJECT_HORIZON_ORDER: readonly ProjectHorizon[] = [
+  '2027',
+  '2028+',
+  'Sin fecha',
+  'Completados',
+];
+
+export const PROJECT_HORIZON_DESCRIPTIONS: Record<ProjectHorizon, string> = {
+  '2027': 'Metas con fecha objetivo hasta 2027',
+  '2028+': 'Objetivos multi-año, viajes, moto y metas desde 2028',
+  'Sin fecha': 'Metas activas o pausadas sin fecha objetivo definida',
+  Completados: 'Metas finalizadas',
+};
+
+export function getProjectHorizon(
+  project: Pick<PersonalProject, 'status' | 'targetDate'>,
+): ProjectHorizon {
+  if (project.status === 'completada') return 'Completados';
+  const targetDate = typeof project.targetDate === 'string' ? project.targetDate.trim() : '';
+  const match = /^(\d{4})/.exec(targetDate);
+  if (!match) return 'Sin fecha';
+  const year = Number(match[1]);
+  if (!Number.isFinite(year)) return 'Sin fecha';
+  return year <= 2027 ? '2027' : '2028+';
+}
+
 export interface ProjectProgress {
   pct: number;
   ratio: number;

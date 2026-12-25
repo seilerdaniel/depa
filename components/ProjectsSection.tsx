@@ -7,7 +7,13 @@ import {
   PROJECT_STATUSES,
   PROJECT_STATUS_LABELS,
 } from '@/lib/config';
-import { computeProjectProgress } from '@/lib/projects';
+import {
+  computeProjectProgress,
+  getProjectHorizon,
+  PROJECT_HORIZON_DESCRIPTIONS,
+  PROJECT_HORIZON_ORDER,
+  type ProjectHorizon,
+} from '@/lib/projects';
 import type {
   PersonalProject,
   ProjectCategory,
@@ -26,6 +32,7 @@ import {
 
 type CategoryFilter = 'todas' | ProjectCategory;
 type StatusFilter = 'todos' | ProjectStatus;
+type HorizonFilter = 'todos' | ProjectHorizon;
 
 export function ProjectsSection() {
   const { projects, isLoading, addProject, updateProject, deleteProject } = useProjects();
@@ -39,6 +46,7 @@ export function ProjectsSection() {
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('todas');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
+  const [horizonFilter, setHorizonFilter] = useState<HorizonFilter>('todos');
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PersonalProject | null>(null);
@@ -94,6 +102,25 @@ export function ProjectsSection() {
     return counts;
   }, [projects]);
 
+  const horizonCounts = useMemo(() => {
+    const counts: Record<ProjectHorizon, number> = {
+      '2027': 0,
+      '2028+': 0,
+      'Sin fecha': 0,
+      Completados: 0,
+    };
+    for (const project of projects) counts[getProjectHorizon(project)] += 1;
+    return counts;
+  }, [projects]);
+
+  const horizonOptions = useMemo<readonly HorizonFilter[]>(() => {
+    const options: HorizonFilter[] = ['todos', '2027', '2028+', 'Completados'];
+    if (horizonCounts['Sin fecha'] > 0 || horizonFilter === 'Sin fecha') {
+      options.push('Sin fecha');
+    }
+    return options;
+  }, [horizonCounts, horizonFilter]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('es');
     const statusOrder: Record<ProjectStatus, number> = {
@@ -106,6 +133,10 @@ export function ProjectsSection() {
         (project) => categoryFilter === 'todas' || project.category === categoryFilter,
       )
       .filter((project) => statusFilter === 'todos' || project.status === statusFilter)
+      .filter(
+        (project) =>
+          horizonFilter === 'todos' || getProjectHorizon(project) === horizonFilter,
+      )
       .filter((project) => {
         if (!needle) return true;
         const blob = [
@@ -123,7 +154,28 @@ export function ProjectsSection() {
         (a, b) =>
           statusOrder[a.status] - statusOrder[b.status] || b.updatedAt - a.updatedAt,
       );
-  }, [projects, categoryFilter, statusFilter, query]);
+  }, [projects, categoryFilter, statusFilter, horizonFilter, query]);
+
+  const grouped = useMemo(
+    () =>
+      PROJECT_HORIZON_ORDER.map((horizon) => {
+        const groupProjects = filtered.filter(
+          (project) => getProjectHorizon(project) === horizon,
+        );
+        const avgProgress =
+          groupProjects.length > 0
+            ? Math.round(
+                groupProjects.reduce(
+                  (acc, project) =>
+                    acc + computeProjectProgress(project, savingsGoals).pct,
+                  0,
+                ) / groupProjects.length,
+              )
+            : 0;
+        return { horizon, projects: groupProjects, avgProgress };
+      }).filter((group) => group.projects.length > 0),
+    [filtered, savingsGoals],
+  );
 
   const closeForm = () => {
     setFormOpen(false);
@@ -164,11 +216,15 @@ export function ProjectsSection() {
   const clearFilters = () => {
     setCategoryFilter('todas');
     setStatusFilter('todos');
+    setHorizonFilter('todos');
     setQuery('');
   };
 
   const hasActiveFilters =
-    categoryFilter !== 'todas' || statusFilter !== 'todos' || query.trim().length > 0;
+    categoryFilter !== 'todas' ||
+    statusFilter !== 'todos' ||
+    horizonFilter !== 'todos' ||
+    query.trim().length > 0;
 
   if (isLoading) {
     return (
@@ -307,6 +363,37 @@ export function ProjectsSection() {
 
         <div
           role="group"
+          aria-label="Filtrar metas por horizonte temporal"
+          className="flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2.5"
+        >
+          <span className="mr-1 text-[0.62rem] font-bold uppercase tracking-wider text-muted">
+            Horizonte
+          </span>
+          {horizonOptions.map((horizon) => {
+            const active = horizonFilter === horizon;
+            const count =
+              horizon === 'todos' ? projects.length : horizonCounts[horizon];
+            return (
+              <button
+                key={horizon}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setHorizonFilter(horizon)}
+                className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[0.68rem] font-bold transition-colors ${
+                  active
+                    ? 'border-accent bg-accent/10 text-accent-ink'
+                    : 'border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink'
+                }`}
+              >
+                {horizon === 'todos' ? 'Todos' : horizon}
+                <span className="tabular-nums opacity-75">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          role="group"
           aria-label="Filtrar metas por estado"
           className="flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2.5"
         >
@@ -339,7 +426,7 @@ export function ProjectsSection() {
             No encontramos metas con estos filtros
           </p>
           <p className="mt-1 text-xs text-muted">
-            Probá con otra categoría, estado o búsqueda.
+            Probá con otra categoría, estado, horizonte o búsqueda.
           </p>
           {hasActiveFilters && (
             <button
@@ -352,15 +439,53 @@ export function ProjectsSection() {
           )}
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {filtered.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              savingsGoals={savingsGoals}
-              onEdit={() => openEdit(project)}
-              onDelete={() => handleDelete(project)}
-            />
+        <div className="space-y-7">
+          {grouped.map((group) => (
+            <section
+              key={group.horizon}
+              aria-label={`Metas por horizonte: ${group.horizon}`}
+              className="space-y-3"
+            >
+              <div className="flex flex-col gap-2.5 rounded-2xl border border-line bg-surface px-4 py-3 shadow-soft sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h3 className="text-sm font-extrabold text-ink">{group.horizon}</h3>
+                  <span className="rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[0.62rem] font-bold tabular-nums text-muted">
+                    {group.projects.length}{' '}
+                    {group.projects.length === 1 ? 'meta' : 'metas'}
+                  </span>
+                  <span className="text-[0.68rem] text-muted">
+                    {PROJECT_HORIZON_DESCRIPTIONS[group.horizon]}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-[0.62rem] font-bold uppercase tracking-wider text-muted">
+                    Progreso promedio
+                  </span>
+                  <span className="text-xs font-extrabold tabular-nums text-accent-ink">
+                    {group.avgProgress}%
+                  </span>
+                  <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface-3">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300"
+                      style={{ width: `${group.avgProgress}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {group.projects.map((project) => (
+                  <ProjectCard
+                    key={project.id}
+                    project={project}
+                    savingsGoals={savingsGoals}
+                    onEdit={() => openEdit(project)}
+                    onDelete={() => handleDelete(project)}
+                  />
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}
