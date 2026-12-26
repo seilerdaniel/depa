@@ -2,11 +2,10 @@
 
 import { useMemo, useState } from 'react';
 import {
-  PROJECT_CATEGORIES,
-  PROJECT_CATEGORY_LABELS,
   PROJECT_STATUSES,
   PROJECT_STATUS_LABELS,
 } from '@/lib/config';
+import { getProjectCategoryLabel } from '@/lib/projectCategories';
 import {
   computeProjectProgress,
   getProjectHorizon,
@@ -22,6 +21,7 @@ import type {
 import { useFinance, useProjects, useToast } from '@/state/AppProvider';
 import { Icon } from './Icon';
 import { ProjectCard } from './projects/ProjectCard';
+import { ProjectCategoryManager } from './projects/ProjectCategoryManager';
 import { ProjectFormModal } from './projects/ProjectFormModal';
 import { ProjectsEmptyState } from './projects/ProjectsEmptyState';
 import {
@@ -30,12 +30,22 @@ import {
   type ProjectTemplate,
 } from './projects/projectUi';
 
-type CategoryFilter = 'todas' | ProjectCategory;
+type CategoryFilter = ProjectCategory | null;
 type StatusFilter = 'todos' | ProjectStatus;
 type HorizonFilter = 'todos' | ProjectHorizon;
 
 export function ProjectsSection() {
-  const { projects, isLoading, addProject, updateProject, deleteProject } = useProjects();
+  const {
+    projects,
+    projectCategories,
+    isLoading,
+    addProject,
+    updateProject,
+    deleteProject,
+    addProjectCategory,
+    updateProjectCategory,
+    deleteProjectCategory,
+  } = useProjects();
   const finance = useFinance();
   const { showToast } = useToast();
 
@@ -44,12 +54,18 @@ export function ProjectsSection() {
     [finance.savingsGoals],
   );
 
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('todas');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
   const [horizonFilter, setHorizonFilter] = useState<HorizonFilter>('todos');
   const [query, setQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PersonalProject | null>(null);
+
+  const activeCategoryFilter =
+    categoryFilter !== null && projectCategories.includes(categoryFilter)
+      ? categoryFilter
+      : null;
 
   const summary = useMemo(() => {
     const activeProjects = projects.filter((project) => project.status === 'activa');
@@ -80,17 +96,13 @@ export function ProjectsSection() {
   }, [projects, savingsGoals]);
 
   const categoryCounts = useMemo(() => {
-    const counts: Record<ProjectCategory, number> = {
-      finanzas: 0,
-      salud: 0,
-      lectura: 0,
-      estudios: 0,
-      musica: 0,
-      otro: 0,
-    };
-    for (const project of projects) counts[project.category] += 1;
+    const counts: Record<string, number> = {};
+    for (const category of projectCategories) counts[category] = 0;
+    for (const project of projects) {
+      counts[project.category] = (counts[project.category] ?? 0) + 1;
+    }
     return counts;
-  }, [projects]);
+  }, [projects, projectCategories]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<ProjectStatus, number> = {
@@ -130,7 +142,7 @@ export function ProjectsSection() {
     };
     return projects
       .filter(
-        (project) => categoryFilter === 'todas' || project.category === categoryFilter,
+        (project) => activeCategoryFilter === null || project.category === activeCategoryFilter,
       )
       .filter((project) => statusFilter === 'todos' || project.status === statusFilter)
       .filter(
@@ -154,7 +166,7 @@ export function ProjectsSection() {
         (a, b) =>
           statusOrder[a.status] - statusOrder[b.status] || b.updatedAt - a.updatedAt,
       );
-  }, [projects, categoryFilter, statusFilter, horizonFilter, query]);
+  }, [projects, activeCategoryFilter, statusFilter, horizonFilter, query]);
 
   const grouped = useMemo(
     () =>
@@ -214,14 +226,14 @@ export function ProjectsSection() {
   };
 
   const clearFilters = () => {
-    setCategoryFilter('todas');
+    setCategoryFilter(null);
     setStatusFilter('todos');
     setHorizonFilter('todos');
     setQuery('');
   };
 
   const hasActiveFilters =
-    categoryFilter !== 'todas' ||
+    activeCategoryFilter !== null ||
     statusFilter !== 'todos' ||
     horizonFilter !== 'todos' ||
     query.trim().length > 0;
@@ -237,11 +249,26 @@ export function ProjectsSection() {
   if (projects.length === 0) {
     return (
       <>
-        <ProjectsEmptyState onCreate={openCreate} onUseTemplate={handleUseTemplate} />
+        <ProjectsEmptyState
+          onCreate={openCreate}
+          onUseTemplate={handleUseTemplate}
+          onManageCategories={() => setCategoryManagerOpen(true)}
+        />
+        {categoryManagerOpen && (
+          <ProjectCategoryManager
+            categories={projectCategories}
+            projects={projects}
+            onAdd={addProjectCategory}
+            onUpdate={updateProjectCategory}
+            onDelete={deleteProjectCategory}
+            onClose={() => setCategoryManagerOpen(false)}
+          />
+        )}
         {formOpen && (
           <ProjectFormModal
             key={editingProject?.id ?? 'new'}
             project={editingProject}
+            categories={projectCategories}
             savingsGoals={savingsGoals}
             onClose={closeForm}
             onSave={handleSave}
@@ -303,13 +330,13 @@ export function ProjectsSection() {
             aria-label="Filtrar metas por categoría"
             className="flex flex-wrap gap-1.5"
           >
-            {(['todas', ...PROJECT_CATEGORIES] as const).map((category) => {
-              const active = categoryFilter === category;
+            {([null, ...projectCategories] as const).map((category) => {
+              const active = activeCategoryFilter === category;
               const count =
-                category === 'todas' ? projects.length : categoryCounts[category];
+                category === null ? projects.length : categoryCounts[category] ?? 0;
               return (
                 <button
-                  key={category}
+                  key={category ?? '__todas__'}
                   type="button"
                   aria-pressed={active}
                   onClick={() => setCategoryFilter(category)}
@@ -319,9 +346,9 @@ export function ProjectsSection() {
                       : 'bg-surface-2 text-muted hover:text-ink'
                   }`}
                 >
-                  {category === 'todas'
+                  {category === null
                     ? 'Todas'
-                    : PROJECT_CATEGORY_LABELS[category]}
+                    : getProjectCategoryLabel(category)}
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[0.6rem] tabular-nums ${
                       active ? 'bg-accent-on/20' : 'bg-surface-3 text-muted'
@@ -334,7 +361,7 @@ export function ProjectsSection() {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label className="relative min-w-0 flex-1 lg:w-52">
               <span className="sr-only">Buscar metas personales</span>
               <Icon
@@ -350,6 +377,14 @@ export function ProjectsSection() {
                 className="h-[38px] w-full rounded-xl border border-line bg-surface-2 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20"
               />
             </label>
+            <button
+              type="button"
+              onClick={() => setCategoryManagerOpen(true)}
+              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-xs font-bold text-ink shadow-sm transition-colors hover:border-line-strong hover:bg-surface-2"
+            >
+              <Icon name="settings" size={13} />
+              Categorías
+            </button>
             <button
               type="button"
               onClick={openCreate}
@@ -490,10 +525,22 @@ export function ProjectsSection() {
         </div>
       )}
 
+      {categoryManagerOpen && (
+        <ProjectCategoryManager
+          categories={projectCategories}
+          projects={projects}
+          onAdd={addProjectCategory}
+          onUpdate={updateProjectCategory}
+          onDelete={deleteProjectCategory}
+          onClose={() => setCategoryManagerOpen(false)}
+        />
+      )}
+
       {formOpen && (
         <ProjectFormModal
           key={editingProject?.id ?? 'new'}
           project={editingProject}
+          categories={projectCategories}
           savingsGoals={savingsGoals}
           onClose={closeForm}
           onSave={handleSave}

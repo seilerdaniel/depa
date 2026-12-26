@@ -25,6 +25,10 @@ import type {
   TransactionType,
   ViewMode,
 } from './types';
+import {
+  DEFAULT_PROJECT_CATEGORIES,
+  DEFAULT_PROJECT_CATEGORY_LABELS,
+} from './projectCategories';
 
 export const CATEGORY_MAX_LENGTH = 40;
 export const SUBCATEGORY_MAX_LENGTH = 40;
@@ -455,14 +459,7 @@ export const PROJECT_STATUSES: readonly ProjectStatus[] = [
   'completada',
 ];
 
-export const PROJECT_CATEGORIES: readonly ProjectCategory[] = [
-  'finanzas',
-  'salud',
-  'lectura',
-  'estudios',
-  'musica',
-  'otro',
-];
+export const PROJECT_CATEGORIES: readonly ProjectCategory[] = DEFAULT_PROJECT_CATEGORIES;
 
 export const PROJECT_PROGRESS_MODES: readonly ProjectProgressMode[] = [
   'manual',
@@ -478,14 +475,8 @@ export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   completada: 'Completada',
 };
 
-export const PROJECT_CATEGORY_LABELS: Record<ProjectCategory, string> = {
-  finanzas: 'Finanzas',
-  salud: 'Salud',
-  lectura: 'Lectura',
-  estudios: 'Estudios',
-  musica: 'Música',
-  otro: 'Otro',
-};
+export const PROJECT_CATEGORY_LABELS: Record<ProjectCategory, string> =
+  DEFAULT_PROJECT_CATEGORY_LABELS;
 
 export const PROJECT_PROGRESS_MODE_LABELS: Record<ProjectProgressMode, string> = {
   manual: 'Manual (porcentaje o valor)',

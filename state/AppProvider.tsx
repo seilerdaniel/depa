@@ -110,6 +110,7 @@ import type {
   MealLogEntry,
   PantryItem,
   PersonalProject,
+  ProjectCategory,
   Prefs,
   RecipeItem,
   RecurringExpense,
@@ -176,6 +177,16 @@ import {
   normalizeProjectList,
   saveProjects,
 } from '@/lib/projectsStorage';
+import {
+  findProjectCategoryByName,
+  getProjectCategoryLabel,
+  isDefaultProjectCategory,
+  loadProjectCategories,
+  normalizeProjectCategories,
+  normalizeProjectCategoryName,
+  saveProjectCategories,
+  type ProjectCategoryMutationResult,
+} from '@/lib/projectCategories';
 import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
 import {
   applyHabitCompletion,
@@ -395,10 +406,14 @@ export interface StudiesContextValue {
 
 export interface ProjectsContextValue {
   projects: PersonalProject[];
+  projectCategories: ProjectCategory[];
   isLoading: boolean;
   addProject: (input: Partial<PersonalProject> & { title?: string; name?: string }) => PersonalProject;
   updateProject: (id: string, patch: Partial<PersonalProject>) => void;
   deleteProject: (id: string) => void;
+  addProjectCategory: (name: string) => ProjectCategoryMutationResult;
+  updateProjectCategory: (oldName: string, newName: string) => ProjectCategoryMutationResult;
+  deleteProjectCategory: (name: string, reassignTo?: string) => ProjectCategoryMutationResult;
   addProjectMilestone: (projectId: string, title: string, dueDate?: string) => void;
   toggleProjectMilestone: (projectId: string, milestoneId: string) => void;
   deleteProjectMilestone: (projectId: string, milestoneId: string) => void;
@@ -455,6 +470,7 @@ const HealthContext = createContext<HealthContextValue | null>(null);
 
 export function LifestyleModulesProvider({ children }: { children: ReactNode }) {
   const { addTransaction } = useFinance();
+  const { showToast } = useToast();
 
   const [tasksState, setTasksState] = useState<{
     taskLists: TaskList[];
@@ -890,8 +906,16 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       setIsStudyCoursesLoading(false);
 
       const savedProjects = readJson<unknown>(EXTRA_KEYS.PROJECTS, []);
-      setProjects(normalizeProjectList(savedProjects));
+      const savedProjectList = normalizeProjectList(savedProjects);
+      setProjects(savedProjectList);
+      const savedProjectCategories = normalizeProjectCategories(
+        loadProjectCategories(),
+        savedProjectList,
+      );
+      setProjectCategories(savedProjectCategories);
+      projectCategoriesSavedSnapshot.current = JSON.stringify(savedProjectCategories);
       projectsHydrated.current = true;
+      projectCategoriesHydrated.current = true;
 
       const savedHealth = readJson<HealthData>(EXTRA_KEYS.HEALTH, {
         meals: [],
@@ -1658,9 +1682,14 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     const saved = readJson<unknown>(EXTRA_KEYS.PROJECTS, []);
     return normalizeProjectList(saved);
   });
+  const [projectCategories, setProjectCategories] = useState<ProjectCategory[]>(() =>
+    loadProjectCategories(),
+  );
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const projectsHydrated = useRef(false);
   const projectsSavedSnapshot = useRef<string | null>(null);
+  const projectCategoriesHydrated = useRef(false);
+  const projectCategoriesSavedSnapshot = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -1668,7 +1697,9 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       if (!alive) return;
       projectsSavedSnapshot.current = JSON.stringify(loaded);
       setProjects(loaded);
+      setProjectCategories((prev) => normalizeProjectCategories(prev, loaded));
       projectsHydrated.current = true;
+      projectCategoriesHydrated.current = true;
       setIsProjectsLoading(false);
     });
     return () => {
@@ -1683,6 +1714,14 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     projectsSavedSnapshot.current = serialized;
     void saveProjects(projects);
   }, [projects]);
+
+  useEffect(() => {
+    if (!projectCategoriesHydrated.current) return;
+    const serialized = JSON.stringify(projectCategories);
+    if (projectCategoriesSavedSnapshot.current === serialized) return;
+    projectCategoriesSavedSnapshot.current = serialized;
+    saveProjectCategories(projectCategories);
+  }, [projectCategories]);
 
   const addProject = useCallback(
     (input: Partial<PersonalProject> & { title?: string; name?: string }): PersonalProject => {
@@ -1769,6 +1808,101 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     setProjects((prev) => prev.filter((project) => project.id !== id));
   }, []);
 
+  const addProjectCategory = useCallback(
+    (name: string): ProjectCategoryMutationResult => {
+      const clean = normalizeProjectCategoryName(name);
+      if (!clean) return { ok: false, error: 'Escribí un nombre para la categoría.' };
+      if (findProjectCategoryByName(projectCategories, clean)) {
+        return { ok: false, error: 'Ya existe una categoría con ese nombre.' };
+      }
+      setProjectCategories((prev) => normalizeProjectCategories([...prev, clean]));
+      showToast(`Categoría "${clean}" creada`);
+      return { ok: true, category: clean };
+    },
+    [projectCategories, showToast],
+  );
+
+  const updateProjectCategory = useCallback(
+    (oldName: string, newName: string): ProjectCategoryMutationResult => {
+      if (!projectCategories.includes(oldName)) {
+        return { ok: false, error: 'La categoría ya no existe.' };
+      }
+      if (isDefaultProjectCategory(oldName)) {
+        return { ok: false, error: 'Las categorías base no se pueden editar.' };
+      }
+      const clean = normalizeProjectCategoryName(newName);
+      if (!clean) return { ok: false, error: 'Escribí un nombre para la categoría.' };
+      const match = findProjectCategoryByName(projectCategories, clean);
+      if (match && match !== oldName) {
+        return { ok: false, error: 'Ya existe una categoría con ese nombre.' };
+      }
+      if (clean === oldName) return { ok: true, category: oldName };
+
+      setProjectCategories((prev) =>
+        prev.map((category) => (category === oldName ? clean : category)),
+      );
+      setProjects((prev) =>
+        prev.map((project) =>
+          project.category === oldName
+            ? { ...project, category: clean, updatedAt: Date.now() }
+            : project,
+        ),
+      );
+      showToast(`Categoría "${oldName}" actualizada a "${clean}"`);
+      return { ok: true, category: clean };
+    },
+    [projectCategories, showToast],
+  );
+
+  const deleteProjectCategory = useCallback(
+    (name: string, reassignTo?: string): ProjectCategoryMutationResult => {
+      if (!projectCategories.includes(name)) {
+        return { ok: false, error: 'La categoría ya no existe.' };
+      }
+      if (isDefaultProjectCategory(name)) {
+        return { ok: false, error: 'Las categorías base no se pueden eliminar.' };
+      }
+      const affected = projects.filter((project) => project.category === name).length;
+      let target: string | undefined;
+      if (affected > 0) {
+        if (!reassignTo) {
+          return {
+            ok: false,
+            error: 'Elegí una categoría existente para reasignar las metas afectadas.',
+          };
+        }
+        target = findProjectCategoryByName(projectCategories, reassignTo);
+        if (!target || target === name) {
+          return {
+            ok: false,
+            error: 'Elegí una categoría existente distinta para reasignar las metas.',
+          };
+        }
+      }
+
+      setProjectCategories((prev) => prev.filter((category) => category !== name));
+      if (target) {
+        const destination = target;
+        setProjects((prev) =>
+          prev.map((project) =>
+            project.category === name
+              ? { ...project, category: destination, updatedAt: Date.now() }
+              : project,
+          ),
+        );
+      }
+      showToast(
+        target && affected > 0
+          ? `Categoría "${name}" eliminada. ${affected} ${
+              affected === 1 ? 'meta reasignada' : 'metas reasignadas'
+            } a "${getProjectCategoryLabel(target)}".`
+          : `Categoría "${name}" eliminada`,
+      );
+      return { ok: true, movedProjects: affected, category: target };
+    },
+    [projectCategories, projects, showToast],
+  );
+
   const addProjectMilestone = useCallback(
     (projectId: string, title: string, dueDate?: string) => {
       const clean = normalizeLabel(title, 200);
@@ -1838,10 +1972,14 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   const projectsValue = useMemo<ProjectsContextValue>(
     () => ({
       projects,
+      projectCategories,
       isLoading: isProjectsLoading,
       addProject,
       updateProject,
       deleteProject,
+      addProjectCategory,
+      updateProjectCategory,
+      deleteProjectCategory,
       addProjectMilestone,
       toggleProjectMilestone,
       deleteProjectMilestone,
@@ -1851,10 +1989,14 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     }),
     [
       projects,
+      projectCategories,
       isProjectsLoading,
       addProject,
       updateProject,
       deleteProject,
+      addProjectCategory,
+      updateProjectCategory,
+      deleteProjectCategory,
       addProjectMilestone,
       toggleProjectMilestone,
       deleteProjectMilestone,

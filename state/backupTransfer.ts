@@ -79,6 +79,11 @@ import {
 import { normalizeHabits } from '@/lib/habits';
 import { normalizeProjectList } from '@/lib/projectsStorage';
 import {
+  loadProjectCategories,
+  normalizeProjectCategories,
+  saveProjectCategories,
+} from '@/lib/projectCategories';
+import {
   deleteDiskImage,
   isLocalImageRef,
   isTauri,
@@ -182,6 +187,7 @@ export async function buildBackupPayload(
     studyCourses: loadStudyCoursesDataSync(),
     studies: Array.isArray(studies) ? studies : [],
     personalProjects: Array.isArray(personalProjects) ? personalProjects : [],
+    projectCategories: normalizeProjectCategories(loadProjectCategories(), personalProjects),
     health: {
       meals: Array.isArray(healthData.meals) ? healthData.meals : [],
       logs: Array.isArray(healthData.logs) ? healthData.logs : [],
@@ -326,8 +332,19 @@ export async function importBackupPayload(
       }
     }
 
-    if (Array.isArray(parsed.personalProjects)) {
-      writeJson(EXTRA_KEYS.PROJECTS, normalizeProjectList(parsed.personalProjects));
+    if (Array.isArray(parsed.personalProjects) || Array.isArray(parsed.projectCategories)) {
+      const currentProjects = normalizeProjectList(readJson<unknown>(EXTRA_KEYS.PROJECTS, []));
+      const nextProjects = Array.isArray(parsed.personalProjects)
+        ? normalizeProjectList(parsed.personalProjects)
+        : currentProjects;
+      const nextProjectCategories = normalizeProjectCategories(
+        parsed.projectCategories,
+        nextProjects,
+      );
+      if (Array.isArray(parsed.personalProjects)) {
+        writeJson(EXTRA_KEYS.PROJECTS, nextProjects);
+      }
+      saveProjectCategories(nextProjectCategories);
       restoredLifestyle = true;
     }
 

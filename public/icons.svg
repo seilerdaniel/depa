@@ -330,5 +330,11 @@
       <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor"
         stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
     </symbol>
+
+    <!-- Importante (estrella) -->
+    <symbol id="icon-star" viewBox="0 0 24 24">
+      <path d="m12 2.6 2.9 5.88 6.49.94-4.7 4.58 1.11 6.46L12 17.4l-5.8 3.06 1.11-6.46-4.7-4.58 6.49-.94L12 2.6Z"
+        fill="currentColor" />
+    </symbol>
   </defs>
 </svg>

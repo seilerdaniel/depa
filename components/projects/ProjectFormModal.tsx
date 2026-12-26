@@ -2,13 +2,12 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  PROJECT_CATEGORIES,
-  PROJECT_CATEGORY_LABELS,
   PROJECT_PROGRESS_MODES,
   PROJECT_PROGRESS_MODE_LABELS,
   PROJECT_STATUSES,
   PROJECT_STATUS_LABELS,
 } from '@/lib/config';
+import { getProjectCategoryLabel } from '@/lib/projectCategories';
 import { parsePrice } from '@/lib/utils';
 import type {
   PersonalProject,
@@ -84,11 +83,13 @@ function toForm(project: PersonalProject): ProjectFormState {
 
 export function ProjectFormModal({
   project,
+  categories,
   savingsGoals,
   onClose,
   onSave,
 }: {
   project: PersonalProject | null;
+  categories: readonly ProjectCategory[];
   savingsGoals: SavingsGoal[];
   onClose: () => void;
   onSave: (payload: ProjectFormPayload) => void;
@@ -302,9 +303,9 @@ export function ProjectFormModal({
               onChange={(event) => patch('category', event.target.value as ProjectCategory)}
               className={`${PROJECT_INPUT_CLASS} cursor-pointer`}
             >
-              {PROJECT_CATEGORIES.map((category) => (
+              {categories.map((category) => (
                 <option key={category} value={category}>
-                  {PROJECT_CATEGORY_LABELS[category]}
+                  {getProjectCategoryLabel(category)}
                 </option>
               ))}
             </select>

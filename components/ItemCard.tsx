@@ -115,11 +115,19 @@ function ItemCardBase({ item, wishlistMode }: ItemCardProps) {
           </div>
         )}
 
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
-          <span className="opacity-0 group-hover:opacity-100 bg-surface/90 text-ink text-xs font-bold px-3 py-1.5 rounded-full shadow-sm transition-opacity">
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            setSelectedItem(item);
+          }}
+          aria-label={`Ver detalles de ${item.name}`}
+          className="absolute inset-0 flex cursor-pointer items-center justify-center bg-black/0 transition-colors group-hover:bg-black/10 focus-visible:bg-black/10 focus-visible:outline-none"
+        >
+          <span className="translate-y-1 rounded-full bg-surface/90 px-3 py-1.5 text-xs font-bold text-ink opacity-0 shadow-sm transition-all group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
             Ver detalles
           </span>
-        </div>
+        </button>
 
         {item.bought && !wishlistMode && (
           <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-white/90 text-low text-[0.6rem] font-bold uppercase tracking-wider shadow-sm z-10">

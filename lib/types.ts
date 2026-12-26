@@ -538,13 +538,8 @@ export interface StudyCoursesData {
   sessions: StudySession[];
 }
 
-export type ProjectCategory =
-  | 'finanzas'
-  | 'salud'
-  | 'lectura'
-  | 'estudios'
-  | 'musica'
-  | 'otro';
+/** Las categorías base usan slugs; las personalizadas usan su nombre visible. */
+export type ProjectCategory = string;
 
 export type ProjectStatus = 'activa' | 'pausada' | 'completada';
 

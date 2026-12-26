@@ -1,4 +1,5 @@
 import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
+import { normalizeProjectCategoryName } from './projectCategories';
 import type {
   PersonalProject,
   ProjectCategory,
@@ -26,15 +27,6 @@ const LEGACY_STATUS_MAP: Record<string, ProjectStatus> = {
   completada: 'completada',
   completado: 'completada',
 };
-
-const VALID_CATEGORIES: ReadonlySet<ProjectCategory> = new Set([
-  'finanzas',
-  'salud',
-  'lectura',
-  'estudios',
-  'musica',
-  'otro',
-]);
 
 const VALID_PROGRESS_MODES: ReadonlySet<ProjectProgressMode> = new Set([
   'manual',
@@ -168,10 +160,7 @@ export function normalizeProject(raw: unknown): PersonalProject | null {
       : LEGACY_STATUS_MAP[rawStatus] ?? 'activa';
 
   const rawCategory = r.category ?? meta?.category;
-  const category: ProjectCategory =
-    typeof rawCategory === 'string' && VALID_CATEGORIES.has(rawCategory as ProjectCategory)
-      ? (rawCategory as ProjectCategory)
-      : 'otro';
+  const category: ProjectCategory = normalizeProjectCategoryName(rawCategory) || 'otro';
 
   const milestones = parseMilestones(r.milestones ?? r.checklist ?? r.checklistJson);
 

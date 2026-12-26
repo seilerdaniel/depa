@@ -11,7 +11,7 @@ export const PROJECT_INPUT_CLASS =
 export const PROJECT_LABEL_CLASS =
   'mb-1 block text-[0.68rem] font-bold uppercase tracking-wider text-muted';
 
-export const CATEGORY_STYLES: Record<ProjectCategory, string> = {
+export const CATEGORY_STYLES: Record<string, string> = {
   finanzas: 'border-accent/30 bg-accent/10 text-accent-ink',
   salud: 'border-low/30 bg-low/10 text-low',
   lectura: 'border-medium/30 bg-medium/10 text-medium',
@@ -19,6 +19,24 @@ export const CATEGORY_STYLES: Record<ProjectCategory, string> = {
   musica: 'border-danger/30 bg-danger/10 text-danger',
   otro: 'border-line bg-surface-2 text-muted',
 };
+
+const CUSTOM_CATEGORY_STYLES = [
+  'border-accent/30 bg-accent/10 text-accent-ink',
+  'border-low/30 bg-low/10 text-low',
+  'border-medium/30 bg-medium/10 text-medium',
+  'border-high/30 bg-high/10 text-high',
+  'border-danger/30 bg-danger/10 text-danger',
+] as const;
+
+export function getProjectCategoryStyle(category: string): string {
+  const known = CATEGORY_STYLES[category];
+  if (known) return known;
+  let hash = 0;
+  for (let index = 0; index < category.length; index += 1) {
+    hash = (hash * 31 + category.charCodeAt(index)) >>> 0;
+  }
+  return CUSTOM_CATEGORY_STYLES[hash % CUSTOM_CATEGORY_STYLES.length];
+}
 
 export const STATUS_STYLES: Record<ProjectStatus, string> = {
   activa: 'border-accent/30 bg-accent/10 text-accent-ink',

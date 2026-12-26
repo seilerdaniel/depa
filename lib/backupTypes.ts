@@ -90,6 +90,7 @@ export interface BackupExportData extends BackupModulesData {
   studyCourses: StudyCoursesData;
   studies: StudyItem[];
   personalProjects: PersonalProject[];
+  projectCategories: string[];
   version: number;
 }
 
@@ -104,4 +105,5 @@ export interface BackupImportData extends BackupModulesData {
   debts?: unknown[];
   studies?: unknown[];
   personalProjects?: unknown[];
+  projectCategories?: unknown[];
 }

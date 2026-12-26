@@ -420,11 +420,17 @@ export function TasksSection() {
             <button
               type="button"
               onClick={() => toggleTaskImportant(task.id)}
+              aria-label={
+                task.important
+                  ? `Quitar ${task.title} de importantes`
+                  : `Marcar ${task.title} como importante`
+              }
+              aria-pressed={task.important}
               title={task.important ? 'Quitar importante' : 'Marcar importante'}
               className={`grid h-8 w-8 cursor-pointer place-items-center rounded-xl border transition-colors ${
                 task.important
-                  ? 'border-medium/50 bg-medium-soft text-medium'
-                  : 'border-line bg-surface-2/60 text-muted hover:text-ink'
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                  : 'border-line bg-surface-2/60 text-muted hover:border-amber-500/40 hover:text-amber-600 dark:hover:text-amber-400'
               }`}
             >
               <Icon name="star" size={14} />
@@ -585,11 +591,17 @@ export function TasksSection() {
           <button
             type="button"
             onClick={() => setImportant((v) => !v)}
-            title="Marcar como importante"
+            aria-label={
+              important
+                ? 'Quitar importante de la nueva tarea'
+                : 'Marcar nueva tarea como importante'
+            }
+            aria-pressed={important}
+            title={important ? 'Quitar importante' : 'Marcar como importante'}
             className={`grid h-10 w-10 cursor-pointer place-items-center rounded-xl border transition-colors ${
               important
-                ? 'border-medium/50 bg-medium-soft text-medium'
-                : 'border-line bg-surface-2 text-muted hover:text-ink'
+                ? 'border-amber-500/60 bg-amber-500/20 text-amber-600 shadow-sm dark:text-amber-400'
+                : 'border-line bg-surface-2 text-muted hover:border-amber-500/40 hover:text-amber-600 dark:hover:text-amber-400'
             }`}
           >
             <Icon name="star" size={16} />

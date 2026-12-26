@@ -1,10 +1,8 @@
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
-import {
-  PROJECT_CATEGORY_LABELS,
-  PROJECT_STATUS_LABELS,
-} from '@/lib/config';
+import { PROJECT_STATUS_LABELS } from '@/lib/config';
+import { getProjectCategoryLabel } from '@/lib/projectCategories';
 import {
   computeProjectProgress,
   formatProjectMetric,
@@ -15,7 +13,7 @@ import { parsePrice } from '@/lib/utils';
 import type { PersonalProject, SavingsGoal } from '@/lib/types';
 import { useProjects, useToast } from '@/state/AppProvider';
 import { Icon } from '../Icon';
-import { CATEGORY_STYLES, STATUS_STYLES } from './projectUi';
+import { getProjectCategoryStyle, STATUS_STYLES } from './projectUi';
 
 export function ProjectCard({
   project,
@@ -90,11 +88,11 @@ export function ProjectCard({
           <h3 className="text-base font-bold leading-snug text-ink">{project.title}</h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span
-              className={`rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${
-                CATEGORY_STYLES[project.category]
-              }`}
+              className={`rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${getProjectCategoryStyle(
+                project.category,
+              )}`}
             >
-              {PROJECT_CATEGORY_LABELS[project.category]}
+              {getProjectCategoryLabel(project.category)}
             </span>
             <span
               className={`rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${

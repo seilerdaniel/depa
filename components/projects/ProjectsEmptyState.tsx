@@ -1,9 +1,9 @@
 'use client';
 
-import { PROJECT_CATEGORY_LABELS } from '@/lib/config';
+import { getProjectCategoryLabel } from '@/lib/projectCategories';
 import { Icon } from '../Icon';
 import {
-  CATEGORY_STYLES,
+  getProjectCategoryStyle,
   PROJECT_TEMPLATES,
   type ProjectTemplate,
 } from './projectUi';
@@ -11,9 +11,11 @@ import {
 export function ProjectsEmptyState({
   onCreate,
   onUseTemplate,
+  onManageCategories,
 }: {
   onCreate: () => void;
   onUseTemplate: (template: ProjectTemplate) => void;
+  onManageCategories: () => void;
 }) {
   return (
     <div className="space-y-5">
@@ -28,14 +30,24 @@ export function ProjectsEmptyState({
           Reuní objetivos financieros, salud, lectura, estudios y música en un solo
           lugar. Empezá con una plantilla rápida o creá una meta a medida.
         </p>
-        <button
-          type="button"
-          onClick={onCreate}
-          className="mt-5 inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-accent px-5 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110 active:scale-[0.99]"
-        >
-          <Icon name="plus" size={14} />
-          Crear meta personalizada
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onCreate}
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-accent px-5 text-xs font-bold text-accent-on shadow-sm transition-all hover:brightness-110 active:scale-[0.99]"
+          >
+            <Icon name="plus" size={14} />
+            Crear meta personalizada
+          </button>
+          <button
+            type="button"
+            onClick={onManageCategories}
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-bold text-ink transition-colors hover:border-line-strong hover:bg-surface-2"
+          >
+            <Icon name="settings" size={14} />
+            Administrar categorías
+          </button>
+        </div>
       </div>
 
       <section aria-labelledby="project-templates-title">
@@ -61,11 +73,11 @@ export function ProjectsEmptyState({
             >
               <span className="flex items-center justify-between gap-2">
                 <span
-                  className={`rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${
-                    CATEGORY_STYLES[template.category]
-                  }`}
+                  className={`rounded-full border px-2 py-0.5 text-[0.62rem] font-bold ${getProjectCategoryStyle(
+                    template.category,
+                  )}`}
                 >
-                  {PROJECT_CATEGORY_LABELS[template.category]}
+                  {getProjectCategoryLabel(template.category)}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[0.65rem] font-bold text-accent-ink opacity-80 transition-opacity group-hover:opacity-100">
                   <Icon name="plus" size={12} />

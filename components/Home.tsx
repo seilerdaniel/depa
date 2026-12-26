@@ -490,12 +490,7 @@ export function Home() {
         onOpenSavings={() => setView('finance')}
       />
 
-      <HomeFocusRow
-        onOpenExpense={openQuickExpense}
-        onOpenPurchase={openQuickPurchase}
-        onOpenAgenda={() => setView('agenda')}
-        onOpenNutrition={() => setView('nutrition')}
-      />
+      <HomeFocusRow />
 
       <HomeDailySummary
         dueTodayOrOverdueCount={summary.dueTodayOrOverdueCount}

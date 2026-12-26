@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useData, useFinance, useUI } from '@/state/AppProvider';
 import { PRIORITY_MAP } from '@/lib/config';
 import {
@@ -27,7 +27,7 @@ interface ItemModalContentProps {
 }
 
 function ItemModalContent({ item, onClose }: ItemModalContentProps) {
-  const { updateItem, toggleBought, removeItem } = useData();
+  const { updateItem, toggleBought, removeItem, setWishlist } = useData();
   const { accounts } = useFinance();
   const { setEditingItem, setBuyPromptItemId } = useUI();
 
@@ -581,6 +581,20 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
               <Icon name="edit" size={14} />
               <span>Editar</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setWishlist(item.id, !item.wishlist)}
+              aria-pressed={item.wishlist}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition-colors ${
+                item.wishlist
+                  ? 'border-accent/40 bg-accent-soft text-accent-ink'
+                  : 'border-line bg-surface text-muted hover:text-ink'
+              }`}
+            >
+              <Icon name="wishlist" size={14} />
+              <span>{item.wishlist ? 'Quitar de favoritos' : 'Guardar en favoritos'}</span>
+            </button>
           </div>
 
           <button
@@ -603,25 +617,18 @@ function ItemModalContent({ item, onClose }: ItemModalContentProps) {
 
 export function ItemModal() {
   const { items } = useData();
-  const ui = useUI() as ReturnType<typeof useUI> & {
-    detailItemId?: string | null;
-    setDetailItemId?: (id: string | null) => void;
-    openItemId?: string | null;
-    setOpenItemId?: (id: string | null) => void;
-  };
+  const { selectedItem, setSelectedItem } = useUI();
 
-  const activeId = ui.detailItemId ?? ui.openItemId ?? null;
-  const closeModal = () => {
-    ui.setDetailItemId?.(null);
-    ui.setOpenItemId?.(null);
-  };
+  const closeModal = useCallback(() => {
+    setSelectedItem(null);
+  }, [setSelectedItem]);
 
   const item = useMemo(
-    () => (activeId ? items.find((i) => i.id === activeId) ?? null : null),
-    [items, activeId],
+    () => (selectedItem ? items.find((entry) => entry.id === selectedItem.id) ?? null : null),
+    [items, selectedItem],
   );
 
-  if (!activeId || !item) return null;
+  if (!selectedItem || !item) return null;
 
   return <ItemModalContent key={item.id} item={item} onClose={closeModal} />;
 }
