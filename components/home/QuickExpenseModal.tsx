@@ -2,6 +2,7 @@
 
 import type { FormEvent } from 'react';
 import type { Account } from '@/lib/types';
+import { sortAccountsByFavorite } from '@/lib/utils';
 import { Icon } from '../Icon';
 
 export function QuickExpenseModal({
@@ -84,7 +85,7 @@ export function QuickExpenseModal({
                 onChange={(e) => onAccountIdChange(e.target.value)}
                 className="w-full rounded-xl border border-line bg-surface-2/50 px-3.5 py-2 text-sm font-semibold text-ink outline-none focus:border-accent"
               >
-                {accounts.map((acc) => (
+                {sortAccountsByFavorite(accounts).map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name}
                   </option>

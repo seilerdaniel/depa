@@ -7,6 +7,7 @@ import {
   money,
   moneyWithCurrency,
   parsePrice,
+  sortAccountsByFavorite,
   toArs,
   RECURRING_CATEGORIES,
 } from '@/lib/utils';
@@ -272,7 +273,7 @@ export function RecurringExpensesSection() {
 
     setPayingId(expense.id);
     setPayAmount(expense.amount > 0 ? String(expense.amount) : '');
-    setPayAccountId(expense.accountId ?? accounts[0]?.id ?? '');
+    setPayAccountId(expense.accountId ?? sortAccountsByFavorite(accounts)[0]?.id ?? '');
     setPayError('');
     setConfirmDeleteId(null);
   };
@@ -530,7 +531,7 @@ export function RecurringExpensesSection() {
                 className={INPUT_CLASS}
               >
                 <option value="">Sin cuenta (sólo recordatorio)</option>
-                {accounts.map((account) => (
+                {sortAccountsByFavorite(accounts).map((account) => (
                   <option key={account.id} value={account.id}>
                     {account.name} ·{' '}
                     {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}
@@ -691,7 +692,7 @@ export function RecurringExpensesSection() {
                         className="w-full min-h-[38px] px-2.5 rounded-lg border border-line-strong bg-surface text-sm text-ink focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/20"
                       >
                         <option value="">Sin cuenta (sólo recordatorio)</option>
-                        {accounts.map((option) => (
+                        {sortAccountsByFavorite(accounts).map((option) => (
                           <option key={option.id} value={option.id}>
                             {option.name} ·{' '}
                             {moneyWithCurrency(option.balance, option.currency ?? 'ARS')}

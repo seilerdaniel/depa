@@ -78,7 +78,7 @@ type Action =
   | { type: 'set-prefs'; patch: Partial<Prefs> }
   | { type: 'add-category'; name: string }
   | { type: 'update-category'; oldName: string; newName: string }
-  | { type: 'delete-category'; name: string }
+  | { type: 'delete-category'; name: string; reassignTo?: string }
   | { type: 'set-view'; view: View }
   | { type: 'set-editing'; item: Item | null }
   | { type: 'set-selected'; item: Item | null }
@@ -86,6 +86,7 @@ type Action =
   | { type: 'reorder-items'; items: Item[] }
   | { type: 'add-account'; account: Account }
   | { type: 'update-account'; account: Account }
+  | { type: 'toggle-account-favorite'; id: string }
   | { type: 'delete-account'; id: string }
   | { type: 'add-transaction'; transaction: Transaction }
   | { type: 'add-transactions-batch'; transactions: Transaction[] }
@@ -246,12 +247,19 @@ const reducer = (s: AppState, a: Action): AppState => {
         categories: s.categories.map((c) => (c === a.oldName ? a.newName : c)),
         items: s.items.map((i) => (i.category === a.oldName ? { ...i, category: a.newName } : i)),
       };
-    case 'delete-category':
+    case 'delete-category': {
+      const reassignTo = a.reassignTo ?? 'Otros';
+      const moved = s.items.some((i) => i.category === a.name);
+      const categories = s.categories.filter((c) => c !== a.name);
+      if (moved && !categories.includes(reassignTo)) categories.push(reassignTo);
       return {
         ...s,
-        categories: s.categories.filter((c) => c !== a.name),
-        items: s.items.map((i) => (i.category === a.name ? { ...i, category: 'Otros' } : i)),
+        categories,
+        items: s.items.map((i) =>
+          i.category === a.name ? { ...i, category: reassignTo } : i,
+        ),
       };
+    }
     case 'set-view':
       return { ...s, view: a.view };
     case 'set-editing':
@@ -270,6 +278,13 @@ const reducer = (s: AppState, a: Action): AppState => {
       return {
         ...s,
         accounts: s.accounts.map((acc) => (acc.id === a.account.id ? a.account : acc)),
+      };
+    case 'toggle-account-favorite':
+      return {
+        ...s,
+        accounts: s.accounts.map((acc) =>
+          acc.id === a.id ? { ...acc, favorite: !acc.favorite } : acc,
+        ),
       };
     case 'delete-account': {
       const affected = s.transactions.filter(

@@ -293,13 +293,84 @@ export function saveCategories(categories: string[]): Promise<SqliteSaveResult> 
   return enqueueSqliteSave(() => writeCategoriesDirect(categories));
 }
 
+const ACCOUNT_FAVORITES_PREF_KEY = 'account_favorites';
+
+function parseFavoriteIds(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadAccountFavoriteIds(
+  db: Awaited<ReturnType<typeof getDb>>,
+): Promise<string[]> {
+  try {
+    const rows = await withSqliteRetry(() =>
+      db.select<{ value: string }[]>(
+        'SELECT value FROM app_prefs WHERE key = $1',
+        [ACCOUNT_FAVORITES_PREF_KEY],
+      ),
+    );
+    if (rows[0]?.value) return parseFavoriteIds(rows[0].value);
+  } catch {
+    // Probar el respaldo en localStorage.
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      return parseFavoriteIds(window.localStorage.getItem(STORAGE_KEYS.ACCOUNT_FAVORITES));
+    }
+  } catch {
+    // Sin localStorage disponible.
+  }
+  return [];
+}
+
+async function writeAccountFavoriteIds(
+  db: Awaited<ReturnType<typeof getDb>>,
+  accounts: Account[],
+) {
+  const serialized = JSON.stringify(
+    accounts.filter((account) => account.favorite === true).map((account) => account.id),
+  );
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(STORAGE_KEYS.ACCOUNT_FAVORITES, serialized);
+    }
+  } catch {
+    // Sin localStorage disponible.
+  }
+  try {
+    await db.execute(
+      'INSERT INTO app_prefs (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+      [ACCOUNT_FAVORITES_PREF_KEY, serialized],
+    );
+  } catch (e) {
+    console.warn('Error guardando favoritos de cuentas en SQLite', e);
+  }
+}
+
 export async function loadAccounts(): Promise<Account[]> {
   try {
     const db = await getDb();
-    const rows = await withSqliteRetry(() =>
-      db.select<Record<string, unknown>[]>('SELECT * FROM accounts'),
-    );
-    return rows.map(normalizeAccount).filter((a): a is Account => a !== null);
+    const [rows, favoriteIds] = await Promise.all([
+      withSqliteRetry(() => db.select<Record<string, unknown>[]>('SELECT * FROM accounts')),
+      loadAccountFavoriteIds(db),
+    ]);
+    const favorites = new Set(favoriteIds);
+    return rows
+      .map(normalizeAccount)
+      .filter((a): a is Account => a !== null)
+      .map((account) =>
+        favorites.has(account.id) && !account.favorite
+          ? { ...account, favorite: true }
+          : account,
+      );
   } catch {
     return [];
   }
@@ -333,6 +404,7 @@ async function writeAccountsDirect(accounts: Account[]) {
   }
 
   await deleteRemovedRows(db, 'accounts', 'id', accounts.map((a) => a.id));
+  await writeAccountFavoriteIds(db, accounts);
 }
 
 export function saveAccounts(accounts: Account[]): Promise<SqliteSaveResult> {

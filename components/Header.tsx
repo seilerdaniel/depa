@@ -46,7 +46,7 @@ export function Header() {
 
   return (
     <header className="pt-7 pb-3">
-      <div className="mx-auto w-[min(1180px,100%-32px)]">
+      <div className="mx-auto w-[min(1520px,100%-32px)]">
         <div className="flex items-center justify-between gap-4">
           <h1 className="min-w-0">
             <button

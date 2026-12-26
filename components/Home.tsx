@@ -21,7 +21,7 @@ import {
   CALENDAR_EVENTS_CHANGE_EVENT,
   loadCalendarEvents,
 } from '@/lib/calendarAgenda';
-import { parsePrice, readLastBackupAt } from '@/lib/utils';
+import { parsePrice, readLastBackupAt, sortAccountsByFavorite } from '@/lib/utils';
 import type {
   Account,
   CalendarEventItem,
@@ -84,6 +84,7 @@ export function Home() {
   const workoutState = useWorkout();
 
   const accounts = useSafeList<Account>(finance?.accounts);
+  const orderedAccounts = useMemo(() => sortAccountsByFavorite(accounts), [accounts]);
   const transactions = useSafeList<Transaction>(finance?.transactions);
   const savingsGoals = useSafeList<SavingsGoal>(finance?.savingsGoals);
   const addTransaction =
@@ -182,13 +183,13 @@ export function Home() {
 
   const openQuickExpense = useCallback(() => {
     const defaultAccount =
-      accounts.find((a) => a?.type !== 'tarjeta')?.id ?? accounts[0]?.id ?? '';
+      orderedAccounts.find((a) => a?.type !== 'tarjeta')?.id ?? orderedAccounts[0]?.id ?? '';
     setExpenseAmount('');
     setExpenseAccountId(defaultAccount);
     setExpenseCategory(categories[0] ?? 'General');
     setExpenseNote('');
     setQuickModal('expense');
-  }, [accounts, categories]);
+  }, [orderedAccounts, categories]);
 
   const openQuickPurchase = useCallback(() => {
     const firstCat =
@@ -230,9 +231,9 @@ export function Home() {
     }
 
     const account =
-      accounts.find((a) => a?.id === expenseAccountId) ??
-      accounts.find((a) => a?.type !== 'tarjeta') ??
-      accounts[0];
+      orderedAccounts.find((a) => a?.id === expenseAccountId) ??
+      orderedAccounts.find((a) => a?.type !== 'tarjeta') ??
+      orderedAccounts[0];
     if (!account) return;
 
     const displayCurrency = prefs.currency ?? 'ARS';
@@ -478,7 +479,7 @@ export function Home() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-1 pt-6 pb-12">
+    <div className="mx-auto w-full px-1 pt-6 pb-12">
       <HomeHeader greeting={greeting} userName={prefs.userName} />
 
       {summary.alerts.length > 0 && <HomeAlertsRadar alerts={summary.alerts} />}
@@ -525,7 +526,7 @@ export function Home() {
 
       {quickModal === 'expense' && (
         <QuickExpenseModal
-          accounts={accounts}
+          accounts={orderedAccounts}
           categories={categories}
           amount={expenseAmount}
           accountId={expenseAccountId}

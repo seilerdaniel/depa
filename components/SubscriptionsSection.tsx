@@ -7,6 +7,7 @@ import {
   currentMonthKey,
   moneyWithCurrency,
   parsePrice,
+  sortAccountsByFavorite,
   toArs,
 } from '@/lib/utils';
 import {
@@ -159,7 +160,7 @@ export function SubscriptionsSection() {
       setCurrency('ARS');
       setAmount('');
       setTaxPercent(0);
-      setAccountId(accounts[0]?.id ?? '');
+      setAccountId(sortAccountsByFavorite(accounts)[0]?.id ?? '');
       setDueDay('10');
       setActive(true);
       setNotes('');
@@ -384,7 +385,7 @@ export function SubscriptionsSection() {
           >
             <option value="all">Todas las billeteras/tarjetas</option>
             <option value="none">Sin cuenta asignada</option>
-            {accounts.map((acc) => (
+            {sortAccountsByFavorite(accounts).map((acc) => (
               <option key={acc.id} value={acc.id}>
                 {acc.name}
               </option>
@@ -985,7 +986,7 @@ export function SubscriptionsSection() {
                   className={`${INPUT_CLASS} cursor-pointer`}
                 >
                   <option value="">Sin asignar</option>
-                  {accounts.map((acc) => (
+                  {sortAccountsByFavorite(accounts).map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.name} ({acc.currency ?? 'ARS'})
                     </option>

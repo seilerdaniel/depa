@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, type FormEvent } from 'react';
-import { convertCurrency, moneyWithCurrency, parsePrice } from '@/lib/utils';
+import { convertCurrency, moneyWithCurrency, parsePrice, sortAccountsByFavorite } from '@/lib/utils';
 import type { Account, SavingsGoal } from '@/lib/types';
 import { Icon } from '../Icon';
 
@@ -202,7 +202,7 @@ export function SavingsGoalContributionModal({
               className={`${INPUT_CLASS} cursor-pointer appearance-none disabled:cursor-not-allowed disabled:opacity-50`}
             >
               <option value="">Sin vincular · solo actualizar la meta</option>
-              {accounts.map((account) => (
+              {sortAccountsByFavorite(accounts).map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.name} · {account.currency ?? 'ARS'} ·{' '}
                   {moneyWithCurrency(account.balance, account.currency ?? 'ARS')}

@@ -10,6 +10,7 @@ interface AccountCardProps {
   statement?: CreditCardStatement;
   usdRate?: number | null;
   isConfirmingDelete: boolean;
+  onToggleFavorite: () => void;
   onEdit: () => void;
   onRequestDelete: () => void;
   onCancelDelete: () => void;
@@ -24,6 +25,7 @@ export function AccountCard({
   statement,
   usdRate,
   isConfirmingDelete,
+  onToggleFavorite,
   onEdit,
   onRequestDelete,
   onCancelDelete,
@@ -60,6 +62,25 @@ export function AccountCard({
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            aria-pressed={account.favorite === true}
+            aria-label={
+              account.favorite
+                ? `Quitar ${account.name} de favoritos`
+                : `Marcar ${account.name} como favorita`
+            }
+            title={account.favorite ? 'Quitar de favoritos' : 'Marcar como favorita'}
+            className={`rounded-lg p-1.5 transition-colors ${
+              account.favorite
+                ? 'text-medium hover:bg-medium-soft/60'
+                : 'text-muted hover:bg-surface hover:text-ink'
+            }`}
+          >
+            <Icon name="star" size={14} />
+          </button>
+
           <button
             type="button"
             onClick={onEdit}

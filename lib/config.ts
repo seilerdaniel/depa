@@ -44,6 +44,7 @@ export const STORAGE_KEYS = {
   PREFS: 'depa.prefs.v1',
   THEME: 'depa.theme',
   LAST_BACKUP_AT: 'depa.lastBackupAt',
+  ACCOUNT_FAVORITES: 'depa.accountFavorites.v1',
 } as const;
 
 export const PRIORITY: Record<Priority, { label: string; rank: number }> = {
@@ -582,3 +583,10 @@ export const DEFAULT_CATEGORIES: readonly string[] = [
   'Baño',
   'General',
 ];
+
+export const BASE_ITEM_CATEGORIES: ReadonlySet<string> = new Set([
+  ...DEFAULT_CATEGORIES,
+  'Otros',
+]);
+
+export const isBaseItemCategory = (name: string) => BASE_ITEM_CATEGORIES.has(name);

@@ -115,7 +115,7 @@ export function Dashboard() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl animate-in fade-in duration-500">
+    <div className="mx-auto w-full animate-in fade-in duration-500">
       <header className="mb-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">Dashboard</h1>
         <p className="mt-1 text-sm text-muted">

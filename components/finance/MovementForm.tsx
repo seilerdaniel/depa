@@ -2,7 +2,7 @@
 
 import { DEFAULT_USD_RATE } from '@/lib/config';
 import type { Account, TransactionType } from '@/lib/types';
-import { money, moneyWithCurrency } from '@/lib/utils';
+import { money, moneyWithCurrency, sortAccountsByFavorite } from '@/lib/utils';
 import { Icon } from '../Icon';
 import { INPUT_CLASS, LABEL_CLASS, TX_LABEL } from './financeUi';
 import type { MovementFormController } from './useMovementForm';
@@ -108,7 +108,7 @@ export function MovementForm({ controller, accounts, usdRate }: MovementFormProp
             onChange={(e) => changeAccount(e.target.value)}
             className={`${INPUT_CLASS} appearance-none cursor-pointer`}
           >
-            {accounts.map((a) => (
+            {sortAccountsByFavorite(accounts).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name} · {moneyWithCurrency(a.balance, a.currency ?? 'ARS')}
               </option>
@@ -127,7 +127,7 @@ export function MovementForm({ controller, accounts, usdRate }: MovementFormProp
               className={`${INPUT_CLASS} appearance-none cursor-pointer`}
             >
               <option value="">Elegí una cuenta</option>
-              {accounts
+              {sortAccountsByFavorite(accounts)
                 .filter((a) => a.id !== effectiveTxAccountId)
                 .map((a) => (
                   <option key={a.id} value={a.id}>

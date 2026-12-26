@@ -244,6 +244,7 @@ export interface Account {
   color?: string;
   closingDay?: number | null;
   dueDay?: number | null;
+  favorite?: boolean;
   createdAt: number;
 }
 
@@ -389,6 +390,13 @@ export interface ItemFieldVisibility {
   orderNumber: boolean;
   notes: boolean;
   photo: boolean;
+}
+
+export interface CategoryMutationResult {
+  ok: boolean;
+  error?: string;
+  category?: string;
+  movedItems?: number;
 }
 
 export interface Prefs {

@@ -423,7 +423,7 @@ function Shell() {
       <Header />
 
       <main
-        className="mx-auto w-[min(1180px,100%-32px)] flex-1 py-4 pb-10 outline-none focus:outline-none"
+        className="mx-auto w-[min(1520px,100%-32px)] flex-1 py-4 pb-10 outline-none focus:outline-none"
         id="contenido"
         tabIndex={-1}
         style={{ outline: 'none' }}

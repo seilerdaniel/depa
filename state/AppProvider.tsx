@@ -38,6 +38,7 @@ import {
   DEFAULT_PREFS,
   CATEGORY_MAX_LENGTH,
   STORAGE_KEYS,
+  isBaseItemCategory,
 } from '@/lib/config';
 import {
   createId,
@@ -91,6 +92,7 @@ import type {
   Account,
   CalendarEventItem,
   CalendarOverlaySettings,
+  CategoryMutationResult,
   Currency,
   Debt,
   DebtItem,
@@ -256,9 +258,9 @@ export interface DataValue {
   toggleBought: (id: string, bought: boolean, accountId?: string | null) => void;
   setWishlist: (id: string, wishlist: boolean) => boolean;
   reorderItems: (activeId: string, overId: string) => void;
-  addCategory: (name: string) => boolean;
-  updateCategory: (oldName: string, newName: string) => boolean;
-  deleteCategory: (name: string) => void;
+  addCategory: (name: string) => CategoryMutationResult;
+  updateCategory: (oldName: string, newName: string) => CategoryMutationResult;
+  deleteCategory: (name: string, reassignTo?: string) => CategoryMutationResult;
   exportData: () => void;
   importData: (file: File) => void;
   triggerManualLocalBackup: () => Promise<boolean>;
@@ -286,6 +288,7 @@ export interface FinanceValue {
   debts: Debt[];
   addAccount: (draft: Omit<Account, 'id' | 'createdAt'>) => boolean;
   updateAccount: (account: Account) => boolean;
+  toggleAccountFavorite: (id: string) => void;
   deleteAccount: (id: string) => void;
   addTransaction: (draft: Omit<Transaction, 'id'>, source?: TransactionSource) => boolean;
   addTransactionsBatch: (
@@ -2857,39 +2860,81 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const addCategory = useCallback<DataValue['addCategory']>(
     (name) => {
       const trimmed = normalizeLabel(name, CATEGORY_MAX_LENGTH);
-      if (!trimmed) return false;
-      if (stateRef.current.categories.some((c) => sameText(c, trimmed))) return false;
+      if (!trimmed) return { ok: false, error: 'Escribí un nombre para la categoría.' };
+      if (stateRef.current.categories.some((c) => sameText(c, trimmed))) {
+        return { ok: false, error: 'Ya existe una categoría con ese nombre.' };
+      }
 
       dispatch({ type: 'add-category', name: trimmed });
       showToast(`Categoría "${trimmed}" creada`);
-      return true;
+      return { ok: true, category: trimmed };
     },
     [showToast],
   );
 
   const updateCategory = useCallback<DataValue['updateCategory']>(
     (oldName, newName) => {
+      const categories = stateRef.current.categories;
+      if (!categories.includes(oldName)) {
+        return { ok: false, error: 'La categoría ya no existe.' };
+      }
+      if (isBaseItemCategory(oldName)) {
+        return { ok: false, error: 'Las categorías base no se pueden editar.' };
+      }
       const trimmed = normalizeLabel(newName, CATEGORY_MAX_LENGTH);
-      if (!trimmed || trimmed === oldName) return false;
-      if (
-        stateRef.current.categories.some(
-          (c) => c.toLocaleLowerCase('es') === trimmed.toLocaleLowerCase('es'),
-        )
-      ) {
-        return false;
+      if (!trimmed) return { ok: false, error: 'Escribí un nombre para la categoría.' };
+      if (trimmed === oldName) return { ok: true, category: oldName };
+      if (categories.some((c) => c !== oldName && sameText(c, trimmed))) {
+        return { ok: false, error: 'Ya existe una categoría con ese nombre.' };
       }
 
       dispatch({ type: 'update-category', oldName, newName: trimmed });
-      showToast('Categoría actualizada');
-      return true;
+      showToast(`Categoría "${oldName}" actualizada a "${trimmed}"`);
+      return { ok: true, category: trimmed };
     },
     [showToast],
   );
 
   const deleteCategory = useCallback<DataValue['deleteCategory']>(
-    (name) => {
-      dispatch({ type: 'delete-category', name });
-      showToast(`Categoría "${name}" eliminada. Sus artículos se movieron a "Otros".`);
+    (name, reassignTo) => {
+      const current = stateRef.current;
+      if (!current.categories.includes(name)) {
+        return { ok: false, error: 'La categoría ya no existe.' };
+      }
+      if (isBaseItemCategory(name)) {
+        return { ok: false, error: 'Las categorías base no se pueden eliminar.' };
+      }
+
+      const affected = current.items.filter((item) => item.category === name).length;
+      let target: string | undefined;
+      if (affected > 0) {
+        if (!reassignTo) {
+          return {
+            ok: false,
+            error: 'Elegí una categoría existente para reasignar los artículos.',
+          };
+        }
+        if (
+          reassignTo === name ||
+          (reassignTo !== 'Otros' && !current.categories.includes(reassignTo))
+        ) {
+          return {
+            ok: false,
+            error: 'Elegí una categoría existente distinta para reasignar los artículos.',
+          };
+        }
+        target = reassignTo;
+      }
+
+      dispatch({ type: 'delete-category', name, reassignTo: target });
+      showToast(
+        target && affected > 0
+          ? `Categoría "${name}" eliminada. ${affected} ${
+              affected === 1 ? 'artículo reasignado' : 'artículos reasignados'
+            } a "${target}".`
+          : `Categoría "${name}" eliminada.`,
+      );
+      return { ok: true, category: target, movedItems: affected };
     },
     [showToast],
   );
@@ -2944,6 +2989,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         color: normalizeLabel(draft.color, 20) || 'accent',
         closingDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.closingDay) : null,
         dueDay: draft.type === 'tarjeta' ? normalizeBillingDay(draft.dueDay) : null,
+        favorite: draft.favorite === true,
         createdAt: Date.now(),
       };
 
@@ -2992,6 +3038,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return true;
     },
     [showToast],
+  );
+
+  const toggleAccountFavorite = useCallback<FinanceValue['toggleAccountFavorite']>(
+    (id) => {
+      const account = stateRef.current.accounts.find((a) => a.id === id);
+      if (!account) return;
+      const nextFavorite = !account.favorite;
+      dispatch({ type: 'toggle-account-favorite', id });
+      announce(
+        nextFavorite
+          ? `Cuenta ${account.name} marcada como favorita`
+          : `Cuenta ${account.name} quitada de favoritos`,
+      );
+    },
+    [announce],
   );
 
   const deleteAccount = useCallback<FinanceValue['deleteAccount']>(
@@ -3731,6 +3792,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       debts: state.debts,
       addAccount,
       updateAccount,
+      toggleAccountFavorite,
       deleteAccount,
       addTransaction,
       updateTransaction,
@@ -3757,6 +3819,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       state.debts,
       addAccount,
       updateAccount,
+      toggleAccountFavorite,
       deleteAccount,
       addTransaction,
       updateTransaction,

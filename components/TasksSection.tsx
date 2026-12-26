@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useFinance, useTasks, useToast } from '@/state/AppProvider';
-import { money, parsePrice, roundMoney } from '@/lib/utils';
+import { money, parsePrice, roundMoney, sortAccountsByFavorite } from '@/lib/utils';
 import type { TaskDueGroup, TaskItem } from '@/lib/types';
 import { Icon } from './Icon';
 
@@ -93,7 +93,9 @@ export function TasksSection() {
   // Vincular gasto de trámite/tarea en Mis Finanzas
   const [expenseTask, setExpenseTask] = useState<TaskItem | null>(null);
   const [expenseAmount, setExpenseAmount] = useState('');
-  const [expenseAccountId, setExpenseAccountId] = useState<string>(() => accounts[0]?.id ?? '');
+  const [expenseAccountId, setExpenseAccountId] = useState<string>(
+    () => sortAccountsByFavorite(accounts)[0]?.id ?? '',
+  );
   const [expenseCategory, setExpenseCategory] = useState('Trámites');
 
   const stats = useMemo(() => {
@@ -1015,7 +1017,7 @@ export function TasksSection() {
                 onChange={(e) => setExpenseAccountId(e.target.value)}
                 className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink outline-none focus:border-accent"
               >
-                {accounts.map((acc) => (
+                {sortAccountsByFavorite(accounts).map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name} ({acc.currency ?? 'ARS'})
                   </option>

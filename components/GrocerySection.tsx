@@ -13,7 +13,7 @@ import {
   getNormalizedUnitPrice,
 } from '@/lib/pantry';
 import { DEFAULT_USD_RATE } from '@/lib/config';
-import { money, moneyWithCurrency, parsePrice, roundMoney } from '@/lib/utils';
+import { money, moneyWithCurrency, parsePrice, roundMoney, sortAccountsByFavorite } from '@/lib/utils';
 import type {
   GroceryAisle,
   GroceryUnit,
@@ -172,7 +172,9 @@ export function GrocerySection() {
   // Modal de cierre de ticket
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [storeName, setStoreName] = useState('');
-  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => accounts[0]?.id ?? '');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(
+    () => sortAccountsByFavorite(accounts)[0]?.id ?? '',
+  );
   const [extraDiscountInput, setExtraDiscountInput] = useState('');
   const [receiptNotes, setReceiptNotes] = useState('');
 
@@ -417,7 +419,7 @@ export function GrocerySection() {
       return;
     }
     if (!selectedAccountId && accounts.length > 0) {
-      setSelectedAccountId(accounts[0].id);
+      setSelectedAccountId(sortAccountsByFavorite(accounts)[0].id);
     }
     setCheckoutOpen(true);
   };
@@ -1615,7 +1617,7 @@ export function GrocerySection() {
                 className="w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm text-ink outline-none focus:border-accent"
               >
                 <option value="">No registrar movimiento en Finanzas</option>
-                {accounts.map((acc) => (
+                {sortAccountsByFavorite(accounts).map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name} ({acc.currency ?? 'ARS'})
                   </option>

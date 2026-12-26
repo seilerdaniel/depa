@@ -66,8 +66,9 @@ export function QuickCategoryAdd({
       return;
     }
 
-    if (!addCategory(name)) {
-      setError('No se pudo crear la categoría.');
+    const result = addCategory(name);
+    if (!result.ok) {
+      setError(result.error ?? 'No se pudo crear la categoría.');
       return;
     }
 

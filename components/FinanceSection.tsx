@@ -8,6 +8,7 @@ import {
   parsePrice,
   toArs,
   normalizeLabel,
+  sortAccountsByFavorite,
 } from '@/lib/utils';
 import { ACCOUNT_SORT_OPTIONS } from '@/lib/config';
 import type { Account, AccountSortMode, AccountType, Currency } from '@/lib/types';
@@ -34,6 +35,7 @@ export function FinanceSection() {
     transactions,
     addAccount,
     updateAccount,
+    toggleAccountFavorite,
     deleteAccount,
     addTransaction,
     deleteTransaction,
@@ -78,7 +80,7 @@ export function FinanceSection() {
     else if (prefs.accountSort === 'name') filtered.sort((a, b) => a.name.localeCompare(b.name));
     else if (prefs.accountSort === 'type') filtered.sort((a, b) => a.type.localeCompare(b.type));
 
-    return filtered;
+    return sortAccountsByFavorite(filtered);
   }, [accounts, prefs.accountSort, accountSearch, currencyFilter, typeFilter, balanceFilter]);
 
   const totalConsolidatedArs = useMemo(
@@ -216,10 +218,12 @@ export function FinanceSection() {
     ? cardStatements.get(statementCard.id) ?? null
     : null;
   const statementSources = statementCard
-    ? accounts.filter(
-        (account) =>
-          account.id !== statementCard.id &&
-          (account.currency ?? 'ARS') === (statementCard.currency ?? 'ARS'),
+    ? sortAccountsByFavorite(
+        accounts.filter(
+          (account) =>
+            account.id !== statementCard.id &&
+            (account.currency ?? 'ARS') === (statementCard.currency ?? 'ARS'),
+        ),
       )
     : [];
 
@@ -408,7 +412,7 @@ export function FinanceSection() {
               )}
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {filteredAndSortedAccounts.map((account) => (
                 <AccountCard
                   key={account.id}
@@ -416,6 +420,7 @@ export function FinanceSection() {
                   statement={cardStatements.get(account.id)}
                   usdRate={prefs.usdRate}
                   isConfirmingDelete={confirmDeleteAccountId === account.id}
+                  onToggleFavorite={() => toggleAccountFavorite(account.id)}
                   onEdit={() => openAccountForm(account)}
                   onRequestDelete={() => setConfirmDeleteAccountId(account.id)}
                   onCancelDelete={() => setConfirmDeleteAccountId(null)}

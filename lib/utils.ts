@@ -512,8 +512,16 @@ export function normalizeAccount(raw: unknown): Account | null {
     color: normalizeLabel(r.color, 20) || 'accent',
     closingDay: isCard ? normalizeBillingDay(r.closingDay) : null,
     dueDay: isCard ? normalizeBillingDay(r.dueDay) : null,
+    favorite: r.favorite === true,
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
   };
+}
+
+/** Mantiene las cuentas favoritas primero sin alterar el orden relativo. */
+export function sortAccountsByFavorite(accounts: readonly Account[]): Account[] {
+  return [...accounts].sort(
+    (a, b) => Number(b.favorite === true) - Number(a.favorite === true),
+  );
 }
 
 const FX_NOTES_PATTERN = /^\[fx:dest=([0-9]+(?:\.[0-9]+)?);rate=([0-9]+(?:\.[0-9]+)?)\]\s?/;

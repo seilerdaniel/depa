@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
-  useData, useFinance, usePrefs, useToast, useUI, type Theme,
+  useData, usePrefs, useToast, useUI, type Theme,
 } from '@/state/AppProvider';
 import {
   CARD_COLOR_OPTIONS, CARD_SURFACE_OPTIONS, DEFAULT_ITEM_FIELDS, DEFAULT_PREFS,
   HOME_ICON_NAMES, HOME_LAYOUT_OPTIONS, HOME_MODULES, ITEM_FIELD_OPTIONS,
   START_VIEW_OPTIONS, createDefaultHomeCards,
 } from '@/lib/config';
-import { money, parsePrice, readLastBackupAt, writeLastBackupAt } from '@/lib/utils';
+import { parsePrice, readLastBackupAt, writeLastBackupAt } from '@/lib/utils';
 import { isTauri } from '@/lib/nativeImages';
 import {
   checkForUpdates,
@@ -125,13 +125,12 @@ function resolveCardConfig(
 
 export function SettingsModal() {
   const {
-    items, categories, exportData, importData,
+    exportData, importData,
     triggerManualLocalBackup, restoreLocalBackup,
   } = useData();
-  const { accounts, transactions, savingsGoals } = useFinance();
   const { prefs, setPrefs } = usePrefs();
   const {
-    isSettingsOpen, setSettingsOpen, theme, setTheme, setCategoryManagerOpen,
+    isSettingsOpen, setSettingsOpen, theme, setTheme,
   } = useUI();
   const { showToast } = useToast();
 
@@ -141,9 +140,8 @@ export function SettingsModal() {
   const [confirmResetHome, setConfirmResetHome] = useState(false);
 
   const [userNameDraft, setUserNameDraft] = useState<string | null>(null);
-  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [usdRateDraft, setUsdRateDraft] = useState<string | null>(null);
-  const [savedField, setSavedField] = useState<'name' | 'usd' | 'budget' | null>(null);
+  const [savedField, setSavedField] = useState<'name' | 'usd' | null>(null);
   const [lastBackup, setLastBackup] = useState<number | null>(() => readLastBackupAt());
 
   const [inTauri] = useState<boolean>(() => isTauri());
@@ -171,10 +169,9 @@ export function SettingsModal() {
   const fieldsPanelId = useId();
 
   const userNameValue = userNameDraft ?? (prefs.userName ?? '');
-  const budgetValue = budgetDraft ?? (prefs.budget ? String(prefs.budget) : '');
   const usdRateValue = usdRateDraft ?? (prefs.usdRate ? String(prefs.usdRate) : '');
 
-  const flashSaved = (field: 'name' | 'usd' | 'budget') => {
+  const flashSaved = (field: 'name' | 'usd') => {
     setSavedField(field);
     if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
     savedTimerRef.current = window.setTimeout(() => {
@@ -303,29 +300,6 @@ export function SettingsModal() {
     }
   };
 
-  const commitBudget = () => {
-    const trimmed = budgetValue.trim();
-    if (!trimmed) {
-      setBudgetDraft(null);
-      if (prefs.budget !== null) {
-        setPrefs({ budget: null });
-        flashSaved('budget');
-      }
-      return;
-    }
-    const parsed = parsePrice(trimmed);
-    if (Number.isNaN(parsed) || parsed <= 0) {
-      setBudgetDraft(null);
-      showToast('Ingresá un monto válido mayor a 0');
-      return;
-    }
-    setBudgetDraft(null);
-    if (parsed !== prefs.budget) {
-      setPrefs({ budget: parsed });
-      flashSaved('budget');
-    }
-  };
-
   const commitUsdRate = () => {
     const parsed = parsePrice(usdRateValue.trim());
     if (Number.isNaN(parsed) || parsed <= 0) {
@@ -351,12 +325,6 @@ export function SettingsModal() {
     importData(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setSettingsOpen(false);
-  };
-
-  const openCategories = () => {
-    skipFocusRestoreRef.current = true;
-    setSettingsOpen(false);
-    setCategoryManagerOpen(true);
   };
 
   const handleManualBackup = async () => {
@@ -442,7 +410,7 @@ export function SettingsModal() {
                 Configuración
               </h2>
               <p className="mt-0.5 text-xs text-muted">
-                Apariencia, módulos del Inicio, presupuesto y copias de seguridad.
+                Apariencia, perfil, módulos del Inicio y copias de seguridad.
               </p>
             </div>
             <button
@@ -685,45 +653,6 @@ export function SettingsModal() {
                 </div>
               </section>
 
-              <section aria-labelledby={`${titleId}-budget`}>
-                <h3
-                  id={`${titleId}-budget`}
-                  className="text-[0.7rem] font-bold uppercase tracking-wider text-muted"
-                >
-                  Presupuesto de compras
-                </h3>
-                <div className="mt-2.5 rounded-2xl border border-line bg-surface-2/40 p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <label htmlFor={`${titleId}-budget-input`} className="text-sm font-bold text-ink">
-                          Tope global de equipamiento
-                        </label>
-                        {savedField === 'budget' && (
-                          <span className="text-[0.68rem] font-bold text-low">✓ Guardado</span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted">
-                        {prefs.budget
-                          ? `Límite actual: ${money(prefs.budget)} (dejá vacío para quitar)`
-                          : 'Sin límite configurado actualmente.'}
-                      </p>
-                    </div>
-                    <input
-                      id={`${titleId}-budget-input`}
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Ej. 2500000"
-                      value={budgetValue}
-                      onChange={(e) => setBudgetDraft(e.target.value)}
-                      onBlur={commitBudget}
-                      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                      className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-sm font-bold text-ink tabular-nums outline-none focus:border-accent sm:w-40"
-                    />
-                  </div>
-                </div>
-              </section>
-
               <section aria-labelledby={`${titleId}-about`}>
                 <h3
                   id={`${titleId}-about`}
@@ -846,33 +775,6 @@ export function SettingsModal() {
                       </div>
                     )}
                   </div>
-                </div>
-              </section>
-
-              <section aria-labelledby={`${titleId}-categories`}>
-                <h3
-                  id={`${titleId}-categories`}
-                  className="text-[0.7rem] font-bold uppercase tracking-wider text-muted"
-                >
-                  Organización
-                </h3>
-                <div className="mt-2.5 flex items-center justify-between gap-4 rounded-2xl border border-line bg-surface-2/40 p-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-ink">Categorías de artículos</p>
-                    <p className="mt-0.5 text-xs text-muted">
-                      {categories.length > 0
-                        ? `${categories.length} categoría${categories.length === 1 ? '' : 's'} configurada${categories.length === 1 ? '' : 's'}.`
-                        : 'Sin categorías personalizadas aún (se usa "Otros" por defecto).'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openCategories}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 py-2 text-xs font-bold text-ink transition-colors hover:border-line-strong"
-                  >
-                    <Icon name="edit" size={14} />
-                    Administrar
-                  </button>
                 </div>
               </section>
 
@@ -1221,25 +1123,6 @@ export function SettingsModal() {
               >
                 Copias de seguridad (JSON portable)
               </h3>
-
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {[
-                  { label: 'Artículos', value: items.length },
-                  { label: 'Cuentas', value: accounts.length },
-                  { label: 'Movimientos', value: transactions.length },
-                  { label: 'Metas ahorro', value: savingsGoals.length },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="rounded-2xl border border-line bg-surface-2/40 p-3"
-                  >
-                    <p className="text-[0.65rem] font-bold uppercase tracking-wider text-muted">
-                      {stat.label}
-                    </p>
-                    <p className="mt-1 text-lg font-bold text-ink tabular-nums">{stat.value}</p>
-                  </div>
-                ))}
-              </div>
 
               <div className="flex flex-col justify-between gap-3 rounded-2xl border border-line bg-surface-2/40 p-4 sm:flex-row sm:items-center">
                 <div className="min-w-0">

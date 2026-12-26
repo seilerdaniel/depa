@@ -10,7 +10,7 @@ import {
   type DragEvent,
 } from 'react';
 import { useFinance } from '@/state/AppProvider';
-import { moneyWithCurrency } from '@/lib/utils';
+import { moneyWithCurrency, sortAccountsByFavorite } from '@/lib/utils';
 import {
   buildStatementPreview,
   detectColumnMapping,
@@ -121,7 +121,7 @@ export function StatementImporterModal({
     if (targetAccountId && accounts.some((a) => a.id === targetAccountId)) {
       return targetAccountId;
     }
-    return accounts[0]?.id ?? '';
+    return sortAccountsByFavorite(accounts)[0]?.id ?? '';
   }, [accounts, targetAccountId]);
 
   useEffect(() => {
@@ -369,7 +369,7 @@ export function StatementImporterModal({
                   className={INPUT_CLASS}
                 >
                   {hasAccounts ? (
-                    accounts.map((account) => (
+                    sortAccountsByFavorite(accounts).map((account) => (
                       <option key={account.id} value={account.id}>
                         {account.name} · {account.currency ?? 'ARS'}
                       </option>

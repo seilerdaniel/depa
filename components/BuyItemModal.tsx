@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useData, useFinance, useUI } from '@/state/AppProvider';
-import { moneyWithCurrency } from '@/lib/utils';
+import { moneyWithCurrency, sortAccountsByFavorite } from '@/lib/utils';
 import type { Account, AccountType, Item } from '@/lib/types';
 import { Icon } from './Icon';
 
@@ -89,7 +89,7 @@ function BuyItemDialog({ item, accounts, onClose, onConfirm }: BuyItemDialogProp
 
         <div className="grid gap-2 overflow-y-auto p-5">
           <div role="radiogroup" aria-label="Medio de pago" className="grid gap-2">
-            {accounts.map((account) => {
+            {sortAccountsByFavorite(accounts).map((account) => {
               const selected = selectedAccountId === account.id;
 
               return (

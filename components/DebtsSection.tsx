@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useFinance, useToast } from '@/state/AppProvider';
-import { createId, money, parsePrice } from '@/lib/utils';
+import { createId, money, parsePrice, sortAccountsByFavorite } from '@/lib/utils';
 import {
   addDebtPayment,
   deriveDebtStatus,
@@ -558,7 +558,7 @@ export function DebtsSection() {
                   className={INPUT_CLASS}
                 >
                   <option value="">Sin cuenta</option>
-                  {accounts.map((account) => (
+                  {sortAccountsByFavorite(accounts).map((account) => (
                     <option key={account.id} value={account.id}>
                       {account.name}
                     </option>
@@ -829,7 +829,7 @@ export function DebtsSection() {
                             className={INPUT_CLASS}
                           >
                             <option value="">Sin movimiento de cuenta</option>
-                            {accounts.map((account) => (
+                            {sortAccountsByFavorite(accounts).map((account) => (
                               <option key={account.id} value={account.id}>
                                 {account.name}
                               </option>
