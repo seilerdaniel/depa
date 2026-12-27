@@ -8,8 +8,8 @@ const adjustBalance = (accounts: Account[], id: string, delta: number): Account[
 
 export const transferCreditAmount = (t: Transaction): number =>
   typeof t.destinationAmount === 'number' &&
-  Number.isFinite(t.destinationAmount) &&
-  t.destinationAmount > 0
+    Number.isFinite(t.destinationAmount) &&
+    t.destinationAmount > 0
     ? t.destinationAmount
     : t.amount;
 
@@ -50,9 +50,11 @@ export const applyTransactionBatchToBalances = (
       bump(transaction.accountId, transaction.amount);
     } else if (transaction.type === 'gasto') {
       bump(transaction.accountId, -transaction.amount);
-    } else if (transaction.destinationAccountId) {
+    } else {
       bump(transaction.accountId, -transaction.amount);
-      bump(transaction.destinationAccountId, transferCreditAmount(transaction));
+      if (transaction.destinationAccountId) {
+        bump(transaction.destinationAccountId, transferCreditAmount(transaction));
+      }
     }
   }
 

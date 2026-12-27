@@ -321,11 +321,11 @@ const reducer = (s: AppState, a: Action): AppState => {
         transactions: s.transactions.map((t) =>
           t.id === a.transaction.id
             ? {
-              ...t,
-              category: a.transaction.category,
-              notes: a.transaction.notes,
-              date: a.transaction.date,
-            }
+                ...t,
+                category: a.transaction.category,
+                notes: a.transaction.notes,
+                date: a.transaction.date,
+              }
             : t,
         ),
       };
@@ -413,7 +413,6 @@ const reducer = (s: AppState, a: Action): AppState => {
       const debt = s.debts.find((d) => d.id === a.id);
       if (!debt || a.amount <= 0) return s;
 
-      const paidSoFar = debt.paidAmount ?? 0;
       const next: AppState = {
         ...s,
         debts: s.debts.map((d) => {
@@ -429,7 +428,7 @@ const reducer = (s: AppState, a: Action): AppState => {
           };
         }),
       };
-      if (!a.transaction || paidSoFar < 0) return next;
+      if (!a.transaction) return next;
       return {
         ...next,
         accounts: applyToBalances(next.accounts, a.transaction),

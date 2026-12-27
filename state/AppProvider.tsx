@@ -26,6 +26,8 @@ import {
   loadRecurringExpenses,
   loadDebts,
   saveAllState,
+  getStorageLoadFailures,
+  hasStorageLoadFailure,
 } from '@/lib/storage';
 import {
   loadWorkoutRoutines,
@@ -63,6 +65,7 @@ import {
   normalizeCategoryNames,
   readLastBackupAt,
   writeLastBackupAt,
+  clampDebtPayment,
 } from '@/lib/utils';
 import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
 import {
@@ -160,7 +163,12 @@ import {
   saveCalendarEvents,
   saveCalendarOverlays,
 } from '@/lib/calendarAgenda';
-import { loadStudies, saveStudies, LS_STUDIES_KEY } from '@/lib/studiesStorage';
+import {
+  loadStudies,
+  normalizeStudy,
+  saveStudies,
+  LS_STUDIES_KEY,
+} from '@/lib/studiesStorage';
 import {
   STUDY_COURSE_MODALITIES,
   STUDY_COURSE_PROVIDERS,
@@ -189,7 +197,15 @@ import {
   saveProjectCategories,
   type ProjectCategoryMutationResult,
 } from '@/lib/projectCategories';
-import { loadHealth, saveHealth, LS_HEALTH_KEY, type HealthData } from '@/lib/healthStorage';
+import {
+  loadHealth,
+  normalizeHealthData,
+  saveHealth,
+  LS_HEALTH_KEY,
+  type HealthData,
+} from '@/lib/healthStorage';
+import { normalizeGroceryReceipt, normalizePantryItem } from '@/lib/pantry';
+import { normalizeTasksState } from '@/lib/backupValidation';
 import {
   applyHabitCompletion,
   createHabitItem,
@@ -229,6 +245,20 @@ import {
 export type Theme = 'light' | 'dark' | 'system';
 
 const THEME_STORAGE_KEY = STORAGE_KEYS.THEME;
+
+function storageSaveErrorMessage(area: string, result: unknown): string | null {
+  if (!result || typeof result !== 'object') return null;
+  const record = result as { success?: unknown; error?: unknown; message?: unknown };
+  if (record.success !== false) return null;
+  if (typeof record.message === 'string' && record.message.trim()) return record.message;
+  const reason =
+    record.error instanceof Error
+      ? record.error.message
+      : typeof record.error === 'string'
+        ? record.error
+        : 'error desconocido';
+  return `No se pudieron guardar ${area}: ${reason}.`;
+}
 
 
 // ==========================================
@@ -479,18 +509,15 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     taskLists: TaskList[];
     tasks: TaskItem[];
   }>(() => {
-    const saved = readJson<{ taskLists?: TaskList[]; tasks?: TaskItem[] }>(EXTRA_KEYS.TASKS, {});
-    return {
-      taskLists:
-        Array.isArray(saved.taskLists) && saved.taskLists.length > 0
-          ? saved.taskLists
-          : DEFAULT_TASK_LISTS,
-      tasks: Array.isArray(saved.tasks) ? saved.tasks : [],
-    };
+    const saved = readJson<unknown>(EXTRA_KEYS.TASKS, {});
+    return normalizeTasksState(saved);
   });
 
   useEffect(() => {
-    writeJson(EXTRA_KEYS.TASKS, tasksState);
+    const result = writeJson(EXTRA_KEYS.TASKS, tasksState);
+    if (!result.success) {
+      console.warn('No se pudieron guardar las tareas locales:', result.error);
+    }
   }, [tasksState]);
 
   const addTaskList = useCallback(
@@ -695,7 +722,10 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
   const habitSeedChecked = useRef(false);
 
   useEffect(() => {
-    writeJson(EXTRA_KEYS.HABITS, habits);
+    const result = writeJson(EXTRA_KEYS.HABITS, habits);
+    if (!result.success) {
+      console.warn('No se pudieron guardar los hábitos locales:', result.error);
+    }
   }, [habits]);
 
   useEffect(() => {
@@ -706,6 +736,7 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       setHabitStarterStatus(currentStatus);
       return;
     }
+    if (hasStorageLoadFailure('habits')) return;
     if (habits.length > 0) {
       writeHabitStarterStatus('seeded');
       setHabitStarterStatus('seeded');
@@ -806,6 +837,7 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
 
   const loadStarterHabits = useCallback((): boolean => {
     if (habits.length > 0 || habitStarterStatus === 'dismissed') return false;
+    if (hasStorageLoadFailure('habits')) return false;
     const seeded = createStarterHabits();
     setHabits(seeded);
     writeJson(EXTRA_KEYS.HABITS, seeded);
@@ -855,50 +887,64 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     groceryReceipts: GroceryReceipt[];
   }>(() => {
     const saved = readJson<{
-      pantryItems?: PantryItem[];
-      groceryReceipts?: GroceryReceipt[];
+      pantryItems?: unknown[];
+      groceryReceipts?: unknown[];
     }>(EXTRA_KEYS.GROCERY, {});
     return {
-      pantryItems: Array.isArray(saved.pantryItems) ? saved.pantryItems : [],
-      groceryReceipts: Array.isArray(saved.groceryReceipts) ? saved.groceryReceipts : [],
+      pantryItems: Array.isArray(saved.pantryItems)
+        ? saved.pantryItems
+          .map((entry) => normalizePantryItem(entry))
+          .filter((item): item is PantryItem => item !== null)
+        : [],
+      groceryReceipts: Array.isArray(saved.groceryReceipts)
+        ? saved.groceryReceipts
+          .map((entry) => normalizeGroceryReceipt(entry))
+          .filter((receipt): receipt is GroceryReceipt => receipt !== null)
+        : [],
     };
   });
 
   useEffect(() => {
-    writeJson(EXTRA_KEYS.GROCERY, groceryState);
+    const result = writeJson(EXTRA_KEYS.GROCERY, groceryState);
+    if (!result.success) {
+      console.warn('No se pudieron guardar la despensa y los tickets locales:', result.error);
+    }
   }, [groceryState]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onRestore = () => {
-      const savedTasks = readJson<{ taskLists?: TaskList[]; tasks?: TaskItem[] }>(
-        EXTRA_KEYS.TASKS,
-        {},
-      );
-      setTasksState({
-        taskLists:
-          Array.isArray(savedTasks.taskLists) && savedTasks.taskLists.length > 0
-            ? savedTasks.taskLists
-            : DEFAULT_TASK_LISTS,
-        tasks: Array.isArray(savedTasks.tasks) ? savedTasks.tasks : [],
-      });
+      const savedTasks = normalizeTasksState(readJson<unknown>(EXTRA_KEYS.TASKS, {}));
+      setTasksState(savedTasks);
 
       const savedHabits = readJson<HabitItem[]>(EXTRA_KEYS.HABITS, []);
       setHabits(normalizeHabits(savedHabits));
 
       const savedGrocery = readJson<{
-        pantryItems?: PantryItem[];
-        groceryReceipts?: GroceryReceipt[];
+        pantryItems?: unknown[];
+        groceryReceipts?: unknown[];
       }>(EXTRA_KEYS.GROCERY, {});
       setGroceryState({
-        pantryItems: Array.isArray(savedGrocery.pantryItems) ? savedGrocery.pantryItems : [],
+        pantryItems: Array.isArray(savedGrocery.pantryItems)
+          ? savedGrocery.pantryItems
+            .map((entry) => normalizePantryItem(entry))
+            .filter((item): item is PantryItem => item !== null)
+          : [],
         groceryReceipts: Array.isArray(savedGrocery.groceryReceipts)
           ? savedGrocery.groceryReceipts
+            .map((entry) => normalizeGroceryReceipt(entry))
+            .filter((receipt): receipt is GroceryReceipt => receipt !== null)
           : [],
       });
 
-      const savedStudies = readJson<StudyItem[]>(EXTRA_KEYS.STUDIES, []);
-      setStudies(Array.isArray(savedStudies) ? savedStudies : []);
+      const savedStudies = readJson<unknown>(EXTRA_KEYS.STUDIES, []);
+      setStudies(
+        Array.isArray(savedStudies)
+          ? savedStudies
+            .map((entry) => normalizeStudy(entry))
+            .filter((study): study is StudyItem => study !== null)
+          : [],
+      );
       studiesHydrated.current = true;
 
       const savedStudyCourses = loadStudyCoursesDataSync();
@@ -925,11 +971,7 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
         logs: [],
         records: [],
       });
-      setHealthData({
-        meals: Array.isArray(savedHealth.meals) ? savedHealth.meals : [],
-        logs: Array.isArray(savedHealth.logs) ? savedHealth.logs : [],
-        records: Array.isArray(savedHealth.records) ? savedHealth.records : [],
-      });
+      setHealthData(normalizeHealthData(savedHealth));
       healthHydrated.current = true;
     };
 
@@ -1172,8 +1214,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     const serialized = JSON.stringify(studies);
     if (studiesSavedSnapshot.current === serialized) return;
     studiesSavedSnapshot.current = serialized;
-    void saveStudies(studies);
-  }, [studies]);
+    void saveStudies(studies).then((result) => {
+      const message = storageSaveErrorMessage('los estudios', result);
+      if (message) showToast(message);
+    });
+  }, [studies, showToast]);
 
   const addStudy = useCallback(
     (input: Partial<StudyItem> & { title: string; kind: StudyKind }): StudyItem => {
@@ -1275,8 +1320,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     const serialized = JSON.stringify(studyCoursesData);
     if (studyCoursesSavedSnapshot.current === serialized) return;
     studyCoursesSavedSnapshot.current = serialized;
-    void saveStudyCoursesData(studyCoursesData);
-  }, [studyCoursesData]);
+    void saveStudyCoursesData(studyCoursesData).then((result) => {
+      const message = storageSaveErrorMessage('los cursos y rutas de estudio', result);
+      if (message) showToast(message);
+    });
+  }, [studyCoursesData, showToast]);
 
   const addTrack = useCallback(
     (input: Partial<StudyTrack> & { title: string }): StudyTrack => {
@@ -1360,8 +1408,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       const parsedProgress = Number(input.manualProgress);
       const manualProgress =
         input.manualProgress !== undefined &&
-        input.manualProgress !== null &&
-        Number.isFinite(parsedProgress)
+          input.manualProgress !== null &&
+          Number.isFinite(parsedProgress)
           ? Math.max(0, Math.min(100, Math.round(parsedProgress)))
           : undefined;
       const created: StudyCourse = {
@@ -1466,11 +1514,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
         completed,
         ...(completed
           ? {
-              completedAt:
-                typeof input.completedAt === 'number' && Number.isFinite(input.completedAt)
-                  ? input.completedAt
-                  : Date.now(),
-            }
+            completedAt:
+              typeof input.completedAt === 'number' && Number.isFinite(input.completedAt)
+                ? input.completedAt
+                : Date.now(),
+          }
           : {}),
         ...(linkedTaskId ? { linkedTaskId } : {}),
       };
@@ -1587,8 +1635,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
         }),
         courses: target
           ? prev.courses.map((course) =>
-              course.id === target.courseId ? { ...course, updatedAt: now } : course,
-            )
+            course.id === target.courseId ? { ...course, updatedAt: now } : course,
+          )
           : prev.courses,
       };
     });
@@ -1715,8 +1763,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     const serialized = JSON.stringify(projects);
     if (projectsSavedSnapshot.current === serialized) return;
     projectsSavedSnapshot.current = serialized;
-    void saveProjects(projects);
-  }, [projects]);
+    void saveProjects(projects).then((result) => {
+      const message = storageSaveErrorMessage('los proyectos personales', result);
+      if (message) showToast(message);
+    });
+  }, [projects, showToast]);
 
   useEffect(() => {
     if (!projectCategoriesHydrated.current) return;
@@ -1767,8 +1818,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
           ? { currentValue: Math.max(0, input.currentValue) }
           : {}),
         ...(input.targetValue !== undefined &&
-        Number.isFinite(input.targetValue) &&
-        input.targetValue > 0
+          Number.isFinite(input.targetValue) &&
+          input.targetValue > 0
           ? { targetValue: input.targetValue }
           : {}),
         ...(unit ? { unit } : {}),
@@ -1896,9 +1947,8 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
       }
       showToast(
         target && affected > 0
-          ? `Categoría "${name}" eliminada. ${affected} ${
-              affected === 1 ? 'meta reasignada' : 'metas reasignadas'
-            } a "${getProjectCategoryLabel(target)}".`
+          ? `Categoría "${name}" eliminada. ${affected} ${affected === 1 ? 'meta reasignada' : 'metas reasignadas'
+          } a "${getProjectCategoryLabel(target)}".`
           : `Categoría "${name}" eliminada`,
       );
       return { ok: true, movedProjects: affected, category: target };
@@ -2040,8 +2090,11 @@ export function LifestyleModulesProvider({ children }: { children: ReactNode }) 
     const serialized = JSON.stringify(healthData);
     if (healthSavedSnapshot.current === serialized) return;
     healthSavedSnapshot.current = serialized;
-    void saveHealth(healthData);
-  }, [healthData]);
+    void saveHealth(healthData).then((result) => {
+      const message = storageSaveErrorMessage('los datos de salud', result);
+      if (message) showToast(message);
+    });
+  }, [healthData, showToast]);
 
   const addMeal = useCallback(
     (input: Partial<HealthMeal> & { title: string; mealType: HealthMealType }): HealthMeal => {
@@ -2402,6 +2455,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const prefsTimer = useRef<number | null>(null);
   const prefsPending = useRef<Prefs | null>(null);
   const stateRef = useRef(state);
+  const lastSaveFailureRef = useRef<string | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -2471,81 +2525,126 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let mounted = true;
 
     async function initDB() {
-      const [
-        items,
-        categories,
-        accounts,
-        rawTransactions,
-        savingsGoals,
-        recurringExpenses,
-        debts,
-        prefs,
-        loadedRoutines,
-        loadedSessions,
-      ] = await Promise.all([
-        loadItems(),
-        loadCategories(),
-        loadAccounts(),
-        loadTransactions(),
-        loadSavingsGoals(),
-        loadRecurringExpenses(),
-        loadDebts(),
-        loadPrefs(),
-        loadWorkoutRoutines(),
-        loadWorkoutSessions(),
-      ]);
-
-      if (!mounted) return;
-
-      const transactions = pruneTransactions(rawTransactions, accounts);
-
-      if (mergeItemCategories(items, categories)) {
-        saveCategories(categories).catch(console.error);
-      }
-
-      let loadedItems = items;
-      if (isTauri()) {
-        const migrated = await Promise.all(
-          items.map(async (item) => {
-            if (!item.imageData?.startsWith('data:image/')) return item;
-            const stored = await persistImageToDisk(item.imageData, item.id);
-            return stored === item.imageData ? item : { ...item, imageData: stored };
-          }),
-        );
-        const changed = migrated.some((item, index) => item !== items[index]);
-        if (changed) {
-          loadedItems = migrated;
-          saveItems(migrated).catch(console.error);
-        }
-      }
-
-      setRoutines(loadedRoutines);
-      setSessions(loadedSessions);
-      setIsWorkoutLoading(false);
-
-      dispatch({
-        type: 'init',
-        payload: {
-          items: loadedItems,
+      try {
+        const [
+          items,
           categories,
-          prefs,
           accounts,
-          transactions,
+          rawTransactions,
           savingsGoals,
           recurringExpenses,
           debts,
-          calendarEvents: loadCalendarEvents(),
-          calendarOverlays: loadCalendarOverlays(),
-          view: 'home',
-        },
-      });
+          prefs,
+          loadedRoutines,
+          loadedSessions,
+        ] = await Promise.all([
+          loadItems(),
+          loadCategories(),
+          loadAccounts(),
+          loadTransactions(),
+          loadSavingsGoals(),
+          loadRecurringExpenses(),
+          loadDebts(),
+          loadPrefs(),
+          loadWorkoutRoutines(),
+          loadWorkoutSessions(),
+        ]);
+
+        if (!mounted) return;
+
+        const calendarEvents = loadCalendarEvents();
+        const calendarOverlays = loadCalendarOverlays();
+
+        const failures = getStorageLoadFailures();
+        if (failures.length > 0 || hasStorageLoadFailure('prefs')) {
+          console.error('Carga inicial con fallos:', failures);
+          showToast(
+            'No se pudieron cargar algunos datos locales. Para evitar perder información no se guardarán cambios hasta reiniciar Depa.',
+          );
+        }
+
+        const transactions = pruneTransactions(rawTransactions, accounts);
+
+        if (mergeItemCategories(items, categories) && !hasStorageLoadFailure('categories')) {
+          void saveCategories(categories).then((result) => {
+            const message = storageSaveErrorMessage('las categorías', result);
+            if (message) showToast(message);
+          });
+        }
+
+        let loadedItems = items;
+        if (isTauri() && !hasStorageLoadFailure('items')) {
+          const migrated = await Promise.all(
+            items.map(async (item) => {
+              if (!item.imageData?.startsWith('data:image/')) return item;
+              const stored = await persistImageToDisk(item.imageData, item.id);
+              return stored === item.imageData ? item : { ...item, imageData: stored };
+            }),
+          );
+          const changed = migrated.some((item, index) => item !== items[index]);
+          if (changed) {
+            loadedItems = migrated;
+            void saveItems(migrated).then((result) => {
+              const message = storageSaveErrorMessage('los artículos', result);
+              if (message) showToast(message);
+            });
+          }
+        }
+
+        if (!mounted) return;
+        setRoutines(loadedRoutines);
+        setSessions(loadedSessions);
+        setIsWorkoutLoading(false);
+
+        dispatch({
+          type: 'init',
+          payload: {
+            items: loadedItems,
+            categories,
+            prefs,
+            accounts,
+            transactions,
+            savingsGoals,
+            recurringExpenses,
+            debts,
+            calendarEvents,
+            calendarOverlays,
+            view: 'home',
+          },
+        });
+      } catch (error) {
+        if (!mounted) return;
+        console.error('Error crítico al cargar los datos locales:', error);
+        showToast(
+          'No se pudieron cargar los datos locales. Reiniciá Depa para intentar de nuevo; no se guardarán cambios para evitar pérdidas.',
+        );
+        setRoutines([]);
+        setSessions([]);
+        setIsWorkoutLoading(false);
+        dispatch({
+          type: 'init',
+          payload: {
+            items: [],
+            categories: [...DEFAULT_CATEGORIES],
+            prefs: normalizePrefs(undefined),
+            accounts: [],
+            transactions: [],
+            savingsGoals: [],
+            recurringExpenses: [],
+            debts: [],
+            calendarEvents: loadCalendarEvents(),
+            calendarOverlays: loadCalendarOverlays(),
+            view: 'home',
+          },
+        });
+      }
     }
 
-    initDB();
+    void initDB();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     if (!state.ready) return;
@@ -2553,6 +2652,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       hydrated.current = true;
       return;
     }
+    if (getStorageLoadFailures().length > 0) return;
 
     void (async () => {
       const res = await saveAllState({
@@ -2567,7 +2667,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (!res.success) {
         console.error('Error guardando en SQLite:', res.error);
-        showToast('Error al guardar cambios en la base de datos local.');
+        const message =
+          res.message ??
+          `No se pudieron guardar los cambios en la base local: ${res.error instanceof Error ? res.error.message : String(res.error ?? 'error desconocido')
+          }`;
+        if (lastSaveFailureRef.current !== message) {
+          lastSaveFailureRef.current = message;
+          showToast(message);
+        }
+      } else {
+        lastSaveFailureRef.current = null;
       }
     })();
   }, [
@@ -2591,8 +2700,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void Promise.all([
       saveWorkoutRoutines(routines),
       saveWorkoutSessions(sessions),
-    ]).catch(console.warn);
-  }, [routines, sessions, isWorkoutLoading]);
+    ])
+      .then((results) => {
+        for (const result of results) {
+          const message = storageSaveErrorMessage('el entrenamiento', result);
+          if (message) {
+            if (lastSaveFailureRef.current !== message) {
+              lastSaveFailureRef.current = message;
+              showToast(message);
+            }
+            return;
+          }
+        }
+      })
+      .catch((error) => {
+        console.warn('Error guardando entrenamiento:', error);
+        showToast('No se pudo guardar el entrenamiento en el dispositivo.');
+      });
+  }, [routines, sessions, isWorkoutLoading, showToast]);
 
   useEffect(() => {
     if (!state.ready || autoBackupStarted.current) return;
@@ -2636,7 +2761,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     prefsTimer.current = window.setTimeout(() => {
       prefsTimer.current = null;
       if (prefsPending.current) {
-        void savePrefs(prefsPending.current);
+        void savePrefs(prefsPending.current).then((result) => {
+          const message = storageSaveErrorMessage('las preferencias', result);
+          if (message && lastSaveFailureRef.current !== message) {
+            lastSaveFailureRef.current = message;
+            showToast(message);
+          }
+        });
         prefsPending.current = null;
       }
     }, 300);
@@ -2646,12 +2777,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         prefsTimer.current = null;
       }
     };
-  }, [state.prefs, state.ready]);
+  }, [state.prefs, state.ready, showToast]);
 
   useEffect(() => {
     const flush = () => {
       if (prefsPending.current) {
-        void savePrefs(prefsPending.current);
+        void savePrefs(prefsPending.current).then((result) => {
+          const message = storageSaveErrorMessage('las preferencias', result);
+          if (message) console.warn(message);
+        });
         prefsPending.current = null;
       }
     };
@@ -2929,9 +3063,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dispatch({ type: 'delete-category', name, reassignTo: target });
       showToast(
         target && affected > 0
-          ? `Categoría "${name}" eliminada. ${affected} ${
-              affected === 1 ? 'artículo reasignado' : 'artículos reasignados'
-            } a "${target}".`
+          ? `Categoría "${name}" eliminada. ${affected} ${affected === 1 ? 'artículo reasignado' : 'artículos reasignados'
+          } a "${target}".`
           : `Categoría "${name}" eliminada.`,
       );
       return { ok: true, category: target, movedItems: affected };
@@ -3437,14 +3570,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const debt = current.debts.find((d) => d.id === debtId);
       if (!debt) return false;
 
-      const paidSoFar = debt.paidAmount ?? 0;
-      const remaining = roundMoney(debt.totalAmount - paidSoFar);
-      if (remaining <= 0) return false;
-
-      const requested = roundMoney(Number(amount));
-      if (!Number.isFinite(requested) || requested <= 0) return false;
-
-      const applied = roundMoney(Math.min(requested, remaining));
+      const clamped = clampDebtPayment(debt, amount);
+      const applied = clamped.appliedAmount;
       if (applied <= 0) return false;
 
       const label = debt.title ?? debt.name;
@@ -3480,7 +3607,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       dispatch({ type: 'pay-debt', id: debtId, amount: applied, transaction });
 
-      const settled = roundMoney(paidSoFar + applied) >= debt.totalAmount;
+      const settled = clamped.remainingAmount <= 0;
       announce(settled ? `Deuda ${label} saldada` : `Abono de ${label} registrado`);
       showToast(settled ? 'Deuda saldada por completo' : 'Abono registrado');
       return true;

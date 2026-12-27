@@ -85,7 +85,7 @@ const clampTaxPercent = (value: number): number =>
 export function toArs(
   amount: number,
   currency: Currency = 'ARS',
-  usdRate: number = 1,
+  usdRate: number = DEFAULT_USD_RATE,
   taxPercent: number = 0,
 ): number {
   const value = Number(amount);
@@ -145,11 +145,35 @@ export function priorityWeight(value: unknown): number {
   return PRIORITY_WEIGHTS[key] ?? 0;
 }
 
+export function isValidCalendarDate(year: number, month: number, day = 1): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return false;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(year, month - 1, day);
+  return (
+    check.getFullYear() === year &&
+    check.getMonth() === month - 1 &&
+    check.getDate() === day
+  );
+}
+
+export function normalizeIsoDateKey(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return isValidCalendarDate(year, month, day) ? trimmed : null;
+}
+
 export function formatMonth(monthStr: string | null | undefined): string {
-  if (!monthStr) return '';
-  const [year, month] = monthStr.split('-');
-  if (!year || !month) return '';
-  const date = new Date(Number(year), Number(month) - 1);
+  const month = normalizeMonth(monthStr);
+  if (!month) return '';
+  const [year, m] = month.split('-');
+  const date = new Date(Number(year), Number(m) - 1, 1);
   return new Intl.DateTimeFormat('es', { month: 'short', year: 'numeric' }).format(date);
 }
 
@@ -195,8 +219,15 @@ export const normalizeCategoryNames = (
 export const foldText = (value: unknown): string =>
   stripDiacritics(String(value ?? '').toLocaleLowerCase('es'));
 
-export const normalizeMonth = (value: unknown): string | null =>
-  typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : null;
+export const normalizeMonth = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  return isValidCalendarDate(year, month, 1) ? trimmed : null;
+};
 
 export function currentMonthKey(date: Date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
@@ -457,10 +488,7 @@ export function normalizeItem(raw: unknown): Item | null {
     storeLocation: normalizeLabel(r.storeLocation, 120),
     dimensions: normalizeDimensions(r.dimensions),
     installments: normalizeInstallments(r.installments),
-    purchaseMonth:
-      typeof r.purchaseMonth === 'string' && /^\d{4}-\d{2}$/.test(r.purchaseMonth)
-        ? r.purchaseMonth
-        : null,
+    purchaseMonth: normalizeMonth(r.purchaseMonth),
     notes,
     brand: normalizeLabel(r.brand, 40),
     model: normalizeLabel(r.model, 40),
@@ -634,6 +662,12 @@ export function pruneTransactions(transactions: Transaction[], accounts: Account
 // ==========================================
 // METAS DE AHORRO
 // ==========================================
+function normalizeDeadline(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return normalizeIsoDateKey(trimmed) ?? normalizeMonth(trimmed);
+}
+
 export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -652,11 +686,7 @@ export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
     currency: normalizeCurrency(r.currency),
     notes: normalizeLabel(r.notes, 200),
     color: normalizeLabel(r.color, 20) || 'accent',
-    deadline:
-      typeof r.deadline === 'string' &&
-      /^\d{4}-(0[1-9]|1[0-2])(-([0-2]\d|3[0-1]))?$/.test(r.deadline)
-        ? r.deadline
-        : null,
+    deadline: normalizeDeadline(r.deadline),
     createdAt: Number.isFinite(r.createdAt) ? (r.createdAt as number) : Date.now(),
   };
 }
@@ -664,12 +694,27 @@ export function normalizeSavingsGoal(raw: unknown): SavingsGoal | null {
 // ==========================================
 // DEUDAS Y COMPROMISOS
 // ==========================================
-const DEBT_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])(-([0-2]\d|3[0-1]))?$/;
-
 function normalizeDebtDueDate(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return DEBT_DATE_RE.test(trimmed) ? trimmed : null;
+  return normalizeDeadline(value);
+}
+
+export function clampDebtPayment(
+  debt: Pick<Debt, 'totalAmount' | 'paidAmount'>,
+  paymentAmount: number,
+): { paidAmount: number; remainingAmount: number; appliedAmount: number } {
+  const total = Number.isFinite(debt.totalAmount) ? Math.max(0, roundMoney(debt.totalAmount)) : 0;
+  const currentPaid = Number.isFinite(debt.paidAmount)
+    ? Math.min(total, Math.max(0, roundMoney(debt.paidAmount)))
+    : 0;
+  const rawPayment = Number.isFinite(paymentAmount) ? Math.max(0, roundMoney(paymentAmount)) : 0;
+  const remainingBefore = roundMoney(Math.max(0, total - currentPaid));
+  const appliedAmount = Math.min(remainingBefore, rawPayment);
+  const paidAmount = roundMoney(currentPaid + appliedAmount);
+  return {
+    paidAmount,
+    remainingAmount: roundMoney(Math.max(0, total - paidAmount)),
+    appliedAmount,
+  };
 }
 
 export function normalizeDebt(raw: unknown): Debt | null {
@@ -945,9 +990,12 @@ export function formatDimensions(d?: Dimensions | null): string {
   return parts.length ? `${parts.join(' · ')} cm` : '';
 }
 
-export function formatInstallments(inst?: Installments | null): string {
+export function formatInstallments(
+  inst?: Installments | null,
+  currency: Currency = 'ARS',
+): string {
   if (!inst || inst.count < 1 || inst.amount <= 0) return '';
-  return `${inst.count} cuota${inst.count === 1 ? '' : 's'} × ${money(inst.amount)}`;
+  return `${inst.count} cuota${inst.count === 1 ? '' : 's'} × ${moneyWithCurrency(inst.amount, currency)}`;
 }
 
 // ==========================================

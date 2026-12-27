@@ -1,3 +1,9 @@
+import {
+  readLocalJsonValue,
+  writeLocalJsonValue,
+  type LocalWriteResult,
+} from './localStorageSafe';
+
 export type DebtDirection = 'owed_by_me' | 'owed_to_me';
 
 export type DebtStatus = 'open' | 'partial' | 'paid';
@@ -51,16 +57,34 @@ export interface DebtCashflowMonth {
 export const DEBTS_STORAGE_KEY = 'depa.debts.v1';
 export const DEBTS_CHANGE_EVENT = 'depa:debts-changed';
 
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+function isValidCalendarMonth(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})$/.exec(value.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return false;
+  const check = new Date(year, month - 1, 1);
+  return check.getFullYear() === year && check.getMonth() === month - 1;
+}
+
+function isValidCalendarDateKey(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(year, month - 1, day);
+  return (
+    check.getFullYear() === year &&
+    check.getMonth() === month - 1 &&
+    check.getDate() === day
+  );
+}
 
 function round2(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
-function isBrowser(): boolean {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
 export function getDebtPaidAmount(debt: Pick<DebtItem, 'payments'>): number {
@@ -138,7 +162,7 @@ export function projectDebtsCashflow(
   fromMonth?: string,
 ): DebtCashflowMonth[] {
   const startMonth =
-    fromMonth && MONTH_RE.test(fromMonth) ? fromMonth : fallbackMonth();
+    fromMonth && isValidCalendarMonth(fromMonth) ? fromMonth.trim() : fallbackMonth();
   const startIndex = monthIndex(startMonth);
   const horizon = Math.max(1, Math.floor(Number(monthsAhead) || 0));
 
@@ -159,7 +183,8 @@ export function projectDebtsCashflow(
       const pending = pendingByDebt.get(debt.id) ?? 0;
       if (pending <= 0) continue;
 
-      const dueIndex = monthIndex(debt.targetMonth);
+      if (!isValidCalendarMonth(debt.targetMonth)) continue;
+      const dueIndex = monthIndex(debt.targetMonth.trim());
       if (!Number.isFinite(dueIndex) || dueIndex > targetIndex) continue;
 
       const installment = Number(debt.monthlyInstallment);
@@ -196,13 +221,13 @@ function normalizePayment(raw: unknown): DebtPayment | null {
   const value = raw as Record<string, unknown>;
   const amount = round2(Number(value.amount));
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  if (typeof value.date !== 'string' || !DATE_RE.test(value.date)) return null;
+  if (typeof value.date !== 'string' || !isValidCalendarDateKey(value.date)) return null;
   if (typeof value.id !== 'string' || !value.id) return null;
 
   return {
     id: value.id,
     amount,
-    date: value.date,
+    date: value.date.trim(),
     accountId:
       typeof value.accountId === 'string' && value.accountId ? value.accountId : undefined,
     note: typeof value.note === 'string' ? value.note.slice(0, 240) : undefined,
@@ -224,8 +249,8 @@ export function normalizeDebtItem(raw: unknown): DebtItem | null {
   if (!Number.isFinite(totalAmount) || totalAmount <= 0) return null;
 
   const targetMonth =
-    typeof value.targetMonth === 'string' && MONTH_RE.test(value.targetMonth)
-      ? value.targetMonth
+    typeof value.targetMonth === 'string' && isValidCalendarMonth(value.targetMonth)
+      ? value.targetMonth.trim()
       : null;
   if (!targetMonth) return null;
 
@@ -265,26 +290,26 @@ export function normalizeDebtItem(raw: unknown): DebtItem | null {
 }
 
 export function loadDebts(): DebtItem[] {
-  if (!isBrowser()) return [];
-  try {
-    const raw = window.localStorage.getItem(DEBTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(normalizeDebtItem)
-      .filter((debt): debt is DebtItem => debt !== null);
-  } catch {
-    return [];
-  }
+  return readLocalJsonValue(
+    DEBTS_STORAGE_KEY,
+    'personal_debts',
+    (parsed) =>
+      (Array.isArray(parsed) ? parsed : [])
+        .map(normalizeDebtItem)
+        .filter((debt): debt is DebtItem => debt !== null),
+    () => [],
+    {
+      requireArray: true,
+      invalidMessage: 'Las deudas personales guardadas tienen un formato inválido.',
+    },
+  );
 }
 
-export function saveDebts(debts: DebtItem[]): void {
-  if (!isBrowser()) return;
-  try {
-    window.localStorage.setItem(DEBTS_STORAGE_KEY, JSON.stringify(debts));
-    window.dispatchEvent(new Event(DEBTS_CHANGE_EVENT));
-  } catch {
-    // Cuota llena o localStorage restringido: la UI mantiene su estado en memoria.
-  }
+export function saveDebts(debts: DebtItem[]): LocalWriteResult {
+  return writeLocalJsonValue(
+    DEBTS_STORAGE_KEY,
+    'personal_debts',
+    debts,
+    DEBTS_CHANGE_EVENT,
+  );
 }
