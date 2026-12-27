@@ -1,4 +1,10 @@
 import type { Item } from './types';
+import {
+  readLocalJsonValue,
+  writeLocalJsonValue,
+  type LocalWriteResult,
+} from './localStorageSafe';
+import type { StorageDomain } from './storageHealth';
 
 // ==========================================
 // MI HOGAR: GARANTÍAS, MEDIDAS Y MANTENIMIENTO
@@ -65,8 +71,17 @@ export const startOfDay = (date: Date) =>
 export function parseDateOnly(value: string | null | undefined): Date | null {
   if (typeof value !== 'string' || !DATE_RE.test(value)) return null;
   const [year, month, day] = value.split('-').map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const parsed = new Date(year, month - 1, day);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
 }
 
 export function dateOnlyKey(date: Date): string {
@@ -166,37 +181,41 @@ export function warrantyInfo(item: Item): WarrantyInfo | null {
   return { months, expiresAt, daysLeft, expired: daysLeft < 0 };
 }
 
-function readList<T>(key: string, normalize: (raw: unknown) => T | null): T[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map(normalize).filter((value): value is T => value !== null);
-  } catch {
-    return [];
-  }
+function readList<T>(
+  key: string,
+  domain: StorageDomain,
+  normalize: (raw: unknown) => T | null,
+  label: string,
+): T[] {
+  return readLocalJsonValue(
+    key,
+    domain,
+    (parsed) =>
+      (Array.isArray(parsed) ? parsed : [])
+        .map(normalize)
+        .filter((value): value is T => value !== null),
+    () => [],
+    { requireArray: true, invalidMessage: `${label} guardados tienen un formato inválido.` },
+  );
 }
 
-function writeList(key: string, value: unknown[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    window.dispatchEvent(new Event(HOME_CARE_CHANGE_EVENT));
-  } catch {
-    // Ignorar errores de cuota de almacenamiento.
-  }
+function writeList(key: string, domain: StorageDomain, value: unknown[]): LocalWriteResult {
+  return writeLocalJsonValue(key, domain, value, HOME_CARE_CHANGE_EVENT);
 }
 
 export const loadHomeSpaces = (): HomeSpace[] =>
-  readList(HOME_SPACES_KEY, normalizeHomeSpace);
+  readList(HOME_SPACES_KEY, 'home_spaces', normalizeHomeSpace, 'Los espacios del hogar');
 
-export const saveHomeSpaces = (spaces: HomeSpace[]): void =>
-  writeList(HOME_SPACES_KEY, spaces);
+export const saveHomeSpaces = (spaces: HomeSpace[]): LocalWriteResult =>
+  writeList(HOME_SPACES_KEY, 'home_spaces', spaces);
 
 export const loadHomeMaintenance = (): HomeMaintenanceTask[] =>
-  readList(HOME_MAINTENANCE_KEY, normalizeMaintenanceTask);
+  readList(
+    HOME_MAINTENANCE_KEY,
+    'home_maintenance',
+    normalizeMaintenanceTask,
+    'Los mantenimientos del hogar',
+  );
 
-export const saveHomeMaintenance = (tasks: HomeMaintenanceTask[]): void =>
-  writeList(HOME_MAINTENANCE_KEY, tasks);
+export const saveHomeMaintenance = (tasks: HomeMaintenanceTask[]): LocalWriteResult =>
+  writeList(HOME_MAINTENANCE_KEY, 'home_maintenance', tasks);
