@@ -682,11 +682,17 @@ export interface WorkoutSession {
 
 export type {
   CalendarEventCategory,
+  CalendarEventDraft,
   CalendarEventItem,
   CalendarOverlayCandidate,
   CalendarOverlaySettings,
   CalendarOverlaySource,
   CalendarDisplayEntry,
+  CalendarEditScope,
+  CalendarRecurrence,
+  CalendarRecurrenceEndType,
+  CalendarRecurrenceFrequency,
+  CalendarWeekday,
 } from './calendarAgenda';
 
 export type AgendaViewId = 'agenda';

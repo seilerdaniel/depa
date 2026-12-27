@@ -9,6 +9,7 @@ import type {
   Item,
   MealLogEntry,
   PantryItem,
+  PersonalProject,
   Prefs,
   RecipeItem,
   RecurringExpense,
@@ -23,66 +24,56 @@ import type {
 } from '@/lib/types';
 import type { HomeMaintenanceTask, HomeSpace } from '@/lib/homeCare';
 import type { HealthData } from '@/lib/healthStorage';
-import type { BackupExportData, BackupImportData } from '@/lib/backupTypes';
+import type { BackupExportData } from '@/lib/backupTypes';
 import type { InitPayload } from './coreStore';
 import { LIFESTYLE_RESTORE_EVENT } from '@/lib/events';
-import { CATEGORY_MAX_LENGTH, DEFAULT_CATEGORIES } from '@/lib/config';
+import { DEFAULT_CATEGORIES, STORAGE_KEYS } from '@/lib/config';
 import {
-  normalizeAccount,
   normalizeCategoryNames,
-  normalizeDebt,
-  normalizeItem,
   normalizePrefs,
-  normalizeRecurringExpense,
-  normalizeSavingsGoal,
-  normalizeTransaction,
-  pruneTransactions,
 } from '@/lib/utils';
 import { mergeItemCategories } from '@/lib/storage';
 import { DEFAULT_TASK_LISTS, EXTRA_KEYS, readJson, writeJson } from './storageHelpers';
-import { loadNotes, normalizeNote, saveNotes } from '@/lib/notesStorage';
+import { LS_NOTES_KEY, loadNotes, saveNotes } from '@/lib/notesStorage';
 import {
+  NUTRITION_STORAGE_KEYS,
   loadMealLogs,
   loadRecipes,
   loadWeeklyMealPlan,
-  saveMealLogs,
-  saveRecipes,
-  saveWeeklyMealPlan,
 } from '@/lib/nutrition';
 import {
+  DEBTS_STORAGE_KEY,
   loadDebts as loadDebtItems,
-  normalizeDebtItem,
-  saveDebts as saveDebtItems,
 } from '@/lib/debts';
 import {
+  HOME_MAINTENANCE_KEY,
+  HOME_SPACES_KEY,
   loadHomeMaintenance,
   loadHomeSpaces,
-  normalizeHomeSpace,
-  normalizeMaintenanceTask,
-  saveHomeMaintenance,
-  saveHomeSpaces,
 } from '@/lib/homeCare';
 import {
+  CALENDAR_OVERLAY_STORAGE_KEY,
+  CALENDAR_STORAGE_KEY,
   loadCalendarEvents,
   loadCalendarOverlays,
-  normalizeCalendarEventsList,
-  normalizeOverlaySettings,
-  saveCalendarEvents,
-  saveCalendarOverlays,
 } from '@/lib/calendarAgenda';
 import {
+  STUDY_COURSES_SQLITE_KEY,
+  STUDY_COURSES_STORAGE_KEY,
   loadStudyCoursesDataSync,
   migrateLegacyStudiesToCourses,
-  normalizeStudyCoursesData,
   saveStudyCoursesData,
 } from '@/lib/studyCourses';
 import { normalizeHabits } from '@/lib/habits';
 import { normalizeProjectList } from '@/lib/projectsStorage';
 import {
+  LS_PROJECT_CATEGORIES_KEY,
   loadProjectCategories,
   normalizeProjectCategories,
-  saveProjectCategories,
 } from '@/lib/projectCategories';
+import { saveHealth, type StorageWriteResult } from '@/lib/healthStorage';
+import { saveStudies } from '@/lib/studiesStorage';
+import { saveProjects } from '@/lib/projectsStorage';
 import {
   deleteDiskImage,
   isLocalImageRef,
@@ -90,6 +81,27 @@ import {
   persistImageToDisk,
   readDiskImageAsDataUrl,
 } from '@/lib/nativeImages';
+import {
+  getDb,
+  isSqliteRuntimeAvailable,
+  restoreSqliteState,
+  snapshotSqliteState,
+  type SqliteStateSnapshot,
+} from '@/lib/sqlite';
+import {
+  BackupValidationError,
+  normalizeBackupPayload,
+  type NormalizedBackupPayload,
+} from '@/lib/backupValidation';
+import {
+  captureStorageLoadFailures,
+  resetStorageLoadFailures,
+  restoreStorageLoadFailures,
+} from '@/lib/storageHealth';
+import {
+  WORKOUT_ROUTINES_STORAGE_KEY,
+  WORKOUT_SESSIONS_STORAGE_KEY,
+} from '@/lib/workoutStorage';
 
 export interface BackupSnapshot {
   items: Item[];
@@ -100,6 +112,9 @@ export interface BackupSnapshot {
   savingsGoals: SavingsGoal[];
   recurringExpenses: RecurringExpense[];
   debts: Debt[];
+  calendarEvents?: CalendarEventItem[];
+  calendarOverlays?: CalendarOverlaySettings;
+  view?: string;
 }
 
 export interface BackupWorkoutData {
@@ -113,8 +128,20 @@ export interface BackupTransferDeps {
   setRoutines: (routines: WorkoutRoutine[]) => void;
   setSessions: (sessions: WorkoutSession[]) => void;
   init: (payload: InitPayload) => void;
-  savePrefs: (prefs: Prefs) => Promise<void> | void;
+  savePrefs: (prefs: Prefs) => Promise<unknown> | unknown;
   showToast: (message: string) => void;
+}
+
+export class BackupPersistenceError extends Error {
+  readonly stage: string;
+
+  constructor(stage: string, cause: unknown) {
+    const reason =
+      cause instanceof Error ? cause.message : String(cause ?? 'error desconocido');
+    super(`No se pudo guardar ${stage}: ${reason}`);
+    this.name = 'BackupPersistenceError';
+    this.stage = stage;
+  }
 }
 
 export async function buildBackupPayload(
@@ -197,294 +224,524 @@ export async function buildBackupPayload(
   };
 }
 
+interface LocalStorageEntrySnapshot {
+  key: string;
+  value: string | null;
+}
+
+interface LocalStorageSnapshot {
+  available: boolean;
+  entries: LocalStorageEntrySnapshot[];
+}
+
+const SNAPSHOT_LOCAL_KEYS = Array.from(
+  new Set([
+    EXTRA_KEYS.TASKS,
+    EXTRA_KEYS.HABITS,
+    EXTRA_KEYS.GROCERY,
+    EXTRA_KEYS.STUDIES,
+    EXTRA_KEYS.PROJECTS,
+    EXTRA_KEYS.HEALTH,
+    NUTRITION_STORAGE_KEYS.recipes,
+    NUTRITION_STORAGE_KEYS.meals,
+    NUTRITION_STORAGE_KEYS.weeklyPlan,
+    CALENDAR_STORAGE_KEY,
+    CALENDAR_OVERLAY_STORAGE_KEY,
+    LS_NOTES_KEY,
+    DEBTS_STORAGE_KEY,
+    HOME_SPACES_KEY,
+    HOME_MAINTENANCE_KEY,
+    STUDY_COURSES_STORAGE_KEY,
+    LS_PROJECT_CATEGORIES_KEY,
+    WORKOUT_ROUTINES_STORAGE_KEY,
+    WORKOUT_SESSIONS_STORAGE_KEY,
+    STORAGE_KEYS.PREFS,
+    STORAGE_KEYS.STATE,
+    STORAGE_KEYS.ACCOUNT_FAVORITES,
+  ]),
+);
+
+const SQLITE_SNAPSHOT_TABLES = [
+  'notes',
+  'study_items',
+  'personal_projects',
+  'health_meals',
+  'health_logs',
+  'health_records',
+] as const;
+
+const SQLITE_SNAPSHOT_PREF_KEYS = ['main', STUDY_COURSES_SQLITE_KEY] as const;
+
+function getBrowserStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function snapshotLocalStorage(): LocalStorageSnapshot {
+  const storage = getBrowserStorage();
+  if (!storage) return { available: false, entries: [] };
+  const entries: LocalStorageEntrySnapshot[] = [];
+  try {
+    for (const key of SNAPSHOT_LOCAL_KEYS) {
+      entries.push({ key, value: storage.getItem(key) });
+    }
+    return { available: true, entries };
+  } catch {
+    return { available: false, entries: [] };
+  }
+}
+
+function writeLocalStorageJson(key: string, value: unknown, stage: string): void {
+  const storage = getBrowserStorage();
+  if (!storage) {
+    throw new BackupPersistenceError(
+      stage,
+      new Error('el almacenamiento local del navegador no está disponible'),
+    );
+  }
+  try {
+    storage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    throw new BackupPersistenceError(stage, error);
+  }
+}
+
+function restoreLocalStorageSnapshot(snapshot: LocalStorageSnapshot): unknown[] {
+  if (!snapshot.available) return [];
+  const storage = getBrowserStorage();
+  if (!storage) return [new Error('No se pudo acceder al almacenamiento local para restaurar.')];
+  const errors: unknown[] = [];
+  for (const entry of snapshot.entries) {
+    try {
+      if (entry.value === null) storage.removeItem(entry.key);
+      else storage.setItem(entry.key, entry.value);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  return errors;
+}
+
+function resultFailure(result: unknown): unknown | null {
+  if (
+    result &&
+    typeof result === 'object' &&
+    'success' in result &&
+    (result as { success?: unknown }).success === false
+  ) {
+    return (result as { error?: unknown }).error ?? new Error('La escritura devolvió success=false.');
+  }
+  return null;
+}
+
+function dispatchLifestyleRestore(): void {
+  try {
+    if (typeof window !== 'undefined' && typeof Event === 'function') {
+      window.dispatchEvent(new Event(LIFESTYLE_RESTORE_EVENT));
+    }
+  } catch {
+    // El evento es sólo para refrescar la UI; no invalida la operación.
+  }
+}
+
+async function snapshotSqliteIfNeeded(): Promise<{
+  db: Awaited<ReturnType<typeof getDb>> | null;
+  snapshot: SqliteStateSnapshot | null;
+}> {
+  if (!isSqliteRuntimeAvailable()) return { db: null, snapshot: null };
+  const db = await getDb();
+  const snapshot = await snapshotSqliteState(db, {
+    tables: [...SQLITE_SNAPSHOT_TABLES],
+    prefKeys: [...SQLITE_SNAPSHOT_PREF_KEYS],
+  });
+  return { db, snapshot };
+}
+
 export async function importBackupPayload(
   raw: unknown,
   deps: BackupTransferDeps,
 ): Promise<boolean> {
+  // Fase 1: validar y normalizar completamente en memoria. Nada se escribe
+  // hasta que todo el payload (incluida la versión) sea aceptado.
+  let normalized: NormalizedBackupPayload;
   try {
-    const parsed = (raw ?? {}) as BackupImportData;
-
-    if (!Array.isArray(parsed.items)) {
-      throw new Error('Formato de archivo inválido');
-    }
-
-    const validItems: Item[] = parsed.items
-      .map((entry: unknown) => normalizeItem(entry))
-      .filter((i: Item | null): i is Item => i !== null);
-
-    if (validItems.length === 0 && parsed.items.length > 0) {
-      throw new Error('El archivo no contiene artículos válidos.');
-    }
-
-    const previousItems = deps.getSnapshot().items;
-
-    const importedItems = await Promise.all(
-      validItems.map(async (item) => {
-        if (!item.imageData?.startsWith('data:image/')) return item;
-        const stored = await persistImageToDisk(item.imageData, item.id);
-        return stored === item.imageData ? item : { ...item, imageData: stored };
-      }),
-    );
-
-    const rawAccounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
-    const validAccounts = rawAccounts
-      .map((entry: unknown) => normalizeAccount(entry))
-      .filter((a: Account | null): a is Account => a !== null);
-
-    const rawTransactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-    const validTransactions = pruneTransactions(
-      rawTransactions
-        .map((entry: unknown) => normalizeTransaction(entry))
-        .filter((t: Transaction | null): t is Transaction => t !== null),
-      validAccounts,
-    );
-
-    const rawGoals = Array.isArray(parsed.savingsGoals) ? parsed.savingsGoals : [];
-    const validGoals = rawGoals
-      .map((entry: unknown) => normalizeSavingsGoal(entry))
-      .filter((g: SavingsGoal | null): g is SavingsGoal => g !== null);
-
-    const rawRecurring = Array.isArray(parsed.recurringExpenses)
-      ? parsed.recurringExpenses
-      : [];
-    const validRecurring = rawRecurring
-      .map((entry: unknown) => normalizeRecurringExpense(entry))
-      .filter((e: RecurringExpense | null): e is RecurringExpense => e !== null);
-
-    const rawDebts = Array.isArray(parsed.debts) ? parsed.debts : [];
-    const validDebts = rawDebts
-      .map((entry: unknown) => normalizeDebt(entry))
-      .filter((d: Debt | null): d is Debt => d !== null);
-
-    const nextPrefs = normalizePrefs(parsed.prefs);
-
-    const parsedCategories = normalizeCategoryNames(
-      parsed.categories,
-      CATEGORY_MAX_LENGTH,
-    );
-    const safeCategories =
-      parsedCategories.length > 0 ? parsedCategories : [...DEFAULT_CATEGORIES];
-    mergeItemCategories(importedItems, safeCategories);
-
-    let restoredLifestyle = false;
-    if (
-      parsed.tasksState &&
-      typeof parsed.tasksState === 'object' &&
-      (Array.isArray(parsed.tasksState.taskLists) || Array.isArray(parsed.tasksState.tasks))
-    ) {
-      const nextTaskLists =
-        Array.isArray(parsed.tasksState.taskLists) && parsed.tasksState.taskLists.length > 0
-          ? parsed.tasksState.taskLists
-          : DEFAULT_TASK_LISTS;
-      const nextTasks = Array.isArray(parsed.tasksState.tasks) ? parsed.tasksState.tasks : [];
-      writeJson(EXTRA_KEYS.TASKS, { taskLists: nextTaskLists, tasks: nextTasks });
-      restoredLifestyle = true;
-    }
-
-    if (Array.isArray(parsed.habits)) {
-      const importedHabits = normalizeHabits(parsed.habits);
-      writeJson(EXTRA_KEYS.HABITS, importedHabits);
-      restoredLifestyle = true;
-    }
-
-    if (
-      parsed.groceryState &&
-      typeof parsed.groceryState === 'object' &&
-      (Array.isArray(parsed.groceryState.pantryItems) ||
-        Array.isArray(parsed.groceryState.groceryReceipts))
-    ) {
-      writeJson(EXTRA_KEYS.GROCERY, {
-        pantryItems: Array.isArray(parsed.groceryState.pantryItems)
-          ? parsed.groceryState.pantryItems
-          : [],
-        groceryReceipts: Array.isArray(parsed.groceryState.groceryReceipts)
-          ? parsed.groceryState.groceryReceipts
-          : [],
-      });
-      restoredLifestyle = true;
-    }
-
-    if (Array.isArray(parsed.studies)) {
-      writeJson(EXTRA_KEYS.STUDIES, parsed.studies);
-      restoredLifestyle = true;
-    }
-
-    if (
-      parsed.studyCourses !== undefined &&
-      parsed.studyCourses !== null &&
-      typeof parsed.studyCourses === 'object'
-    ) {
-      await saveStudyCoursesData(normalizeStudyCoursesData(parsed.studyCourses));
-      restoredLifestyle = true;
-    } else if (Array.isArray(parsed.studies)) {
-      const currentStudyCourses = loadStudyCoursesDataSync();
-      if (
-        currentStudyCourses.tracks.length === 0 &&
-        currentStudyCourses.courses.length === 0 &&
-        currentStudyCourses.checkpoints.length === 0 &&
-        currentStudyCourses.sessions.length === 0
-      ) {
-        const migrated = migrateLegacyStudiesToCourses(parsed.studies as StudyItem[]);
-        if (migrated.courses.length > 0) {
-          await saveStudyCoursesData(migrated);
-          restoredLifestyle = true;
-        }
-      }
-    }
-
-    if (Array.isArray(parsed.personalProjects) || Array.isArray(parsed.projectCategories)) {
-      const currentProjects = normalizeProjectList(readJson<unknown>(EXTRA_KEYS.PROJECTS, []));
-      const nextProjects = Array.isArray(parsed.personalProjects)
-        ? normalizeProjectList(parsed.personalProjects)
-        : currentProjects;
-      const nextProjectCategories = normalizeProjectCategories(
-        parsed.projectCategories,
-        nextProjects,
-      );
-      if (Array.isArray(parsed.personalProjects)) {
-        writeJson(EXTRA_KEYS.PROJECTS, nextProjects);
-      }
-      saveProjectCategories(nextProjectCategories);
-      restoredLifestyle = true;
-    }
-
-    if (parsed.health && typeof parsed.health === 'object') {
-      const health = parsed.health as { meals?: unknown; logs?: unknown; records?: unknown };
-      writeJson(EXTRA_KEYS.HEALTH, {
-        meals: Array.isArray(health.meals) ? health.meals : [],
-        logs: Array.isArray(health.logs) ? health.logs : [],
-        records: Array.isArray(health.records) ? health.records : [],
-      });
-      restoredLifestyle = true;
-    }
-
-    if (parsed.homeCare && typeof parsed.homeCare === 'object') {
-      const homeCare = parsed.homeCare as { spaces?: unknown; maintenance?: unknown };
-      if (Array.isArray(homeCare.spaces)) {
-        const spaces = homeCare.spaces
-          .map((entry: unknown) => normalizeHomeSpace(entry))
-          .filter((space): space is HomeSpace => space !== null);
-        saveHomeSpaces(spaces);
-        restoredLifestyle = true;
-      }
-      if (Array.isArray(homeCare.maintenance)) {
-        const maintenance = homeCare.maintenance
-          .map((entry: unknown) => normalizeMaintenanceTask(entry))
-          .filter((task): task is HomeMaintenanceTask => task !== null);
-        saveHomeMaintenance(maintenance);
-        restoredLifestyle = true;
-      }
-    }
-
-    if (Array.isArray(parsed.debtItems)) {
-      const validDebtItems = parsed.debtItems
-        .map((entry: unknown) => normalizeDebtItem(entry))
-        .filter((debt): debt is DebtItem => debt !== null);
-      saveDebtItems(validDebtItems);
-      restoredLifestyle = true;
-    }
-
-    if (parsed.nutrition && typeof parsed.nutrition === 'object') {
-      const nutrition = parsed.nutrition as {
-        recipes?: unknown;
-        meals?: unknown;
-        weeklyPlan?: unknown;
-      };
-      let restoredNutrition = false;
-      if (Array.isArray(nutrition.recipes)) {
-        saveRecipes(nutrition.recipes as RecipeItem[]);
-        restoredNutrition = true;
-      }
-      if (Array.isArray(nutrition.meals)) {
-        saveMealLogs(nutrition.meals as MealLogEntry[]);
-        restoredNutrition = true;
-      }
-      if (Array.isArray(nutrition.weeklyPlan)) {
-        saveWeeklyMealPlan(nutrition.weeklyPlan as WeeklyMealPlanSlot[]);
-        restoredNutrition = true;
-      }
-      if (restoredNutrition) restoredLifestyle = true;
-    }
-
-    const nextCalendarEvents =
-      parsed.calendarEvents !== undefined
-        ? normalizeCalendarEventsList(parsed.calendarEvents)
-        : loadCalendarEvents();
-    const nextCalendarOverlays =
-      parsed.calendarOverlays !== undefined
-        ? normalizeOverlaySettings(parsed.calendarOverlays)
-        : loadCalendarOverlays();
-
-    if (parsed.calendarEvents !== undefined) {
-      saveCalendarEvents(nextCalendarEvents);
-    }
-    if (parsed.calendarOverlays !== undefined) {
-      saveCalendarOverlays(nextCalendarOverlays);
-    }
-
-    if (parsed.workout && typeof parsed.workout === 'object') {
-      if (Array.isArray(parsed.workout.routines)) {
-        deps.setRoutines(parsed.workout.routines);
-      }
-      if (Array.isArray(parsed.workout.sessions)) {
-        deps.setSessions(parsed.workout.sessions);
-      }
-    }
-
-    if (parsed.notes !== undefined) {
-      const importedNotes = (Array.isArray(parsed.notes) ? parsed.notes : [])
-        .map((entry: unknown) => normalizeNote(entry))
-        .filter(
-          (note): note is NonNullable<ReturnType<typeof normalizeNote>> => note !== null,
-        );
-      await saveNotes(importedNotes);
-    }
-
-    if (restoredLifestyle && typeof window !== 'undefined') {
-      window.dispatchEvent(new Event(LIFESTYLE_RESTORE_EVENT));
-    }
-
-    deps.init({
-      items: importedItems,
-      categories: safeCategories,
-      prefs: nextPrefs,
-      accounts: validAccounts,
-      transactions: validTransactions,
-      savingsGoals: validGoals,
-      recurringExpenses: validRecurring,
-      debts: validDebts,
-      calendarEvents: nextCalendarEvents,
-      calendarOverlays: nextCalendarOverlays,
-      view: 'list',
-    });
-
-    void deps.savePrefs(nextPrefs);
-
-    if (isTauri()) {
-      const nextRefs = new Set(
-        importedItems.map((i) => i.imageData).filter((ref): ref is string => Boolean(ref)),
-      );
-      for (const oldItem of previousItems) {
-        if (
-          oldItem.imageData &&
-          isLocalImageRef(oldItem.imageData) &&
-          !nextRefs.has(oldItem.imageData)
-        ) {
-          void deleteDiskImage(oldItem.imageData).catch(console.warn);
-        }
-      }
-    }
-
-    deps.showToast(
-      `Datos importados correctamente (${importedItems.length} artículos, ${validAccounts.length} cuentas, ${validGoals.length} metas)`,
-    );
-    return true;
-  } catch (err: unknown) {
+    normalized = normalizeBackupPayload(raw);
+  } catch (error) {
     const message =
-      err instanceof Error
-        ? err.message
-        : 'Error al leer el archivo. Asegúrate de que sea un backup válido.';
-    deps.showToast(message);
+      error instanceof Error
+        ? error.message
+        : 'Error al leer el archivo. Asegurate de que sea un backup válido.';
+    try {
+      deps.showToast(message);
+    } catch {
+      // La notificación no debe tapar el error de validación.
+    }
+    return false;
+  }
+
+  // Fase 2: snapshot de estado y almacenamiento antes de cualquier escritura.
+  const previousSnapshot = deps.getSnapshot();
+  const previousWorkout = deps.getWorkout();
+  const localStorageSnapshot = snapshotLocalStorage();
+  const previousLoadFailures = captureStorageLoadFailures();
+
+  let previousCalendarEvents: CalendarEventItem[];
+  let previousCalendarOverlays: CalendarOverlaySettings;
+  try {
+    previousCalendarEvents =
+      previousSnapshot.calendarEvents !== undefined
+        ? previousSnapshot.calendarEvents
+        : loadCalendarEvents();
+    previousCalendarOverlays =
+      previousSnapshot.calendarOverlays !== undefined
+        ? previousSnapshot.calendarOverlays
+        : loadCalendarOverlays();
+  } catch {
+    previousCalendarEvents = loadCalendarEvents();
+    previousCalendarOverlays = loadCalendarOverlays();
+  }
+
+  let sqliteDb: Awaited<ReturnType<typeof getDb>> | null = null;
+  let sqliteSnapshot: SqliteStateSnapshot | null = null;
+  let storageTouched = false;
+  let stateTouched = false;
+  let stage = 'preparar el guardado seguro';
+
+  try {
+    const sqliteState = await snapshotSqliteIfNeeded();
+    sqliteDb = sqliteState.db;
+    sqliteSnapshot = sqliteState.snapshot;
+
+    // Imágenes: persistir recién después de validar, registrando las nuevas
+    // referencias para poder borrarlas si la importación falla.
+    const previousImageRefs = new Set(
+      previousSnapshot.items
+        .map((item) => item.imageData)
+        .filter((ref): ref is string => Boolean(ref)),
+    );
+    const createdImageRefs: string[] = [];
+
+    const result: { restoredLifestyle: boolean } = { restoredLifestyle: false };
+    const failOnResult = (value: unknown, step: string) => {
+      const failure = resultFailure(value);
+      if (failure) throw new BackupPersistenceError(step, failure);
+    };
+
+    let nextCalendarEvents = previousCalendarEvents;
+    let nextCalendarOverlays = previousCalendarOverlays;
+
+    try {
+      // La importación explícita reemplaza datos corruptos por un payload ya
+      // validado: se limpian las fallas de carga para permitir la persistencia.
+      // Si algo falla, el registro original se restaura en el rollback.
+      resetStorageLoadFailures();
+
+      stage = 'las imágenes';
+      const importedItems = await Promise.all(
+        normalized.items.map(async (item) => {
+          if (!item.imageData?.startsWith('data:image/')) return item;
+          const stored = await persistImageToDisk(item.imageData, item.id);
+          if (stored === item.imageData) return item;
+          if (isLocalImageRef(stored) && !previousImageRefs.has(stored)) {
+            createdImageRefs.push(stored);
+          }
+          return { ...item, imageData: stored };
+        }),
+      );
+
+      // Copia defensiva: mutar categorías no debe tocar el snapshot previo.
+      const safeCategories = [...normalized.categories];
+      mergeItemCategories(importedItems, safeCategories);
+
+      if (normalized.hasTasksState) {
+        stage = 'las tareas';
+        writeLocalStorageJson(EXTRA_KEYS.TASKS, normalized.tasksState, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasHabits) {
+        stage = 'los hábitos';
+        writeLocalStorageJson(EXTRA_KEYS.HABITS, normalized.habits, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasGroceryState) {
+        stage = 'la despensa y tickets';
+        writeLocalStorageJson(EXTRA_KEYS.GROCERY, normalized.groceryState, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasStudies) {
+        stage = 'los estudios';
+        failOnResult(await saveStudies(normalized.studies), stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasStudyCourses && normalized.studyCourses) {
+        stage = 'cursos y rutas de estudio';
+        failOnResult(await saveStudyCoursesData(normalized.studyCourses), stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      } else if (normalized.hasStudies && normalized.studies.length > 0) {
+        const currentStudyCourses = loadStudyCoursesDataSync();
+        if (
+          currentStudyCourses.tracks.length === 0 &&
+          currentStudyCourses.courses.length === 0 &&
+          currentStudyCourses.checkpoints.length === 0 &&
+          currentStudyCourses.sessions.length === 0
+        ) {
+          const migrated = migrateLegacyStudiesToCourses(normalized.studies);
+          if (migrated.courses.length > 0) {
+            stage = 'cursos y rutas de estudio';
+            failOnResult(await saveStudyCoursesData(migrated), stage);
+            storageTouched = true;
+            result.restoredLifestyle = true;
+          }
+        }
+      }
+
+      if (normalized.hasPersonalProjects) {
+        stage = 'los proyectos personales';
+        failOnResult(await saveProjects(normalized.personalProjects), stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasPersonalProjects || normalized.hasProjectCategories) {
+        stage = 'las categorías de proyectos';
+        writeLocalStorageJson(
+          LS_PROJECT_CATEGORIES_KEY,
+          normalized.projectCategories,
+          stage,
+        );
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasHealth) {
+        stage = 'los datos de salud';
+        failOnResult(await saveHealth(normalized.health), stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasHomeSpaces) {
+        stage = 'los espacios del hogar';
+        writeLocalStorageJson(HOME_SPACES_KEY, normalized.homeSpaces, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasHomeMaintenance) {
+        stage = 'el mantenimiento del hogar';
+        writeLocalStorageJson(HOME_MAINTENANCE_KEY, normalized.homeMaintenance, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasDebtItems) {
+        stage = 'las deudas personales';
+        writeLocalStorageJson(DEBTS_STORAGE_KEY, normalized.debtItems, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasNutrition) {
+        if (normalized.nutrition.recipes !== undefined) {
+          stage = 'las recetas';
+          writeLocalStorageJson(
+            NUTRITION_STORAGE_KEYS.recipes,
+            normalized.nutrition.recipes,
+            stage,
+          );
+          storageTouched = true;
+          result.restoredLifestyle = true;
+        }
+        if (normalized.nutrition.meals !== undefined) {
+          stage = 'los registros de comidas';
+          writeLocalStorageJson(
+            NUTRITION_STORAGE_KEYS.meals,
+            normalized.nutrition.meals,
+            stage,
+          );
+          storageTouched = true;
+          result.restoredLifestyle = true;
+        }
+        if (normalized.nutrition.weeklyPlan !== undefined) {
+          stage = 'el plan semanal de comidas';
+          writeLocalStorageJson(
+            NUTRITION_STORAGE_KEYS.weeklyPlan,
+            normalized.nutrition.weeklyPlan,
+            stage,
+          );
+          storageTouched = true;
+          result.restoredLifestyle = true;
+        }
+      }
+
+      if (normalized.hasCalendarEvents) {
+        stage = 'los eventos del calendario';
+        nextCalendarEvents = normalized.calendarEvents;
+        writeLocalStorageJson(CALENDAR_STORAGE_KEY, nextCalendarEvents, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasCalendarOverlays && normalized.calendarOverlays) {
+        stage = 'las preferencias del calendario';
+        nextCalendarOverlays = normalized.calendarOverlays;
+        writeLocalStorageJson(CALENDAR_OVERLAY_STORAGE_KEY, nextCalendarOverlays, stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      if (normalized.hasWorkout) {
+        stage = 'las rutinas y sesiones de entrenamiento';
+        stateTouched = true;
+        if (normalized.workout.routines !== undefined) {
+          deps.setRoutines(normalized.workout.routines);
+        }
+        if (normalized.workout.sessions !== undefined) {
+          deps.setSessions(normalized.workout.sessions);
+        }
+      }
+
+      if (normalized.hasNotes) {
+        stage = 'las notas';
+        failOnResult(await saveNotes(normalized.notes), stage);
+        storageTouched = true;
+        result.restoredLifestyle = true;
+      }
+
+      stage = 'el estado principal';
+      stateTouched = true;
+      deps.init({
+        items: previousSnapshot.items,
+        categories: previousSnapshot.categories,
+        prefs: previousSnapshot.prefs,
+        accounts: previousSnapshot.accounts,
+        transactions: previousSnapshot.transactions,
+        savingsGoals: previousSnapshot.savingsGoals,
+        recurringExpenses: previousSnapshot.recurringExpenses,
+        debts: previousSnapshot.debts,
+        calendarEvents: previousCalendarEvents,
+        calendarOverlays: previousCalendarOverlays,
+        view: (previousSnapshot.view as InitPayload['view']) ?? 'home',
+      });
+
+      stage = 'las preferencias';
+      failOnResult(await deps.savePrefs(normalized.prefs), stage);
+
+      if (result.restoredLifestyle) dispatchLifestyleRestore();
+
+      if (isTauri()) {
+        const nextRefs = new Set(
+          importedItems
+            .map((item) => item.imageData)
+            .filter((ref): ref is string => Boolean(ref)),
+        );
+        for (const oldItem of previousSnapshot.items) {
+          if (
+            oldItem.imageData &&
+            isLocalImageRef(oldItem.imageData) &&
+            !nextRefs.has(oldItem.imageData)
+          ) {
+            void deleteDiskImage(oldItem.imageData).catch(console.warn);
+          }
+        }
+      }
+
+      deps.showToast(
+        `Datos importados correctamente (${importedItems.length} artículos, ${normalized.accounts.length} cuentas, ${normalized.savingsGoals.length} metas)`,
+      );
+      return true;
+    } catch (error) {
+      // Rollback: almacenamiento local, SQLite, imágenes nuevas y estado en memoria.
+      const rollbackErrors: unknown[] = [];
+
+      rollbackErrors.push(...restoreLocalStorageSnapshot(localStorageSnapshot));
+      if (sqliteDb && sqliteSnapshot) {
+        try {
+          await restoreSqliteState(sqliteDb, sqliteSnapshot);
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+      if (storageTouched) dispatchLifestyleRestore();
+
+      if (stateTouched) {
+        try {
+          deps.setRoutines(previousWorkout.routines);
+          deps.setSessions(previousWorkout.sessions);
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+        try {
+          deps.init({
+            items: previousSnapshot.items,
+            categories: previousSnapshot.categories,
+            prefs: previousSnapshot.prefs,
+            accounts: previousSnapshot.accounts,
+            transactions: previousSnapshot.transactions,
+            savingsGoals: previousSnapshot.savingsGoals,
+            recurringExpenses: previousSnapshot.recurringExpenses,
+            debts: previousSnapshot.debts,
+            calendarEvents: previousCalendarEvents,
+            calendarOverlays: previousCalendarOverlays,
+            view: (previousSnapshot.view as InitPayload['view']) ?? 'home',
+          });
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      if (createdImageRefs.length > 0) {
+        await Promise.all(
+          createdImageRefs.map(async (ref) => {
+            try {
+              await deleteDiskImage(ref);
+            } catch (rollbackError) {
+              rollbackErrors.push(rollbackError);
+            }
+          }),
+        );
+      }
+
+      restoreStorageLoadFailures(previousLoadFailures);
+
+      const reason =
+        error instanceof Error ? error.message : String(error ?? 'error desconocido');
+      const rollbackStatus =
+        rollbackErrors.length > 0
+          ? ' Además, no se pudo restaurar todo el estado anterior; revisá los datos antes de continuar.'
+          : ' Se restauró el estado anterior.';
+      const message = `No se pudo importar el backup al guardar ${stage}: ${reason}.${rollbackStatus}`;
+      try {
+        deps.showToast(message);
+      } catch {
+        // La notificación no debe tapar el error original.
+      }
+      return false;
+    }
+  } catch (error) {
+    const reason =
+      error instanceof Error ? error.message : String(error ?? 'error desconocido');
+    const message = `No se pudo importar el backup al preparar ${stage}: ${reason}. No se modificaron tus datos.`;
+    try {
+      deps.showToast(message);
+    } catch {
+      // La notificación no debe tapar el error original.
+    }
     return false;
   }
 }
+
+export { BackupValidationError };

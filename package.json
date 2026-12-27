@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "next lint",
+    "test": "node --import ./tests/resolve-ts-hook.mjs --test tests/*.test.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "tauri": "tauri"

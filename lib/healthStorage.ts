@@ -1,4 +1,9 @@
 import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
 import type {
   HealthLog,
   HealthMeal,
@@ -190,7 +195,7 @@ function normalizeList<T>(raw: unknown, normalize: (entry: unknown) => T | null)
   return raw.map(normalize).filter((entry): entry is T => entry !== null);
 }
 
-function normalizeHealthData(raw: unknown): HealthData {
+export function normalizeHealthData(raw: unknown): HealthData {
   if (!raw || typeof raw !== 'object') return emptyHealthData();
   const r = raw as Record<string, unknown>;
   return {
@@ -206,14 +211,31 @@ function readMirror(): HealthData | null {
     const raw = window.localStorage.getItem(LS_HEALTH_KEY);
     if (!raw) return null;
     return normalizeHealthData(JSON.parse(raw));
-  } catch {
+  } catch (error) {
+    recordStorageLoadFailure('health', error);
     return null;
   }
 }
 
 export async function loadHealth(): Promise<HealthData> {
   if (!isTauriEnv()) {
-    return readMirror() ?? emptyHealthData();
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure('health');
+      return emptyHealthData();
+    }
+    try {
+      const raw = window.localStorage.getItem(LS_HEALTH_KEY);
+      if (!raw) {
+        clearStorageLoadFailure('health');
+        return emptyHealthData();
+      }
+      const parsed = normalizeHealthData(JSON.parse(raw));
+      clearStorageLoadFailure('health');
+      return parsed;
+    } catch (error) {
+      recordStorageLoadFailure('health', error);
+      return emptyHealthData();
+    }
   }
 
   try {
@@ -227,6 +249,7 @@ export async function loadHealth(): Promise<HealthData> {
     );
 
     if (mealRows.length > 0 || logRows.length > 0 || recordRows.length > 0) {
+      clearStorageLoadFailure('health');
       return {
         meals: normalizeList(mealRows, normalizeHealthMeal),
         logs: normalizeList(logRows, normalizeHealthLog),
@@ -235,9 +258,12 @@ export async function loadHealth(): Promise<HealthData> {
     }
 
     // Primera ejecución en Tauri: migra el espejo de localStorage si existe.
-    return readMirror() ?? emptyHealthData();
+    const mirror = readMirror();
+    clearStorageLoadFailure('health');
+    return mirror ?? emptyHealthData();
   } catch (error) {
     console.error('Error cargando salud desde SQLite:', error);
+    recordStorageLoadFailure('health', error);
     return emptyHealthData();
   }
 }
@@ -251,6 +277,11 @@ async function replaceTable(
 }
 
 export async function saveHealth(data: HealthData): Promise<StorageWriteResult> {
+  try {
+    assertStorageLoadSucceeded('health');
+  } catch (error) {
+    return { success: false, error };
+  }
   // Mirror to localStorage even in Tauri: the automatic backup reads localStorage.
   if (typeof window !== 'undefined') {
     try {
@@ -263,7 +294,7 @@ export async function saveHealth(data: HealthData): Promise<StorageWriteResult> 
   if (!isTauriEnv()) return { success: true };
 
   try {
-    return await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await getDb();
 
       for (const meal of data.meals) {
@@ -351,6 +382,8 @@ export async function saveHealth(data: HealthData): Promise<StorageWriteResult> 
       await replaceTable(db, 'health_logs', data.logs.map((log) => log.id));
       await replaceTable(db, 'health_records', data.records.map((record) => record.id));
     });
+    if (!result.success) console.error('Error guardando salud en SQLite:', result.error);
+    return result;
   } catch (error) {
     console.error('Error guardando salud en SQLite:', error);
     return { success: false, error };

@@ -1,3 +1,9 @@
+import {
+  readLocalJsonValue,
+  writeLocalJsonValue,
+  type LocalWriteResult,
+} from './localStorageSafe';
+
 export const PROJECT_CATEGORY_MAX_LENGTH = 40;
 export const LS_PROJECT_CATEGORIES_KEY = 'depa.projectCategories.v1';
 
@@ -101,24 +107,22 @@ export function normalizeProjectCategories(
 }
 
 export function loadProjectCategories(): string[] {
-  if (typeof window === 'undefined') return [...DEFAULT_PROJECT_CATEGORIES];
-  try {
-    const raw = window.localStorage.getItem(LS_PROJECT_CATEGORIES_KEY);
-    if (!raw) return [...DEFAULT_PROJECT_CATEGORIES];
-    return normalizeProjectCategories(JSON.parse(raw));
-  } catch {
-    return [...DEFAULT_PROJECT_CATEGORIES];
-  }
+  return readLocalJsonValue(
+    LS_PROJECT_CATEGORIES_KEY,
+    'project_categories',
+    (parsed) => normalizeProjectCategories(parsed),
+    () => [...DEFAULT_PROJECT_CATEGORIES],
+    {
+      requireArray: true,
+      invalidMessage: 'Las categorías de proyectos guardadas tienen un formato inválido.',
+    },
+  );
 }
 
-export function saveProjectCategories(categories: readonly string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      LS_PROJECT_CATEGORIES_KEY,
-      JSON.stringify(normalizeProjectCategories(categories)),
-    );
-  } catch {
-    // Sin localStorage disponible: el estado en memoria sigue funcionando.
-  }
+export function saveProjectCategories(categories: readonly string[]): LocalWriteResult {
+  return writeLocalJsonValue(
+    LS_PROJECT_CATEGORIES_KEY,
+    'project_categories',
+    normalizeProjectCategories(categories),
+  );
 }

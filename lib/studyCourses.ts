@@ -1,4 +1,9 @@
 import { enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
 import type {
   Note,
   StudyCheckpoint,
@@ -15,7 +20,7 @@ import type {
 
 export const STUDY_COURSES_STORAGE_KEY = 'depa.studies.courses.v1';
 export const STUDY_COURSES_CHANGE_EVENT = 'depa:study-courses-changed';
-const STUDY_COURSES_SQLITE_KEY = 'study_courses_v1';
+export const STUDY_COURSES_SQLITE_KEY = 'study_courses_v1';
 
 export const STUDY_TRACK_STATUSES: readonly StudyTrackStatus[] = [
   'active',
@@ -457,8 +462,11 @@ function readLocalStudyCoursesData(): StudyCoursesData | null {
   try {
     const raw = window.localStorage.getItem(STUDY_COURSES_STORAGE_KEY);
     if (raw === null) return null;
-    return normalizeStudyCoursesData(JSON.parse(raw));
-  } catch {
+    const parsed = normalizeStudyCoursesData(JSON.parse(raw));
+    clearStorageLoadFailure('study_courses');
+    return parsed;
+  } catch (error) {
+    recordStorageLoadFailure('study_courses', error);
     return null;
   }
 }
@@ -471,7 +479,10 @@ export async function loadStudyCoursesData(): Promise<StudyCoursesData> {
   const local = readLocalStudyCoursesData();
   if (local !== null) return local;
 
-  if (!isTauriEnv()) return emptyStudyCoursesData();
+  if (!isTauriEnv()) {
+    if (typeof window === 'undefined') clearStorageLoadFailure('study_courses');
+    return emptyStudyCoursesData();
+  }
 
   try {
     const db = await getDb();
@@ -482,10 +493,16 @@ export async function loadStudyCoursesData(): Promise<StudyCoursesData> {
       ),
     );
     const raw = rows[0]?.value;
-    if (!raw) return emptyStudyCoursesData();
-    return normalizeStudyCoursesData(JSON.parse(raw));
+    if (!raw) {
+      clearStorageLoadFailure('study_courses');
+      return emptyStudyCoursesData();
+    }
+    const parsed = normalizeStudyCoursesData(JSON.parse(raw));
+    clearStorageLoadFailure('study_courses');
+    return parsed;
   } catch (error) {
     console.error('Error cargando cursos y rutas desde SQLite:', error);
+    recordStorageLoadFailure('study_courses', error);
     return emptyStudyCoursesData();
   }
 }
@@ -493,6 +510,11 @@ export async function loadStudyCoursesData(): Promise<StudyCoursesData> {
 export async function saveStudyCoursesData(
   data: StudyCoursesData,
 ): Promise<StudyCoursesWriteResult> {
+  try {
+    assertStorageLoadSucceeded('study_courses');
+  } catch (error) {
+    return { success: false, error };
+  }
   const normalized = normalizeStudyCoursesData(data);
   const serialized = JSON.stringify(normalized);
 
@@ -505,10 +527,15 @@ export async function saveStudyCoursesData(
     }
   }
 
-  if (!isTauriEnv()) return { success: true };
+  if (!isTauriEnv()) {
+    if (typeof window === 'undefined') {
+      return { success: false, error: new Error('El almacenamiento local no está disponible.') };
+    }
+    return { success: true };
+  }
 
   try {
-    return await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await getDb();
       await db.execute(
         `INSERT INTO app_prefs (key, value) VALUES ($1, $2)
@@ -516,6 +543,8 @@ export async function saveStudyCoursesData(
         [STUDY_COURSES_SQLITE_KEY, serialized],
       );
     });
+    if (!result.success) console.error('Error guardando cursos y rutas en SQLite:', result.error);
+    return result;
   } catch (error) {
     console.error('Error guardando cursos y rutas en SQLite:', error);
     return { success: false, error };

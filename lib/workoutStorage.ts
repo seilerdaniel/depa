@@ -4,6 +4,17 @@ import {
   getDb,
   withSqliteRetry,
 } from './sqlite';
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
+import type { StorageDomain } from './storageHealth';
+
+export interface WorkoutWriteResult {
+  success: boolean;
+  error?: unknown;
+}
 import type {
   EffortLevel,
   ExerciseSetLog,
@@ -14,8 +25,10 @@ import type {
   WorkoutSession,
 } from './types';
 
-const LS_ROUTINES_KEY = 'depa.workoutRoutines.v1';
-const LS_SESSIONS_KEY = 'depa.workoutSessions.v1';
+export const WORKOUT_ROUTINES_STORAGE_KEY = 'depa.workoutRoutines.v1';
+export const WORKOUT_SESSIONS_STORAGE_KEY = 'depa.workoutSessions.v1';
+const LS_ROUTINES_KEY = WORKOUT_ROUTINES_STORAGE_KEY;
+const LS_SESSIONS_KEY = WORKOUT_SESSIONS_STORAGE_KEY;
 
 const VALID_FOCUS: ReadonlySet<WorkoutFocus> = new Set([
   'fuerza',
@@ -249,15 +262,29 @@ export function normalizeSession(raw: unknown): WorkoutSession | null {
 }
 
 export async function loadWorkoutRoutines(): Promise<WorkoutRoutine[]> {
+  const domain: StorageDomain = 'workout_routines';
   if (!isTauriEnv()) {
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure(domain);
+      return [];
+    }
     try {
       const raw = window.localStorage.getItem(LS_ROUTINES_KEY);
-      if (!raw) return [];
+      if (!raw) {
+        clearStorageLoadFailure(domain);
+        return [];
+      }
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? parsed.map(normalizeRoutine).filter((x): x is WorkoutRoutine => x !== null)
-        : [];
-    } catch {
+      if (!Array.isArray(parsed)) {
+        throw new Error('Las rutinas guardadas tienen un formato inválido.');
+      }
+      const routines = parsed
+        .map(normalizeRoutine)
+        .filter((x): x is WorkoutRoutine => x !== null);
+      clearStorageLoadFailure(domain);
+      return routines;
+    } catch (err) {
+      recordStorageLoadFailure(domain, err);
       return [];
     }
   }
@@ -268,22 +295,37 @@ export async function loadWorkoutRoutines(): Promise<WorkoutRoutine[]> {
         'SELECT * FROM workout_routines ORDER BY createdAt ASC',
       ),
     );
+    clearStorageLoadFailure(domain);
     return rows.map(normalizeRoutine).filter((x): x is WorkoutRoutine => x !== null);
   } catch (err) {
     console.error('Error cargando rutinas desde SQLite:', err);
+    recordStorageLoadFailure(domain, err);
     return [];
   }
 }
 
-export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<void> {
+export async function saveWorkoutRoutines(
+  routines: WorkoutRoutine[],
+): Promise<WorkoutWriteResult> {
+  const domain: StorageDomain = 'workout_routines';
+  try {
+    assertStorageLoadSucceeded(domain);
+  } catch (error) {
+    return { success: false, error };
+  }
   if (!isTauriEnv()) {
+    if (typeof window === 'undefined') {
+      return { success: false, error: new Error('El almacenamiento local no está disponible.') };
+    }
     try {
       window.localStorage.setItem(LS_ROUTINES_KEY, JSON.stringify(routines));
-    } catch { }
-    return;
+      return { success: true };
+    } catch (error) {
+      return { success: false, error };
+    }
   }
   try {
-    await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await ensureWorkoutTables();
       for (const r of routines) {
         await db.execute(
@@ -315,21 +357,38 @@ export async function saveWorkoutRoutines(routines: WorkoutRoutine[]): Promise<v
       // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
       await deleteSqliteOrphans(db, 'workout_routines', 'id', routines.map((r) => r.id));
     });
+    if (!result.success) console.error('Error guardando rutinas en SQLite:', result.error);
+    return result;
   } catch (err) {
     console.error('Error guardando rutinas en SQLite:', err);
+    return { success: false, error: err };
   }
 }
 
 export async function loadWorkoutSessions(): Promise<WorkoutSession[]> {
+  const domain: StorageDomain = 'workout_sessions';
   if (!isTauriEnv()) {
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure(domain);
+      return [];
+    }
     try {
       const raw = window.localStorage.getItem(LS_SESSIONS_KEY);
-      if (!raw) return [];
+      if (!raw) {
+        clearStorageLoadFailure(domain);
+        return [];
+      }
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? parsed.map(normalizeSession).filter((x): x is WorkoutSession => x !== null)
-        : [];
-    } catch {
+      if (!Array.isArray(parsed)) {
+        throw new Error('Las sesiones de entrenamiento guardadas tienen un formato inválido.');
+      }
+      const sessions = parsed
+        .map(normalizeSession)
+        .filter((x): x is WorkoutSession => x !== null);
+      clearStorageLoadFailure(domain);
+      return sessions;
+    } catch (err) {
+      recordStorageLoadFailure(domain, err);
       return [];
     }
   }
@@ -340,22 +399,37 @@ export async function loadWorkoutSessions(): Promise<WorkoutSession[]> {
         'SELECT * FROM workout_sessions ORDER BY date DESC, createdAt DESC',
       ),
     );
+    clearStorageLoadFailure(domain);
     return rows.map(normalizeSession).filter((x): x is WorkoutSession => x !== null);
   } catch (err) {
     console.error('Error cargando sesiones de entrenamiento desde SQLite:', err);
+    recordStorageLoadFailure(domain, err);
     return [];
   }
 }
 
-export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<void> {
+export async function saveWorkoutSessions(
+  sessions: WorkoutSession[],
+): Promise<WorkoutWriteResult> {
+  const domain: StorageDomain = 'workout_sessions';
+  try {
+    assertStorageLoadSucceeded(domain);
+  } catch (error) {
+    return { success: false, error };
+  }
   if (!isTauriEnv()) {
+    if (typeof window === 'undefined') {
+      return { success: false, error: new Error('El almacenamiento local no está disponible.') };
+    }
     try {
       window.localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify(sessions));
-    } catch { }
-    return;
+      return { success: true };
+    } catch (error) {
+      return { success: false, error };
+    }
   }
   try {
-    await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await ensureWorkoutTables();
       for (const s of sessions) {
         await db.execute(
@@ -387,7 +461,11 @@ export async function saveWorkoutSessions(sessions: WorkoutSession[]): Promise<v
       // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
       await deleteSqliteOrphans(db, 'workout_sessions', 'id', sessions.map((s) => s.id));
     });
+    if (!result.success)
+      console.error('Error guardando sesiones de entrenamiento en SQLite:', result.error);
+    return result;
   } catch (err) {
     console.error('Error guardando sesiones de entrenamiento en SQLite:', err);
+    return { success: false, error: err };
   }
 }

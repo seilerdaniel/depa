@@ -1,8 +1,18 @@
 import type { Note, NoteChecklistItem, NoteColorId } from './types';
 import { enqueueSqliteSave, getDb, withSqliteRetry, deleteSqliteOrphans } from './sqlite'; // 👈 IMPORTAMOS LA CONEXIÓN OFICIAL
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
 
 const VALID_COLORS: NoteColorId[] = ['default', 'mint', 'amber', 'coral', 'sky', 'lavender'];
 export const LS_NOTES_KEY = 'depa_notes_v1';
+
+export interface NotesWriteResult {
+  success: boolean;
+  error?: unknown;
+}
 
 function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -95,14 +105,25 @@ export function normalizeNote(raw: unknown): Note | null {
 
 export async function loadNotes(): Promise<Note[]> {
   if (!isTauriEnv()) {
-    if (typeof window === 'undefined') return [];
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure('notes');
+      return [];
+    }
     try {
       const raw = window.localStorage.getItem(LS_NOTES_KEY);
-      if (!raw) return [];
+      if (!raw) {
+        clearStorageLoadFailure('notes');
+        return [];
+      }
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      return parsed.map(normalizeNote).filter((n): n is Note => n !== null);
-    } catch {
+      if (!Array.isArray(parsed)) {
+        throw new Error('Las notas guardadas en el navegador tienen un formato inválido.');
+      }
+      const notes = parsed.map(normalizeNote).filter((n): n is Note => n !== null);
+      clearStorageLoadFailure('notes');
+      return notes;
+    } catch (error) {
+      recordStorageLoadFailure('notes', error);
       return [];
     }
   }
@@ -114,23 +135,35 @@ export async function loadNotes(): Promise<Note[]> {
         'SELECT * FROM notes ORDER BY pinned DESC, updatedAt DESC'
       ),
     );
+    clearStorageLoadFailure('notes');
     return rows.map(normalizeNote).filter((n): n is Note => n !== null);
   } catch (err) {
     console.error('Error cargando notas desde SQLite:', err);
+    recordStorageLoadFailure('notes', err);
     return [];
   }
 }
 
-export async function saveNotes(notes: Note[]): Promise<void> {
+export async function saveNotes(notes: Note[]): Promise<NotesWriteResult> {
+  try {
+    assertStorageLoadSucceeded('notes');
+  } catch (error) {
+    return { success: false, error };
+  }
   if (!isTauriEnv()) {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(LS_NOTES_KEY, JSON.stringify(notes));
+    if (typeof window === 'undefined') {
+      return { success: false, error: new Error('El almacenamiento local no está disponible.') };
     }
-    return;
+    try {
+      window.localStorage.setItem(LS_NOTES_KEY, JSON.stringify(notes));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error };
+    }
   }
 
   try {
-    await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await getDb(); // 👈 USAMOS LA CONEXIÓN OFICIAL
 
       for (const note of notes) {
@@ -167,7 +200,10 @@ export async function saveNotes(notes: Note[]): Promise<void> {
       // Purga de huérfanos al final: si algo falla antes, no se pierden filas.
       await deleteSqliteOrphans(db, 'notes', 'id', notes.map((n) => n.id));
     });
+    if (!result.success) console.error('Error guardando notas en SQLite:', result.error);
+    return result;
   } catch (err) {
     console.error('Error guardando notas en SQLite:', err);
+    return { success: false, error: err };
   }
 }

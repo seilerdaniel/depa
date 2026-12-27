@@ -1,4 +1,9 @@
 import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
 import { normalizeProjectCategoryName } from './projectCategories';
 import type {
   PersonalProject,
@@ -263,12 +268,21 @@ function serializeProjectMeta(project: PersonalProject): string {
 
 export async function loadProjects(): Promise<PersonalProject[]> {
   if (!isTauriEnv()) {
-    if (typeof window === 'undefined') return [];
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure('projects');
+      return [];
+    }
     try {
       const raw = window.localStorage.getItem(LS_PROJECTS_KEY);
-      if (!raw) return [];
-      return normalizeProjectList(JSON.parse(raw));
-    } catch {
+      if (!raw) {
+        clearStorageLoadFailure('projects');
+        return [];
+      }
+      const parsed = normalizeProjectList(JSON.parse(raw));
+      clearStorageLoadFailure('projects');
+      return parsed;
+    } catch (error) {
+      recordStorageLoadFailure('projects', error);
       return [];
     }
   }
@@ -290,28 +304,39 @@ export async function loadProjects(): Promise<PersonalProject[]> {
           // Ignorar si localStorage no está disponible.
         }
       }
+      clearStorageLoadFailure('projects');
       return normalized;
     }
 
     // Primera ejecución en Tauri: migra el espejo de localStorage si existe.
     if (typeof window !== 'undefined') {
-      const raw = window.localStorage.getItem(LS_PROJECTS_KEY);
-      if (raw) {
-        try {
-          return normalizeProjectList(JSON.parse(raw));
-        } catch {
-          return [];
+      try {
+        const raw = window.localStorage.getItem(LS_PROJECTS_KEY);
+        if (raw) {
+          const parsed = normalizeProjectList(JSON.parse(raw));
+          clearStorageLoadFailure('projects');
+          return parsed;
         }
+      } catch (mirrorError) {
+        recordStorageLoadFailure('projects', mirrorError);
+        return [];
       }
     }
+    clearStorageLoadFailure('projects');
     return [];
   } catch (error) {
     console.error('Error cargando proyectos desde SQLite:', error);
+    recordStorageLoadFailure('projects', error);
     return [];
   }
 }
 
 export async function saveProjects(projects: PersonalProject[]): Promise<StorageWriteResult> {
+  try {
+    assertStorageLoadSucceeded('projects');
+  } catch (error) {
+    return { success: false, error };
+  }
   // Mirror to localStorage even in Tauri: the automatic backup reads localStorage.
   if (typeof window !== 'undefined') {
     try {
@@ -324,7 +349,7 @@ export async function saveProjects(projects: PersonalProject[]): Promise<Storage
   if (!isTauriEnv()) return { success: true };
 
   try {
-    return await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await getDb();
 
       for (const project of projects) {
@@ -373,6 +398,8 @@ export async function saveProjects(projects: PersonalProject[]): Promise<Storage
         projects.map((project) => project.id),
       );
     });
+    if (!result.success) console.error('Error guardando proyectos en SQLite:', result.error);
+    return result;
   } catch (error) {
     console.error('Error guardando proyectos en SQLite:', error);
     return { success: false, error };

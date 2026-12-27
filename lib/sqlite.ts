@@ -10,6 +10,27 @@ const isTauri = () =>
 let dbPromise: Promise<Database> | null = null;
 let writeQueue: Promise<unknown> = Promise.resolve();
 
+export class SqliteUnavailableError extends Error {
+  readonly code = 'SQLITE_UNAVAILABLE';
+
+  constructor(message = 'SQLite solo está disponible en la aplicación de escritorio.') {
+    super(message);
+    this.name = 'SqliteUnavailableError';
+  }
+}
+
+export function isSqliteRuntimeAvailable(): boolean {
+  return isTauri();
+}
+
+export function isSqliteUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    ((error as { code?: unknown }).code === 'SQLITE_UNAVAILABLE' ||
+      error.name === 'SqliteUnavailableError')
+  );
+}
+
 export function isSqliteRetryableError(err: unknown): boolean {
   const message =
     err instanceof Error
@@ -31,7 +52,7 @@ export function isSqliteRetryableError(err: unknown): boolean {
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
+    setTimeout(resolve, ms);
   });
 }
 
@@ -114,13 +135,10 @@ export async function deleteSqliteOrphans(
 
 export async function getDb(): Promise<Database> {
   if (!isTauri()) {
-    return {
-      select: async <T>(): Promise<T> => [] as unknown as T,
-      execute: async () => ({
-        rowsAffected: 0,
-        lastInsertId: 0,
-      }),
-    } as unknown as Database;
+    // Antes se devolvía una base "no-op" que hacía creer que las lecturas
+    // eran vacías y que las escrituras se guardaban. Ahora el modo web debe
+    // usar explícitamente su respaldo local o reportar que no puede persistir.
+    throw new SqliteUnavailableError();
   }
 
   if (dbPromise) return dbPromise;
@@ -160,4 +178,127 @@ export async function getDb(): Promise<Database> {
   });
 
   return dbPromise;
+}
+
+export interface SqliteTableSnapshot {
+  table: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface SqliteStateSnapshot {
+  tables: SqliteTableSnapshot[];
+  prefs: {
+    keys: string[];
+    rows: Array<{ key: string; value: string }>;
+  } | null;
+}
+
+export interface SqliteSnapshotOptions {
+  tables: readonly string[];
+  prefKeys?: readonly string[];
+}
+
+function quoteIdentifier(identifier: string): string {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Toma una foto de las tablas indicadas para poder restaurarlas si una
+ * escritura compuesta falla a mitad de camino. Es la base de la estrategia de
+ * rollback por compensación, necesaria porque el pool de plugin-sql no permite
+ * garantizar que BEGIN/COMMIT viajen por la misma conexión.
+ */
+export async function snapshotSqliteState(
+  db: Database,
+  options: SqliteSnapshotOptions,
+): Promise<SqliteStateSnapshot> {
+  const tables: SqliteTableSnapshot[] = [];
+
+  for (const table of options.tables) {
+    const info = await db.select<Array<{ name?: unknown }>>(
+      `PRAGMA table_info(${quoteIdentifier(table)})`,
+    );
+    const columns = Array.isArray(info)
+      ? info
+          .map((entry) => (typeof entry?.name === 'string' ? entry.name : ''))
+          .filter((name): name is string => Boolean(name))
+      : [];
+    if (columns.length === 0) {
+      tables.push({ table, columns: [], rows: [] });
+      continue;
+    }
+    const rows = await db.select<Record<string, unknown>[]>(
+      `SELECT * FROM ${quoteIdentifier(table)}`,
+    );
+    tables.push({
+      table,
+      columns,
+      rows: Array.isArray(rows) ? rows.map((row) => ({ ...row })) : [],
+    });
+  }
+
+  let prefs: SqliteStateSnapshot['prefs'] = null;
+  if (options.prefKeys && options.prefKeys.length > 0) {
+    const keys = Array.from(new Set(options.prefKeys));
+    const placeholders = keys.map((_, index) => `$${index + 1}`).join(', ');
+    let rows: Array<{ key: string; value: string }> = [];
+    try {
+      const raw = await db.select<Array<{ key?: unknown; value?: unknown }>>(
+        `SELECT key, value FROM app_prefs WHERE key IN (${placeholders})`,
+        keys,
+      );
+      rows = (Array.isArray(raw) ? raw : [])
+        .filter(
+          (row): row is { key: string; value: string } =>
+            typeof row?.key === 'string' && typeof row?.value === 'string',
+        )
+        .map((row) => ({ key: row.key, value: row.value }));
+    } catch {
+      // La tabla app_prefs puede no existir todavía en una instalación nueva.
+      rows = [];
+    }
+    prefs = { keys, rows };
+  }
+
+  return { tables, prefs };
+}
+
+/** Restaura una foto previa de SQLite (rollback por compensación). */
+export async function restoreSqliteState(
+  db: Database,
+  snapshot: SqliteStateSnapshot,
+): Promise<void> {
+  for (const tableSnapshot of snapshot.tables) {
+    if (!tableSnapshot.table || tableSnapshot.columns.length === 0) continue;
+    const table = quoteIdentifier(tableSnapshot.table);
+    await db.execute(`DELETE FROM ${table}`);
+    if (tableSnapshot.rows.length === 0) continue;
+
+    const columns = tableSnapshot.columns.map(quoteIdentifier);
+    const placeholders = tableSnapshot.columns
+      .map((_, index) => `$${index + 1}`)
+      .join(', ');
+    const insertSql = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`;
+
+    for (const row of tableSnapshot.rows) {
+      const values = tableSnapshot.columns.map((column) => {
+        const value = row[column];
+        return value === undefined ? null : value;
+      });
+      await db.execute(insertSql, values);
+    }
+  }
+
+  if (snapshot.prefs && snapshot.prefs.keys.length > 0) {
+    const keys = snapshot.prefs.keys;
+    const placeholders = keys.map((_, index) => `$${index + 1}`).join(', ');
+    await db.execute(`DELETE FROM app_prefs WHERE key IN (${placeholders})`, keys);
+    for (const row of snapshot.prefs.rows) {
+      await db.execute(
+        'INSERT INTO app_prefs (key, value) VALUES ($1, $2)',
+        [row.key, row.value],
+      );
+    }
+  }
 }

@@ -1,4 +1,9 @@
 import { deleteSqliteOrphans, enqueueSqliteSave, getDb, withSqliteRetry } from './sqlite';
+import {
+  assertStorageLoadSucceeded,
+  clearStorageLoadFailure,
+  recordStorageLoadFailure,
+} from './storageHealth';
 import type { StudyItem, StudyKind, StudyStatus } from './types';
 
 export const LS_STUDIES_KEY = 'depa.studies.v1';
@@ -111,12 +116,21 @@ function normalizeList(raw: unknown): StudyItem[] {
 
 export async function loadStudies(): Promise<StudyItem[]> {
   if (!isTauriEnv()) {
-    if (typeof window === 'undefined') return [];
+    if (typeof window === 'undefined') {
+      clearStorageLoadFailure('studies');
+      return [];
+    }
     try {
       const raw = window.localStorage.getItem(LS_STUDIES_KEY);
-      if (!raw) return [];
-      return normalizeList(JSON.parse(raw));
-    } catch {
+      if (!raw) {
+        clearStorageLoadFailure('studies');
+        return [];
+      }
+      const parsed = normalizeList(JSON.parse(raw));
+      clearStorageLoadFailure('studies');
+      return parsed;
+    } catch (error) {
+      recordStorageLoadFailure('studies', error);
       return [];
     }
   }
@@ -128,21 +142,40 @@ export async function loadStudies(): Promise<StudyItem[]> {
         'SELECT * FROM study_items ORDER BY updatedAt DESC',
       ),
     );
-    if (rows.length > 0) return normalizeList(rows);
+    if (rows.length > 0) {
+      clearStorageLoadFailure('studies');
+      return normalizeList(rows);
+    }
 
     // Primera ejecución en Tauri: migra el espejo de localStorage si existe.
     if (typeof window !== 'undefined') {
-      const raw = window.localStorage.getItem(LS_STUDIES_KEY);
-      if (raw) return normalizeList(JSON.parse(raw));
+      try {
+        const raw = window.localStorage.getItem(LS_STUDIES_KEY);
+        if (raw) {
+          const parsed = normalizeList(JSON.parse(raw));
+          clearStorageLoadFailure('studies');
+          return parsed;
+        }
+      } catch (mirrorError) {
+        recordStorageLoadFailure('studies', mirrorError);
+        return [];
+      }
     }
+    clearStorageLoadFailure('studies');
     return [];
   } catch (error) {
     console.error('Error cargando estudios desde SQLite:', error);
+    recordStorageLoadFailure('studies', error);
     return [];
   }
 }
 
 export async function saveStudies(studies: StudyItem[]): Promise<StorageWriteResult> {
+  try {
+    assertStorageLoadSucceeded('studies');
+  } catch (error) {
+    return { success: false, error };
+  }
   // Mirror to localStorage even in Tauri: the automatic backup reads localStorage.
   if (typeof window !== 'undefined') {
     try {
@@ -155,7 +188,7 @@ export async function saveStudies(studies: StudyItem[]): Promise<StorageWriteRes
   if (!isTauriEnv()) return { success: true };
 
   try {
-    return await enqueueSqliteSave(async () => {
+    const result = await enqueueSqliteSave(async () => {
       const db = await getDb();
 
       for (const study of studies) {
@@ -203,6 +236,8 @@ export async function saveStudies(studies: StudyItem[]): Promise<StorageWriteRes
       // Purga de huérfanos al final: si el guardado falla antes, no se pierden filas.
       await deleteSqliteOrphans(db, 'study_items', 'id', studies.map((study) => study.id));
     });
+    if (!result.success) console.error('Error guardando estudios en SQLite:', result.error);
+    return result;
   } catch (error) {
     console.error('Error guardando estudios en SQLite:', error);
     return { success: false, error };
