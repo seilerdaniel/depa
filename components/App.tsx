@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { AppProvider, useData, useFinance, useTasks, useUI } from '@/state/AppProvider';
 import type { View } from '@/lib/types';
 import { CalendarSection } from '@/components/CalendarSection';
 import {
+  buildMonthAnchorsForRange,
   toIsoDateLocal,
   type CalendarOverlayCandidate,
 } from '@/lib/calendarAgenda';
@@ -47,9 +48,8 @@ function toMonthDayIso(
 }
 
 function AgendaSectionView() {
-  const { tasks } = useTasks();
+  const { tasks, toggleTaskCompleted } = useTasks();
   const finance = useFinance();
-  const todayIso = useMemo(() => toIsoDateLocal(new Date()), []);
   const [maintenanceTasks, setMaintenanceTasks] = useState<HomeMaintenanceTask[]>(() =>
     typeof window === 'undefined' ? [] : loadHomeMaintenance(),
   );
@@ -64,96 +64,121 @@ function AgendaSectionView() {
     };
   }, []);
 
-  const overlayCandidates = useMemo<CalendarOverlayCandidate[]>(() => {
-    const list: CalendarOverlayCandidate[] = [];
+  const resolveOverlayCandidates = useCallback(
+    (startIso: string, endIso: string): CalendarOverlayCandidate[] => {
+      const list: CalendarOverlayCandidate[] = [];
+      const monthAnchors = buildMonthAnchorsForRange(startIso, endIso);
 
-    // 1. Vencimientos de tareas
-    for (const t of tasks ?? []) {
-      if (!t.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) continue;
-      list.push({
-        id: `task_${t.id}`,
-        source: 'tasks',
-        title: t.title,
-        date: t.dueDate,
-        subtitle: t.completed ? 'Tarea completada' : 'Vencimiento de tarea',
-        done: Boolean(t.completed),
-      });
-    }
-
-    // 2. Servicios fijos / gastos recurrentes
-    for (const rec of finance.recurringExpenses ?? []) {
-      const iso = toMonthDayIso(rec.dueDay, todayIso);
-      if (!iso) continue;
-      const paidThisMonth =
-        typeof rec.lastPaidMonth === 'string' && rec.lastPaidMonth === todayIso.slice(0, 7);
-      list.push({
-        id: `rec_${rec.id}`,
-        source: 'recurring',
-        title: rec.name || 'Servicio recurrente',
-        date: iso,
-        subtitle: rec.category ? `Servicio fijo · ${rec.category}` : 'Servicio fijo / recurrente',
-        done: paidThisMonth,
-      });
-    }
-
-    // 3. Cierres y vencimientos de tarjetas de crédito
-    for (const acc of finance.accounts ?? []) {
-      if (acc.type !== 'tarjeta') continue;
-      const cardLabel = acc.name || 'Tarjeta';
-      const closeIso = toMonthDayIso(acc.closingDay, todayIso);
-      if (closeIso) {
+      // 1. Vencimientos de tareas
+      for (const t of tasks ?? []) {
+        if (!t.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) continue;
+        if (t.dueDate < startIso || t.dueDate > endIso) continue;
         list.push({
-          id: `card_close_${acc.id}`,
-          source: 'cards',
-          title: `Cierre ${cardLabel}`,
-          date: closeIso,
-          subtitle: 'Cierre de tarjeta',
+          id: `task_${t.id}`,
+          source: 'tasks',
+          title: t.title,
+          date: t.dueDate,
+          subtitle: t.completed ? 'Tarea completada' : 'Vencimiento de tarea',
+          done: Boolean(t.completed),
+          originView: 'tareas',
+          taskId: t.id,
         });
       }
-      const dueIso = toMonthDayIso(acc.dueDay, todayIso);
-      if (dueIso) {
+
+      // 2. Servicios fijos / gastos recurrentes (una ocurrencia por mes del rango)
+      for (const rec of finance.recurringExpenses ?? []) {
+        for (const monthIso of monthAnchors) {
+          const iso = toMonthDayIso(rec.dueDay, monthIso);
+          if (!iso || iso < startIso || iso > endIso) continue;
+          const monthKey = monthIso.slice(0, 7);
+          const paidThisMonth =
+            typeof rec.lastPaidMonth === 'string' && rec.lastPaidMonth === monthKey;
+          list.push({
+            id: `rec_${rec.id}_${monthKey}`,
+            source: 'recurring',
+            title: rec.name || 'Servicio recurrente',
+            date: iso,
+            subtitle: rec.category
+              ? `Servicio fijo · ${rec.category}`
+              : 'Servicio fijo / recurrente',
+            done: paidThisMonth,
+            originView: 'finance',
+          });
+        }
+      }
+
+      // 3. Cierres y vencimientos de tarjetas de crédito
+      for (const acc of finance.accounts ?? []) {
+        if (acc.type !== 'tarjeta') continue;
+        const cardLabel = acc.name || 'Tarjeta';
+        for (const monthIso of monthAnchors) {
+          const monthKey = monthIso.slice(0, 7);
+          const closeIso = toMonthDayIso(acc.closingDay, monthIso);
+          if (closeIso && closeIso >= startIso && closeIso <= endIso) {
+            list.push({
+              id: `card_close_${acc.id}_${monthKey}`,
+              source: 'cards',
+              title: `Cierre ${cardLabel}`,
+              date: closeIso,
+              subtitle: 'Cierre de tarjeta',
+              originView: 'finance',
+            });
+          }
+          const dueIso = toMonthDayIso(acc.dueDay, monthIso);
+          if (dueIso && dueIso >= startIso && dueIso <= endIso) {
+            list.push({
+              id: `card_due_${acc.id}_${monthKey}`,
+              source: 'cards',
+              title: `Vencimiento ${cardLabel}`,
+              date: dueIso,
+              subtitle: 'Vencimiento de tarjeta',
+              originView: 'finance',
+            });
+          }
+        }
+      }
+
+      // 4. Recordatorios de mantenimiento del hogar (fuente real: lib/homeCare.ts)
+      for (const task of maintenanceTasks) {
+        const due = nextMaintenanceDue(task);
+        const dueIso = toIsoDateLocal(due);
+        if (dueIso < startIso || dueIso > endIso) continue;
+        const status = maintenanceStatus(task);
+        const statusLabel =
+          status.state === 'overdue'
+            ? `Vencido hace ${Math.abs(status.daysUntil)} d`
+            : status.state === 'today'
+              ? 'Vence hoy'
+              : status.state === 'soon'
+                ? `Próximo (${status.daysUntil} d)`
+                : `Al día (${status.daysUntil} d)`;
         list.push({
-          id: `card_due_${acc.id}`,
-          source: 'cards',
-          title: `Vencimiento ${cardLabel}`,
+          id: `maint_${task.id}_${dueIso}`,
+          source: 'maintenance',
+          title: task.title || 'Mantenimiento del hogar',
           date: dueIso,
-          subtitle: 'Vencimiento de tarjeta',
+          subtitle: `Mantenimiento del hogar · ${statusLabel}`,
+          done: false,
+          originView: 'hogar',
         });
       }
-    }
 
-    // 4. Recordatorios de mantenimiento del hogar (fuente real: lib/homeCare.ts)
-    for (const task of maintenanceTasks) {
-      const due = nextMaintenanceDue(task);
-      const status = maintenanceStatus(task);
-      const statusLabel =
-        status.state === 'overdue'
-          ? `Vencido hace ${Math.abs(status.daysUntil)} d`
-          : status.state === 'today'
-            ? 'Vence hoy'
-            : status.state === 'soon'
-              ? `Próximo (${status.daysUntil} d)`
-              : `Al día (${status.daysUntil} d)`;
-      list.push({
-        id: `maint_${task.id}_${toIsoDateLocal(due)}`,
-        source: 'maintenance',
-        title: task.title || 'Mantenimiento del hogar',
-        date: toIsoDateLocal(due),
-        subtitle: `Mantenimiento del hogar · ${statusLabel}`,
-        done: false,
-      });
-    }
+      return list;
+    },
+    [
+      tasks,
+      finance.recurringExpenses,
+      finance.accounts,
+      maintenanceTasks,
+    ],
+  );
 
-    return list;
-  }, [
-    tasks,
-    finance.recurringExpenses,
-    finance.accounts,
-    todayIso,
-    maintenanceTasks,
-  ]);
-
-  return <CalendarSection overlayCandidates={overlayCandidates} />;
+  return (
+    <CalendarSection
+      resolveOverlayCandidates={resolveOverlayCandidates}
+      onToggleOverlayTask={toggleTaskCompleted}
+    />
+  );
 }
 
 const Home = dynamic(() => import('./Home').then((mod) => mod.Home), {
@@ -558,7 +583,7 @@ function Shell() {
           <ErrorBoundary key="agenda" label="Calendario y Agenda">
             <ModuleHeader
               title="Calendario y Agenda"
-              subtitle="Eventos propios en vista mensual o semanal y superposiciones de DEPA."
+              subtitle="Vistas mensual, semanal, diaria y agenda con búsqueda, filtros, repeticiones y superposiciones de DEPA."
               onBack={() => setView('home')}
             />
             <AgendaSectionView />
