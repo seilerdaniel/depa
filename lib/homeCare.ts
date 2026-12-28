@@ -165,10 +165,21 @@ export function warrantyInfo(item: Item): WarrantyInfo | null {
   const months = Math.round(Number(item.warranty));
   if (!Number.isFinite(months) || months <= 0) return null;
 
-  const purchase =
-    typeof item.purchaseMonth === 'string' && MONTH_RE.test(item.purchaseMonth)
-      ? new Date(Number(item.purchaseMonth.slice(0, 4)), Number(item.purchaseMonth.slice(5, 7)) - 1, 1)
-      : startOfDay(new Date(item.createdAt));
+  let purchase: Date | null = null;
+  if (typeof item.purchaseMonth === 'string' && MONTH_RE.test(item.purchaseMonth)) {
+    const year = Number(item.purchaseMonth.slice(0, 4));
+    const month = Number(item.purchaseMonth.slice(5, 7));
+    if (month >= 1 && month <= 12) {
+      purchase = new Date(year, month - 1, 1);
+    }
+  } else if (Number.isFinite(item.createdAt) && item.createdAt > 0) {
+    const created = new Date(item.createdAt);
+    if (!Number.isNaN(created.getTime())) {
+      purchase = startOfDay(created);
+    }
+  }
+
+  if (!purchase) return null;
 
   const expiresAt = new Date(
     purchase.getFullYear(),

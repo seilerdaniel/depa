@@ -1,5 +1,5 @@
 import type { PantryItem } from './types';
-import { createId, normalizeLabel, roundMoney } from './utils';
+import { createId, roundMoney } from './utils';
 import {
   readLocalJsonValue,
   writeLocalJsonValue,
